@@ -128,5 +128,7 @@ def test_installer_rolls_back_every_file_replacement_on_failure_or_signal() -> N
     assert "install_committed=1" in installer
     assert "sudo cp -a --" in installer
     assert "sudo rm -f --" in installer
+    assert "backup_timer_enabled_before" in installer
+    assert "restore_timer_active_before" in installer
     assert "sudo install -o root -g root -m 0644" not in installer
     assert 'sudo install -m 0755 "$source_tree/deploy/pi/ar-local-' not in installer
