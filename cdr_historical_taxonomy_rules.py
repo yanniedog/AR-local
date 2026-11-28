@@ -33,6 +33,9 @@ _MORTGAGE_INFO = {
 }
 _NEW_ACCOUNTS_CONTEXT = {'additionalInfo': 'New business rate',
                          'rateApplicabilityType': 'NEW_ACCOUNTS'}
+_TD_PAYMENT_DISCLOSURES = {
+    'Interest paid 6 monthly': ('P6M', 'SEMI_ANNUALLY'),
+}
 
 
 def digest(value):
@@ -146,8 +149,9 @@ def _term(rate, prefix, raw, *, mortgage=False):
         pointers.append(f'{prefix}/tiers/{i}')
     # A duration mentioned in additionalInfo may be a different condition or a
     # range. This narrow rule deliberately refuses it rather than extracting it.
-    if re.search(r'\b\d+\s*[- ]?\s*(?:month|year|day|week)',
-                 str(rate.get('additionalInfo', '')), re.I):
+    additional_info = str(rate.get('additionalInfo', ''))
+    if (additional_info not in _TD_PAYMENT_DISCLOSURES
+            and re.search(r'\b\d+\s*[- ]?\s*(?:month|year|day|week)', additional_info, re.I)):
         return None, 'term_free_text_requires_review'
     return _proof('term_months', term, pointers, raw), None
 
@@ -235,7 +239,14 @@ def _td(raw, rate, prefix):
         evidence.append(term)
     payment = None
     pointers = [f'{prefix}/applicationType']
-    if rate.get('applicationType') == 'MATURITY':
+    additional_info = rate.get('additionalInfo')
+    reviewed_disclosure = _TD_PAYMENT_DISCLOSURES.get(additional_info)
+    if (reviewed_disclosure is not None
+            and rate.get('applicationType') in {'MATURITY', 'PERIODIC'}
+            and rate.get('applicationFrequency') == reviewed_disclosure[0]):
+        payment = reviewed_disclosure[1]
+        pointers.extend([f'{prefix}/applicationFrequency', f'{prefix}/additionalInfo'])
+    elif rate.get('applicationType') == 'MATURITY':
         payment = 'AT_MATURITY'
     elif rate.get('applicationType') == 'PERIODIC':
         payment = {'P1M': 'MONTHLY', 'P3M': 'QUARTERLY', 'P6M': 'SEMI_ANNUALLY', 'P1Y': 'ANNUALLY',
@@ -245,10 +256,12 @@ def _td(raw, rate, prefix):
         reasons.append('payment_type_or_frequency_unsupported_or_missing')
     else:
         evidence.append(_proof('interest_payment', payment, pointers, raw))
-    # Additional payment prose can describe exceptions to the enum (including
-    # annual payments on a MATURITY row). No such prose is auto-authorized.
-    if rate.get('additionalInfo') not in (None, ''):
+    # Exact reviewed payment prose corroborates the matching enum frequency.
+    # Other prose can describe exceptions and remains deliberately unclassified.
+    if additional_info not in (None, '') and reviewed_disclosure is None:
         reasons.append('deposit_additional_info_requires_review')
+    elif reviewed_disclosure is not None and payment != reviewed_disclosure[1]:
+        reasons.append('deposit_additional_info_conflicts_with_frequency')
     balance, reason = _td_tiers(rate, prefix, raw, term['value'] if term else None, payment)
     if reason:
         reasons.append(reason)
