@@ -83,7 +83,6 @@ def command(args, *, timeout=5):
 
 def remote_sessions_active() -> bool:
     # Fail closed if either source of session evidence is unavailable.
-    ssh = command(['ss', '-Htn', 'state', 'established', '( sport = :22 )'])
     users = command(['who'])
     processes = command(['ps', '-eo', 'comm,args'])
     prefs = command(['tailscale', 'debug', 'prefs'])
@@ -113,6 +112,7 @@ def remote_sessions_active() -> bool:
                          for line in processes.stdout.splitlines())
     remote_login = any(not re.fullmatch(r':\d+(?:\.\d+)?', host)
                        for host in re.findall(r'\(([^)]+)\)', users.stdout))
+    ssh = command(['ss', '-Htn', 'state', 'established', '( sport = :22 )'])
     return ssh.returncode != 0 or users.returncode != 0 or bool(ssh.stdout.strip()) or remote_login or remote_process
 
 
@@ -236,7 +236,7 @@ def recover(state: Path, data: Path, *, dry_run=False) -> str:
         states = units.stdout.splitlines()
         if len(states) != 3 or any(value not in {'inactive', 'failed'} for value in states):
             return 'recovery deferred: ingest active or unknown'
-        if remote_sessions_active() or default_route() != (gateway, interface):
+        if default_route() != (gateway, interface):
             return 'recovery deferred: activity or route changed'
         if recovery_window_blocked():
             return 'recovery deferred: protected ingest window'
@@ -244,6 +244,14 @@ def recover(state: Path, data: Path, *, dry_run=False) -> str:
         record['failures'] = 0
         temporary.write_text(json.dumps(record) + '\n')
         temporary.replace(state)
+        # Check sessions after all route and state I/O, immediately before reconnect.
+        active = remote_sessions_active()
+        if active or recovery_window_blocked():
+            record['failures'] = streak
+            temporary.write_text(json.dumps(record) + '\n')
+            temporary.replace(state)
+            return ('recovery deferred: remote session active' if active
+                    else 'recovery deferred: protected ingest window')
         # Never restart NetworkManager, tailscaled, Ethernet, or other profiles.
         result = command(['sudo', '-n', '/usr/bin/nmcli', '--wait', '20', 'device', 'connect', interface], timeout=25)
         if result.returncode:
