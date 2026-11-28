@@ -118,6 +118,7 @@ backup_timer_enabled_before=""
 restore_timer_enabled_before=""
 backup_timer_active_before=""
 restore_timer_active_before=""
+keep_timers_inhibited=0
 if [ "$gate_bytes_only" -eq 0 ]; then
   backup_timer_enabled_before="$(systemctl is-enabled ar-local-backup.timer 2>/dev/null || true)"
   restore_timer_enabled_before="$(systemctl is-enabled ar-local-restore-drill.timer 2>/dev/null || true)"
@@ -162,32 +163,73 @@ install_file() {
 
 rollback_install() {
   echo "Install did not complete; restoring the previous backup control set" >&2
+  rollback_failed=0
   while IFS='|' read -r kind key destination; do
     [ -n "$destination" ] || continue
     if [ "$kind" = R ]; then
-      sudo cp -a -- "$rollback_root/$key" "$destination"
-    else
-      sudo rm -f -- "$destination"
+      if ! sudo cp -a -- "$rollback_root/$key" "$destination"; then
+        echo "Failed to restore $destination from $rollback_root/$key" >&2
+        rollback_failed=1
+      fi
+    elif ! sudo rm -f -- "$destination"; then
+      echo "Failed to remove newly installed destination $destination" >&2
+      rollback_failed=1
     fi
   done < "$rollback_log"
+
   if [ "$gate_bytes_only" -eq 0 ]; then
-    sudo systemctl disable --now ar-local-backup.timer ar-local-restore-drill.timer >/dev/null 2>&1 || true
-    sudo systemctl daemon-reload >/dev/null 2>&1 || true
-    [ "$backup_timer_enabled_before" = enabled ] && sudo systemctl enable ar-local-backup.timer >/dev/null 2>&1 || true
-    [ "$restore_timer_enabled_before" = enabled ] && sudo systemctl enable ar-local-restore-drill.timer >/dev/null 2>&1 || true
-    [ "$backup_timer_active_before" = active ] && sudo systemctl start ar-local-backup.timer >/dev/null 2>&1 || true
-    [ "$restore_timer_active_before" = active ] && sudo systemctl start ar-local-restore-drill.timer >/dev/null 2>&1 || true
+    if ! sudo systemctl disable --now ar-local-backup.timer ar-local-restore-drill.timer >/dev/null 2>&1; then
+      echo "Failed to inhibit backup timers during rollback" >&2
+      rollback_failed=1
+    fi
+    if ! sudo systemctl daemon-reload >/dev/null 2>&1; then
+      echo "Failed to reload restored systemd units" >&2
+      rollback_failed=1
+    fi
+
+    # Restart prior timers only after every file and unit was restored. A
+    # production-pin failure deliberately keeps both timers inhibited.
+    if [ "$rollback_failed" -eq 0 ] && [ "$keep_timers_inhibited" -eq 0 ]; then
+      timer_restore_failed=0
+      if [ "$backup_timer_enabled_before" = enabled ] && ! sudo systemctl enable ar-local-backup.timer >/dev/null 2>&1; then
+        timer_restore_failed=1
+      fi
+      if [ "$restore_timer_enabled_before" = enabled ] && ! sudo systemctl enable ar-local-restore-drill.timer >/dev/null 2>&1; then
+        timer_restore_failed=1
+      fi
+      if [ "$timer_restore_failed" -eq 0 ]; then
+        if [ "$backup_timer_active_before" = active ] && ! sudo systemctl start ar-local-backup.timer >/dev/null 2>&1; then
+          timer_restore_failed=1
+        fi
+        if [ "$restore_timer_active_before" = active ] && ! sudo systemctl start ar-local-restore-drill.timer >/dev/null 2>&1; then
+          timer_restore_failed=1
+        fi
+      fi
+      if [ "$timer_restore_failed" -ne 0 ]; then
+        echo "Failed to restore prior timer state; leaving both timers inhibited" >&2
+        sudo systemctl disable --now ar-local-backup.timer ar-local-restore-drill.timer >/dev/null 2>&1 || true
+        rollback_failed=1
+      fi
+    fi
   fi
+
+  [ "$rollback_failed" -eq 0 ]
 }
 
 cleanup_install() {
   status=$?
   trap - EXIT HUP INT TERM
+  preserve_recovery=0
   if [ "$status" -ne 0 ] && [ "$install_started" -eq 1 ] && [ "$install_committed" -eq 0 ]; then
-    rollback_install || true
+    if ! rollback_install; then
+      preserve_recovery=1
+      echo "Rollback incomplete; recovery snapshots retained at $rollback_root and log at $rollback_log" >&2
+    fi
   fi
-  sudo rm -rf -- "$rollback_root" >/dev/null 2>&1 || true
-  rm -rf -- "$tmp" >/dev/null 2>&1 || true
+  if [ "$preserve_recovery" -eq 0 ]; then
+    sudo rm -rf -- "$rollback_root" >/dev/null 2>&1 || true
+    rm -rf -- "$tmp" >/dev/null 2>&1 || true
+  fi
   exit "$status"
 }
 trap cleanup_install EXIT
@@ -438,6 +480,10 @@ if [ -n "$prod_repo" ]; then
   echo "PROD_HEAD_BEFORE_ENABLE=$prod_head_mid"
   [ "$prod_head_mid" = "$prod_head_before" ] || {
     echo "Production HEAD changed during install before timer enable — FAIL" >&2
+    if [ "$gate_bytes_only" -eq 0 ]; then
+      keep_timers_inhibited=1
+      disable_backup_timers
+    fi
     exit 1
   }
 fi
@@ -454,6 +500,7 @@ if [ "$gate_bytes_only" -eq 0 ]; then
     echo "PROD_HEAD_AFTER_ENABLE=$prod_head_after_enable"
     if [ "$prod_head_after_enable" != "$prod_head_before" ]; then
       echo "Production HEAD drifted during/after timer enable — disabling timers" >&2
+      keep_timers_inhibited=1
       disable_backup_timers
       exit 1
     fi
@@ -469,6 +516,7 @@ if [ -n "$prod_repo" ]; then
   if [ "$prod_head_after" != "$prod_head_before" ]; then
     echo "Production HEAD drifted after install steps — FAIL" >&2
     if [ "$gate_bytes_only" -eq 0 ]; then
+      keep_timers_inhibited=1
       disable_backup_timers
     fi
     exit 1
