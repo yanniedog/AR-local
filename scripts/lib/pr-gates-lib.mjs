@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hasGh, ghJson, repoSlug } from './gh-pr-review-threads.mjs';
 import { isReportsOnlyPr } from './pr-reports-only.mjs';
-import { fetchPrMergeMeta, gateAutoMergeEnabled, gateBranchFreshMeta } from './pr-branch-sync.mjs';
+import { fetchPrMergeMeta, gateNoNativeAutoMerge, gateBranchFreshMeta } from './pr-branch-sync.mjs';
 import { gateExemptReason } from './pr-gate-exempt.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -356,11 +356,11 @@ export function evaluateGates(prNumber, options = {}) {
   }
 
   let branchFresh = { id: 'branch-fresh', pass: true, skipped: true };
-  let autoMergeGate = { id: 'auto-merge', pass: true, skipped: true };
+  let nativeAutoMergeGate = { id: 'native-auto-merge', pass: true, skipped: true };
   try {
     const meta = fetchPrMergeMeta(prNumber);
     branchFresh = gateBranchFreshMeta(meta);
-    autoMergeGate = gateAutoMergeEnabled(meta);
+    nativeAutoMergeGate = gateNoNativeAutoMerge(meta);
   } catch (e) {
     branchFresh = { id: 'branch-fresh', pass: false, detail: e.message };
   }
@@ -379,7 +379,7 @@ export function evaluateGates(prNumber, options = {}) {
   const gates = [
     { id: 'gh-auth', pass: true, detail: 'gh available' },
     branchFresh,
-    autoMergeGate,
+    nativeAutoMergeGate,
     ci,
     ghBot,
     wait,

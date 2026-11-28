@@ -19,7 +19,7 @@ export function readUniversalCheck(prNumber, { repository, headSha, api = github
   return { name: 'bot-feedback-gate', appId: 15368, id: latest?.id,
     bucket: !latest || latest.status !== 'completed' ? 'pending' : latest.conclusion === 'success' ? 'pass' : 'fail',
     state: latest?.conclusion || latest?.status || 'PENDING', link: latest?.details_url,
-    startedAt: latest?.started_at, completedAt: latest?.completed_at };
+    firstObservedAt: trusted.at(-1)?.started_at, startedAt: latest?.started_at, completedAt: latest?.completed_at };
 }
 
 export function readRequiredCi(prNumber, { ignoredNames = [], run = spawnSync, ...options } = {}) {
