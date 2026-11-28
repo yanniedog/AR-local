@@ -748,6 +748,8 @@ def normalize_deposit_rate_kind(raw: Any) -> str:
 
 
 _PAYMENT_LABELS = {
+    "fortnightly": "fortnightly", "every 14 days": "fortnightly",
+    "four weekly": "four_weekly", "four-weekly": "four_weekly", "every 28 days": "four_weekly",
     "monthly": "monthly", "quarterly": "quarterly", "half yearly": "semi_annually",
     "half-yearly": "semi_annually", "semi-annually": "semi_annually",
     "annually": "annually", "at maturity": "at_maturity", "on maturity": "at_maturity",
@@ -760,14 +762,20 @@ _PAYMENT_STATEMENT = re.compile(
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
     app_type = _lower(item.get("applicationType"))
     frequency = str(item.get("applicationFrequency") or "").strip().upper()
-    cadence = {"P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
+    cadence = {"P14D": "fortnightly", "P2W": "fortnightly", "P28D": "four_weekly", "P4W": "four_weekly",
+               "P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
                "P12M": "annually", "P1Y": "annually"}.get(frequency)
     text = [item.get("additionalInfo")]
     text.extend(tier.get("additionalInfo") for tier in (item.get("tiers") or []) if isinstance(tier, Mapping))
     explicit = {_PAYMENT_LABELS[match[1]] for value in text if (match := _PAYMENT_STATEMENT.fullmatch(_lower(value)))}
+    # Bank First allows the customer to nominate either payment schedule.
+    if any(_lower(value) == "interest paid - fortnightly or monthly as nominated and balance on maturity" for value in text):
+        explicit.add("fortnightly_or_monthly")
     if len(explicit) > 1:
         return "unknown"
     named = next(iter(explicit), None)
+    if named == "fortnightly_or_monthly":
+        return named if app_type == "periodic" and cadence in {"fortnightly", "monthly"} else "unknown"
     if app_type in {"maturity", "at_maturity"}:
         if named and named != "at_maturity":
             # Two agreeing source fields can identify a periodic option even

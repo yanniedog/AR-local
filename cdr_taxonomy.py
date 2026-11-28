@@ -139,6 +139,9 @@ _DEPOSIT_KIND_MAP: dict[str, str] = {
 
 _INTEREST_PAYMENT_MAP: dict[str, str] = {
     "at_maturity": "AT_MATURITY",
+    "fortnightly": "FORTNIGHTLY",
+    "four_weekly": "FOUR_WEEKLY",
+    "fortnightly_or_monthly": "FORTNIGHTLY_OR_MONTHLY",
     "monthly": "MONTHLY",
     "quarterly": "QUARTERLY",
     "semi_annually": "SEMI_ANNUALLY",

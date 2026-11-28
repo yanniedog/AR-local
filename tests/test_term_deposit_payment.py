@@ -57,3 +57,20 @@ def test_real_four_week_term_is_shorter_than_one_month():
     row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"term": rate["additionalValue"]}, rate)
     assert row["term_months"] == ""
     assert ".1M." not in row["taxonomy_path"]
+
+
+def test_published_fortnightly_and_four_weekly_offers():
+    body = gzip.decompress((FIXTURES.parent / "deposit-payment-intervals-real-20261128.json.gz").read_bytes())
+    sources = json.loads(body)
+    examples = {"IMB Bank": ("P14D", "fortnightly"), "BCU Bank": ("P2W", "fortnightly"),
+                "Hume Bank": ("P28D", "four_weekly"), "CommBank": ("P4W", "four_weekly"),
+                "Bank First": ("P14D", "fortnightly_or_monthly")}
+    for bank, (frequency, expected) in examples.items():
+        product = sources[bank]["response"]["data"]
+        rate = next(r for r in product["depositRates"] if r.get("applicationFrequency") == frequency
+                    and (bank == "BCU Bank" or r.get("applicationType") == "PERIODIC"))
+        flat = {"term": rate.get("additionalValue"), "product_name": product["name"],
+                "category": product["productCategory"]}
+        result = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
+        assert result["interest_payment"] == expected
+        assert expected.upper() in result["taxonomy_path"].split(".")

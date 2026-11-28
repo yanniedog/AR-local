@@ -48,7 +48,8 @@
     // Balance tiers
     FLAT: 'Flat', TIERED: 'Tiered by balance',
     // Interest payment
-    AT_MATURITY: 'At maturity', MONTHLY: 'Monthly',
+    AT_MATURITY: 'At maturity', MONTHLY: 'Monthly', FORTNIGHTLY: 'Fortnightly',
+    FOUR_WEEKLY: 'Every 4 weeks', FORTNIGHTLY_OR_MONTHLY: 'Fortnightly or monthly',
     QUARTERLY: 'Quarterly', SEMI_ANNUALLY: 'Half yearly', ANNUALLY: 'Annually',
     // Fallbacks
     OTHER_TERM: 'Other term', OTHER: 'Other', UNKNOWN: 'Unknown',
