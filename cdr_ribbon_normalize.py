@@ -14,12 +14,8 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from cdr_lvr import intersect_bounds, interval_tier, invalid_structured_bounds, minimum_inclusive, percent as lvr_percent
+from cdr_term_deposit_normalize import normalize_interest_payment, parse_term_months
 
-_YEARS_AND_MONTHS = re.compile(r"^P(\d+)Y(\d+)M$", re.IGNORECASE)
-_ISO_DURATION = re.compile(r"^P(\d+)([DMYW])$", re.IGNORECASE)
-_MONTH_RE = re.compile(r"(\d+)\s*(?:MONTH|MTH|MO)", re.IGNORECASE)
-_DAY_RE = re.compile(r"(\d+)\s*DAY", re.IGNORECASE)
-_YEAR_RE = re.compile(r"(\d+)\s*YEAR", re.IGNORECASE)
 _LVR_RANGE = re.compile(r"(\d{1,2}(?:\.\d+)?)\s*(?:-|to)\s*(\d{1,2}(?:\.\d+)?)\s*%")
 _LVR_LE = re.compile(r"(?:<=|under|up to|maximum|max)\s*(\d{1,2}(?:\.\d+)?)\s*%")
 _ANY_PCT_FOR_LVR = re.compile(r"(\d{1,2}(?:\.\d+)?)\s*%")
@@ -210,52 +206,6 @@ def _lower_join(*parts: Any) -> str:
 
 def _lower(text: Any) -> str:
     return str(text or "").strip().lower()
-
-
-def _days_in_months(days: float) -> float:
-    # A 27-day term is shorter than one month. Keep that distinction until the
-    # ribbon omits fractional months and the exact day term is displayed.
-    return days / 30 if days < 30 else math.floor(days / 30 + 0.5)
-
-
-def parse_term_months(duration: Any) -> Optional[float]:
-    t = str(duration or "").strip().upper()
-    compound = _YEARS_AND_MONTHS.fullmatch(t)
-    if compound:
-        return int(compound[1]) * 12 + int(compound[2])
-    m = _ISO_DURATION.match(t)
-    if m:
-        n = float(m.group(1))
-        unit = m.group(2).upper()
-        if unit == "M":
-            return n
-        if unit == "D":
-            return _days_in_months(n)
-        if unit == "Y":
-            return n * 12
-        if unit == "W":
-            return _days_in_months(n * 7)
-
-    tm = _MONTH_RE.search(t)
-    if tm:
-        return float(tm.group(1))
-
-    dm = _DAY_RE.search(t)
-    if dm:
-        return _days_in_months(float(dm.group(1)))
-
-    ym = _YEAR_RE.search(t)
-    if ym:
-        return float(ym.group(1)) * 12
-
-    try:
-        num = float(t)
-    except ValueError:
-        return None
-    if math.isfinite(num) and 0 < num <= 1200:
-        return num
-
-    return None
 
 
 def extract_fixed_rate_term_years(text: str) -> str:
@@ -745,63 +695,6 @@ def normalize_deposit_rate_kind(raw: Any) -> str:
     if "total" in t:
         return "total"
     return "base"
-
-
-_PAYMENT_LABELS = {
-    "fortnightly": "fortnightly", "every 14 days": "fortnightly",
-    "four weekly": "four_weekly", "four-weekly": "four_weekly", "every 28 days": "four_weekly",
-    "monthly": "monthly", "quarterly": "quarterly", "half yearly": "semi_annually",
-    "half-yearly": "semi_annually", "semi-annually": "semi_annually", "6 monthly": "semi_annually",
-    "annually": "annually", "at maturity": "at_maturity", "on maturity": "at_maturity",
-}
-_PAYMENT_STATEMENT = re.compile(
-    r"(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(" + "|".join(_PAYMENT_LABELS) + r")\.?"
-)
-_PAYMENT_PROSE = re.compile(
-    r"\binterest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)\b"
-)
-
-
-def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
-    app_type = _lower(item.get("applicationType"))
-    frequency = str(item.get("applicationFrequency") or "").strip().upper()
-    cadence = {"P14D": "fortnightly", "P2W": "fortnightly", "P28D": "four_weekly", "P4W": "four_weekly",
-               "P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
-               "P12M": "annually", "P1Y": "annually"}.get(frequency)
-    text = [item.get("additionalInfo")]
-    text.extend(tier.get("additionalInfo") for tier in (item.get("tiers") or []) if isinstance(tier, Mapping))
-    explicit = set()
-    unreviewed_payment_prose = False
-    for value in text:
-        if not isinstance(value, str):
-            continue
-        lowered = _lower(value)
-        match = _PAYMENT_STATEMENT.fullmatch(lowered)
-        if match:
-            explicit.add(_PAYMENT_LABELS[match[1]])
-        # Bank First allows the customer to nominate either payment schedule.
-        elif lowered == "interest paid - fortnightly or monthly as nominated and balance on maturity":
-            explicit.add("fortnightly_or_monthly")
-        elif _PAYMENT_PROSE.search(lowered):
-            unreviewed_payment_prose = True
-    if unreviewed_payment_prose or len(explicit) > 1:
-        return "unknown"
-    named = next(iter(explicit), None)
-    if named == "fortnightly_or_monthly":
-        return named if app_type == "periodic" and cadence in {"fortnightly", "monthly"} else "unknown"
-    if app_type in {"maturity", "at_maturity"}:
-        if named and named != "at_maturity":
-            # Two agreeing source fields can identify a periodic option even
-            # when its enum says MATURITY. A lone contradiction stays unknown.
-            return named if named == cadence else "unknown"
-        return "at_maturity"
-    if named:
-        if app_type == "periodic" and cadence and named != cadence:
-            # NAB encodes a single payment at the contractual maturity as PERIODIC.
-            if named != "at_maturity" or not term_months or parse_term_months(frequency) != term_months:
-                return "unknown"
-        return named
-    return cadence or "unknown"
 
 
 def _num_or_empty(val: Optional[float]) -> str:
