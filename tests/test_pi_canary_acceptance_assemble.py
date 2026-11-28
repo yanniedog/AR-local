@@ -368,6 +368,7 @@ def test_refuses_overwrite_existing_manifest(tmp_path: Path) -> None:
         ("result", [], "result must be one of"),
         ("result", {}, "result must be one of"),
         ("completed_at", "2026-10-25 10:00:00+11:00", "RFC3339"),
+        ("completed_at", COMPLETED + " ", "RFC3339"),
     ],
 )
 def test_rejects_non_schema_gate_scalars(
@@ -410,3 +411,20 @@ def test_rejects_gate_evidence_later_than_manifest(tmp_path: Path) -> None:
 
     assert passed is False
     assert "later than manifest" in reason
+
+
+def test_chronology_preserves_precision_and_offset() -> None:
+    limit = "2026-11-28T11:00:00.12345670+11:00"
+    assemble._check_chronology("2026-11-28t00:00:00.1234567z", limit, Path("receipt"))
+    with pytest.raises(assemble.CanaryAssembleError, match="later than manifest"):
+        assemble._check_chronology("2026-11-28T00:00:00.123456701Z", limit, Path("receipt"))
+
+
+def test_future_manifest_rejected_before_gates(tmp_path: Path) -> None:
+    with pytest.raises(assemble.CanaryAssembleError, match="later than current UTC"):
+        assemble.assemble_canary_acceptance(
+            repository="yanniedog/AR-local", target_commit=COMMIT,
+            candidate_generation=GENERATION, preservation_snapshot_sha256=SNAPSHOT,
+            completed_at="9999-01-01T00:00:00Z", output=tmp_path / "manifest",
+            gate_paths={},
+        )

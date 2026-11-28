@@ -68,26 +68,31 @@ def _load_json_object(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _require_iso_timestamp(value: object, *, field: str, path: Path) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise CanaryAssembleError(f"{field} must be a non-empty string ({path})")
-    text = value.strip()
-    if not re.fullmatch(
-        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
-        text,
-    ):
-        raise CanaryAssembleError(
-            f"{field} must be RFC3339 date-time with timezone ({path})"
-        )
+def _timestamp_key(value: object, *, field: str, path: Path) -> tuple[datetime, str]:
+    """Compare instants at their supplied precision, including submicroseconds."""
+    match = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2})"
+        r"(?:\.([0-9]+))?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+        value,
+    ) if isinstance(value, str) else None
+    if not match:
+        raise CanaryAssembleError(f"{field} must be RFC3339 date-time with timezone ({path})")
+    seconds, fraction, offset = match.groups()
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        instant = datetime.fromisoformat(seconds.upper() + (
+            "+00:00" if offset.upper() == "Z" else offset
+        ))
     except ValueError as exc:
-        raise CanaryAssembleError(
-            f"{field} must be ISO-8601 with timezone ({path})"
-        ) from exc
-    if parsed.tzinfo is None:
-        raise CanaryAssembleError(f"{field} must include a timezone ({path})")
-    return text
+        raise CanaryAssembleError(f"{field} must be RFC3339 date-time ({path})") from exc
+    return instant, (fraction or "").rstrip("0")
+
+
+def _check_chronology(value: object, limit: Optional[str], path: Path) -> None:
+    evidence = _timestamp_key(value, field="completed_at", path=path)
+    if limit is not None and evidence > _timestamp_key(
+        limit, field="manifest completed_at", path=Path("<cli>")
+    ):
+        raise CanaryAssembleError(f"{path}: completed_at is later than manifest completed_at")
 
 
 def _validate_notes(payload: Mapping[str, Any], *, path: Path) -> Optional[str]:
@@ -167,21 +172,7 @@ def evaluate_gate_evidence(
             f"{path}: target_commit mismatch ({target} != {expected_commit})",
         )
     try:
-        evidence_completed_at = _require_iso_timestamp(
-            payload.get("completed_at"), field="completed_at", path=path
-        )
-        if latest_completed_at is not None:
-            manifest_completed_at = _require_iso_timestamp(
-                latest_completed_at, field="manifest completed_at", path=Path("<cli>")
-            )
-            evidence_time = datetime.fromisoformat(
-                evidence_completed_at.replace("Z", "+00:00")
-            )
-            manifest_time = datetime.fromisoformat(
-                manifest_completed_at.replace("Z", "+00:00")
-            )
-            if evidence_time > manifest_time:
-                return False, f"{path}: completed_at is later than manifest completed_at"
+        _check_chronology(payload.get("completed_at"), latest_completed_at, path)
     except CanaryAssembleError as exc:
         return False, str(exc)
 
@@ -269,7 +260,7 @@ def collect_gate_results(
     expected_commit: str,
     expected_candidate_generation: str,
     expected_preservation_snapshot_sha256: str,
-    latest_completed_at: str,
+    latest_completed_at: Optional[str] = None,
 ) -> tuple[dict[str, bool], list[str]]:
     """Evaluate all eight gates. Missing files are failures, never true."""
 
@@ -316,7 +307,7 @@ def build_acceptance_payload(
         raise CanaryAssembleError(
             "preservation_snapshot_sha256 must be 64 lowercase hex characters"
         )
-    _require_iso_timestamp(completed_at, field="completed_at", path=Path("<cli>"))
+    _timestamp_key(completed_at, field="completed_at", path=Path("<cli>"))
 
     failed = [name for name in canary.REQUIRED_ACCEPTANCE_GATES if gates.get(name) is not True]
     if failed:
@@ -332,7 +323,7 @@ def build_acceptance_payload(
         "status": "passed",
         "candidate_generation": candidate_generation,
         "preservation_snapshot_sha256": preservation_snapshot_sha256,
-        "completed_at": completed_at,
+        "completed_at": completed_at.upper(),
         "acceptance_gates": {
             name: True for name in canary.REQUIRED_ACCEPTANCE_GATES
         },
@@ -415,7 +406,10 @@ def assemble_canary_acceptance(
     output: Path,
     gate_paths: Mapping[str, Path],
 ) -> tuple[dict[str, Any], str]:
-    _require_iso_timestamp(completed_at, field="completed_at", path=Path("<cli>"))
+    manifest_time = _timestamp_key(completed_at, field="completed_at", path=Path("<cli>"))
+    now = datetime.now(timezone.utc)
+    if manifest_time > (now.replace(microsecond=0), f"{now.microsecond:06d}".rstrip("0")):
+        raise CanaryAssembleError("manifest completed_at is later than current UTC time")
     gates, problems = collect_gate_results(
         gate_paths,
         expected_commit=target_commit,
