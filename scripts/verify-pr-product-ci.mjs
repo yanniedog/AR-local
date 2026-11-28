@@ -283,10 +283,10 @@ for (const blocked of [{ ...ciGreen, pending: true }, { ...ciGreen, failed: true
   assert.equal(mutations, 0, 'pending/failed/error CI cannot invoke merge');
 }
 let mergeArgs;
-assert.equal(mergePullRequest(42, { readCi: () => ciGreen, run: (_, args) => { mergeArgs = args; return { status: 0 }; } }).ok, true);
+assert.equal(mergePullRequest(42, { readCi: () => ciGreen, reviewWindow: () => true, run: (_, args) => { mergeArgs = args; return { status: 0 }; } }).ok, true);
 assert.equal(mergeArgs[mergeArgs.indexOf('--match-head-commit') + 1], head, 'merge is pinned to checked commit');
-assert.equal(mergePullRequest(42, { readCi: () => ciGreen, extraArgs: ['--admin'], run: () => { throw new Error('must not run'); } }).ok, false);
-assert.equal(mergePullRequest(42, { readCi: () => ciGreen, dryRun: true, run: () => { throw new Error('must not run'); } }).ok, true);
+assert.equal(mergePullRequest(42, { readCi: () => ciGreen, reviewWindow: () => true, extraArgs: ['--admin'], run: () => { throw new Error('must not run'); } }).ok, false);
+assert.equal(mergePullRequest(42, { readCi: () => ciGreen, reviewWindow: () => true, dryRun: true, run: () => { throw new Error('must not run'); } }).ok, true);
 let armed = false;
 const updated = progressPullRequest(42, { fetchMeta: () => ({ number: 42, mergeStateStatus: 'BEHIND' }),
   updateBranch: () => ({ ok: true, action: 'updated', detail: 'updated', exitCode: 0 }),

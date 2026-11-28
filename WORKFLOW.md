@@ -123,7 +123,7 @@ in force. `--dry-run` never promotes a draft. Do not substitute scripts from the
 dirty developer checkout, use direct `gh pr merge`, or bypass protection.
 
 The merge primitive independently rechecks applicable CI and required checks,
-then passes `--match-head-commit`. A requested branch update parks immediately;
+then gives reviewers ten minutes from the first trusted gate for this PR/head or a later ready, reopen, force-push or retarget event. Comments and repeated check runs do not restart the timer. Missing evidence parks closeout. Merge remains pinned with `--match-head-commit`. A requested branch update parks immediately;
 verify the new head in a later invocation. Missing CI, API errors and stale
 evidence never authorize auto-merge. Keep product path rules and expected job
 identities synchronized in `scripts/lib/pr-product-ci-policy.mjs`; the automation
