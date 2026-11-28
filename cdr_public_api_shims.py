@@ -112,10 +112,15 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
             SELECT provider, product_id, product_name, rate, term, term_months, interest_payment
             FROM bank_rates
             WHERE run_date = ? AND dataset = 'TD' AND rate_family = 'deposit'
-              AND rate IS NOT NULL AND rate != '' AND term IS NOT NULL AND term != ''
+              AND rate IS NOT NULL AND rate != ''
+              AND ((term IS NOT NULL AND term != '')
+                   OR (term_months IS NOT NULL AND term_months != ''))
+              AND (CASE WHEN CAST(rate AS REAL) <= 1.0
+                        THEN CAST(rate AS REAL) * 100.0
+                        ELSE CAST(rate AS REAL) END) >= ?
             LIMIT ?
             """,
-            (run_date, limit),
+            (run_date, min_rate, limit),
         ).fetchall()
     out: list[dict[str, object]] = []
     for row in rows:
@@ -129,6 +134,9 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
                 months = parsed_months
         except (TypeError, ValueError):
             pass
+        term = str(row["term"] or "").strip()
+        if not term and months is not None:
+            term = f"P{months}M"
         out.append(
             {
                 "collection_date": run_date,
@@ -136,7 +144,7 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
                 "product_id": row["product_id"],
                 "product_name": row["product_name"],
                 "interest_rate": rate,
-                "term": row["term"],
+                "term": term,
                 "term_months": months,
                 "interest_payment": row["interest_payment"] or "",
             },
