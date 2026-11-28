@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { PRODUCT_CI_WORKFLOWS, getApplicableProductCi, pathMatches } from './lib/pr-product-ci-policy.mjs';
 import { readProductCi, evaluateProductCi, latestProductRun, readApiPages } from './lib/pr-product-ci.mjs';
 import { readRequiredCi, readMergeCi, readUniversalCheck } from './lib/pr-ci-readiness.mjs';
-import { mergePullRequest } from './lib/pr-merge.mjs';
+import { mergePullRequest, readReviewWindow } from './lib/pr-merge.mjs';
 import { progressPullRequest } from './lib/pr-branch-sync.mjs';
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40);
@@ -276,22 +276,76 @@ assert.equal(readMergeCi(42, { ...mergedRead, api: () => ({ check_runs: [{ ...bo
 assert.equal(readMergeCi(42, { ...mergedRead, read: () => ({ ...currentView, headRefOid: base }) }).pending, true);
 assert.equal(readMergeCi(42, { ...mergedRead, readProduct: () => ({ ...ciGreen, pending: true, pendingNames: ['payload'] }) }).pending, true);
 
+// Replay the ready timestamp and stale passing gate observed on AR-local #1196.
+const reviewPr = {
+  number: 1196, state: 'open', draft: false, auto_merge: null,
+  created_at: '2026-11-28T15:42:12Z', updated_at: '2026-11-28T19:04:59Z',
+  head: { sha: '25b4af7eddc4c361d9d1d12c5679eb4f4576f2bd' },
+  base: { sha: 'ffb86da144d1987121098176ab021820388692f7', ref: 'main' },
+};
+const ready = { event: 'ready_for_review', created_at: '2026-11-28T19:00:40Z' };
+const gate = { name: 'bot-feedback-gate', appId: 15368, bucket: 'pass',
+  firstObservedAt: '2026-11-28T16:26:41Z', startedAt: '2026-11-28T19:01:07Z' };
+const reviewCi = { repository: 'yanniedog/AR-local', headSha: reviewPr.head.sha,
+  baseSha: reviewPr.base.sha, baseRef: reviewPr.base.ref, checks: [gate] };
+const reviewEvidence = new Map([
+  ['pulls/1196', reviewPr],
+  ['issues/1196/timeline', [
+    ready, { event: 'reviewed', state: 'commented', submitted_at: '2026-11-28T19:04:58Z' },
+  ]],
+  ['issues/1196/events', [ready]],
+  ['pulls/1196/comments', [{ updated_at: '2026-11-28T19:04:59Z' }]],
+]);
+const reviewReads = [];
+const reviewApi = (endpoint) => {
+  const path = endpoint.replace('repos/yanniedog/AR-local/', '').split('?')[0];
+  reviewReads.push(path);
+  assert.ok(reviewEvidence.has(path), endpoint);
+  return reviewEvidence.get(path);
+};
+const readyAt = Date.parse(ready.created_at);
+assert.equal(readReviewWindow(1196, reviewCi, { api: reviewApi, now: readyAt + 599_999 }), false);
+assert.deepEqual(reviewReads, ['pulls/1196', 'issues/1196/timeline', 'issues/1196/events']);
+assert.throws(() => readReviewWindow(1196, reviewCi, {
+  api: reviewApi, now: readyAt + 600_000, readGate: () => gate,
+}), /current lifecycle and review feedback/, 'a passing gate older than a review cannot close out the PR');
+
 for (const blocked of [{ ...ciGreen, pending: true }, { ...ciGreen, failed: true }, { ok: false, error: 'denied' }]) {
   let mutations = 0;
-  const outcome = mergePullRequest(42, { readCi: () => blocked, run: () => { mutations += 1; return { status: 0 }; } });
+  const outcome = mergePullRequest(42, { readCi: () => blocked, disarm: () => {},
+    run: () => { mutations += 1; return { status: 0 }; } });
   assert.equal(outcome.ok, false);
   assert.equal(mutations, 0, 'pending/failed/error CI cannot invoke merge');
 }
-let mergeArgs;
-assert.equal(mergePullRequest(42, { readCi: () => ciGreen, reviewWindow: () => true, run: (_, args) => { mergeArgs = args; return { status: 0 }; } }).ok, true);
-assert.equal(mergeArgs[mergeArgs.indexOf('--match-head-commit') + 1], head, 'merge is pinned to checked commit');
-assert.equal(mergePullRequest(42, { readCi: () => ciGreen, reviewWindow: () => true, extraArgs: ['--admin'], run: () => { throw new Error('must not run'); } }).ok, false);
-assert.equal(mergePullRequest(42, { readCi: () => ciGreen, reviewWindow: () => true, dryRun: true, run: () => { throw new Error('must not run'); } }).ok, true);
-let armed = false;
-const updated = progressPullRequest(42, { fetchMeta: () => ({ number: 42, mergeStateStatus: 'BEHIND' }),
-  updateBranch: () => ({ ok: true, action: 'updated', detail: 'updated', exitCode: 0 }),
-  enableMerge: () => { armed = true; return { ok: true }; } });
+const closeoutSteps = [];
+const closeoutOptions = { readCi: () => { closeoutSteps.push('CI'); return ciGreen; },
+  disarm: () => closeoutSteps.push('disarm'),
+  reviewWindow: () => { closeoutSteps.push('review'); return true; } };
+assert.equal(mergePullRequest(42, { ...closeoutOptions, run: (_, args) => {
+  closeoutSteps.push('merge');
+  assert.deepEqual(args, ['api', '--method', 'PUT', `repos/${repository}/pulls/42/merge`,
+    '-f', 'merge_method=squash', '-f', `sha=${head}`]);
+  return { status: 0, stdout: JSON.stringify({ merged: true, sha: head }) };
+} }).ok, true);
+assert.deepEqual(closeoutSteps, ['disarm', 'CI', 'review', 'merge']);
+closeoutSteps.length = 0;
+const doNotMerge = () => { throw new Error('must not merge'); };
+assert.equal(mergePullRequest(42, { ...closeoutOptions, reviewWindow: () => false, run: doNotMerge }).exitCode, 2);
+assert.deepEqual(closeoutSteps, ['disarm', 'CI']);
+assert.equal(mergePullRequest(42, { ...closeoutOptions, dryRun: true, disarm: doNotMerge, run: doNotMerge }).ok, true);
+assert.equal(mergePullRequest(42, { ...closeoutOptions, disarm: () => { throw new Error('disable rejected'); },
+  run: doNotMerge }).stderr, 'disable rejected');
+const branchSteps = [];
+const updated = progressPullRequest(42, {
+  fetchMeta: () => ({ number: 42, mergeStateStatus: 'BEHIND', autoMergeRequest: bot }),
+  disarm: () => branchSteps.push('disarm'),
+  updateBranch: () => {
+    branchSteps.push('update');
+    return { ok: true, action: 'updated', detail: 'updated', exitCode: 0 };
+  },
+  merge: () => branchSteps.push('merge'),
+});
 assert.equal(updated.ok, false);
 assert.equal(updated.sync.exitCode, 2);
-assert.equal(armed, false, 'branch refresh requires a later fresh CI evaluation');
+assert.deepEqual(branchSteps, ['disarm', 'update'], 'disarm before updating, then park until fresh CI');
 console.log('verify-pr-product-ci: pass (missing/pending/failed CI, identities, pagination, reruns, races, scopes and merge pinning)');
