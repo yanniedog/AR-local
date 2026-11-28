@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cdr_historical_taxonomy_rules import _td as historical_td
 from cdr_public_api_shims import latest_term_deposit_rows
-from cdr_ribbon_normalize import ribbon_columns_for_bank_rate_row
+from cdr_ribbon_normalize import normalize_interest_payment, ribbon_columns_for_bank_rate_row
 
 FIXTURES = Path(__file__).parent / "fixtures" / "public_rates"
 
@@ -35,6 +35,7 @@ def test_submonth_term_is_never_defaulted_to_a_year():
     rate = next(r for r in product["depositRates"] if r["additionalValue"] == "P7D")
     row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"product_name": product["name"]}, rate)
     assert row["term_months"] == ""
+    assert ".OTHER_TERM." in row["taxonomy_path"]
     assert ".12M." not in row["taxonomy_path"]
 
 
@@ -57,8 +58,43 @@ def test_submonth_term_survives_public_api_with_exact_duration(tmp_path):
     assert len(payload["rows"]) == 1
     published = payload["rows"][0]
     assert published["term"] == "P7D"
-    assert published["term_months"] is None
+    assert round(published["term_months"], 8) == round(7 / 30.4375, 8)
     assert published["interest_rate"] == float(rate["rate"]) * 100
+
+
+def test_malformed_tiers_and_legacy_payment_helper_fail_closed():
+    malformed = {
+        "additionalValue": "P6M",
+        "applicationType": "PERIODIC",
+        "applicationFrequency": "P1M",
+        "tiers": {"additionalInfo": "Paid annually"},
+    }
+    row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"term": "P6M"}, malformed)
+    assert row["interest_payment"] == "monthly"
+    assert normalize_interest_payment("Interest paid monthly", "PERIODIC", "P1M", 6) == "monthly"
+
+
+def test_unreviewed_paid_prose_conflicts_in_python_and_browser():
+    rate = {
+        "additionalValue": "P6M",
+        "applicationType": "PERIODIC",
+        "applicationFrequency": "P3M",
+        "additionalInfo": "Paid monthly",
+    }
+    row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"term": "P6M"}, rate)
+    assert row["interest_payment"] == "unknown"
+    program = """
+        global.window = {};
+        require('./dashboard/cdr-ribbon-map.js');
+        const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const [{row}] = window.LocalCdrRibbonMap.toRibbonProducts([input], 'TD');
+        process.stdout.write(JSON.stringify(row.interest_payment));
+    """
+    result = subprocess.run(["node", "-e", program], input=json.dumps({
+        **row,
+        "details_json": json.dumps(rate),
+    }), text=True, capture_output=True, check=True, cwd=FIXTURES.parents[2])
+    assert json.loads(result.stdout) == "unknown"
 
 
 def test_alex_compound_term_and_monthly_disclosure():
