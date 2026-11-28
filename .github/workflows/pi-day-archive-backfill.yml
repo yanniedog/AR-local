@@ -137,9 +137,10 @@ jobs:
           DATES: ${{ steps.select.outputs.dates }}
         run: |
           set -euo pipefail
-          ssh ar-local-pi5 bash -s -- "$MODE" "$MAX_DAYS" "$GITHUB_RUN_ID" $DATES <<'REMOTE'
+          ssh ar-local-pi5 bash -s -- "$MODE" "$MAX_DAYS" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" $DATES <<'REMOTE'
           set -euo pipefail
-          MODE="$1"; MAX="$2"; RUN="$3"; shift 3
+          MODE="$1"; MAX="$2"; RUN="$3-$4"; shift 4
+          [[ "$RUN" =~ ^[0-9]+-[0-9]+$ ]] || { echo "invalid run or attempt"; exit 1; }
           SVC=ar-local-day-archive.service
           if [ "$MODE" = "merge-report" ] || [ "$MODE" = "merge-apply" ]; then
             # Owner request 2026-11-07: one daily-cdr-raw-records folder. Folder
@@ -242,7 +243,7 @@ jobs:
               trap 'sudo systemctl stop "$UNIT" >/dev/null 2>&1 || true' EXIT TERM INT
               sudo systemd-run --quiet --wait --pipe --collect --unit="$UNIT" -p "BindsTo=$QUNIT" -p "After=$QUNIT" "$@" \
                 /bin/bash "$MS" "$MODE"
-              QMERGE
+          QMERGE
             else
               sudo systemd-run --quiet --wait --pipe --collect --unit="ar-local-drive-merge-$RUN.service" "${props[@]}" \
                 /bin/bash "$MS" "$MODE" || rc=$?
@@ -255,7 +256,7 @@ jobs:
             units="$(systemctl list-units --type=service --state=active,activating,deactivating,reloading --no-legend --plain 'ar-local-day-archive-run-*' 'shared-pi-task-*' 'ar-local-queue-task-*' | awk '{print $1}')"
             stopped=0
             for u in $units; do
-              if [[ "$u" =~ ^ar-local-day-archive-run-[0-9]+-[0-9]+\.service$ ]]; then
+              if [[ "$u" =~ ^ar-local-day-archive-run-[0-9]+-([0-9]+-)?[0-9]+\.service$ ]]; then
                 echo "stopping $u"; sudo systemctl stop "$u"; stopped=$((stopped + 1))
               elif [[ "$u" =~ ^(shared-pi-task|ar-local-queue-task)-[0-9a-f-]+\.service$ ]] && systemctl show -p ExecStart --value "$u" 2>/dev/null | grep -q 'day-archive-'; then
                 echo "stopping queued wrapper $u"; sudo systemctl stop "$u"; stopped=$((stopped + 1))
@@ -269,8 +270,7 @@ jobs:
             done
             echo "backfill unit still active"; exit 1
           fi
-          for f in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock \
-                   /var/lib/ar-local-drive-backup/write-hold.json /var/lib/ar-local-day-archives/write-hold.json; do
+          for f in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock; do
             [ ! -e "$f" ] && [ ! -L "$f" ] || { echo "Drive write hold present ($f); refusing"; exit 1; }
           done
           WD="$(systemctl show -p WorkingDirectory --value "$SVC")"
@@ -279,7 +279,7 @@ jobs:
           test -x /usr/local/bin/pi-shared-task || { echo "pi-shared-task missing; refusing"; exit 1; }
           CTL=/srv/ar-local/payload-waiver-control
           install -d -m 0755 "$CTL"
-          QS="$CTL/day-archive-$RUN-${GITHUB_RUN_ATTEMPT:-1}.sh"
+          QS="$CTL/day-archive-$RUN.sh"
           cat > "$QS" <<'QUEUED'
           set -euo pipefail
           MODE="$1"; MAX="$2"; RUN="$3"; WD="$4"; shift 4
@@ -317,6 +317,21 @@ jobs:
             CHILD=""
             return "$rc"
           }
+          archive_unit() {
+            local runtime="$1"; shift
+            # systemd supplies the same spool environment and identity as the worker.
+            unit "$runtime" /bin/bash -eu -c '
+              for dir in /etc/ar-local "${AR_LOCAL_DRIVE_BACKUP_SPOOL:-/var/lib/ar-local-drive-backup}" "${AR_LOCAL_DAY_ARCHIVE_SPOOL:-/var/lib/ar-local-day-archives}"; do
+                [[ "$dir" = /* && -d "$dir" && -r "$dir" && -x "$dir" ]] || { echo "Drive hold directory unavailable; refusing"; exit 1; }
+              done
+              for marker in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock \
+                            "${AR_LOCAL_DRIVE_BACKUP_SPOOL:-/var/lib/ar-local-drive-backup}/write-hold.json" \
+                            "${AR_LOCAL_DAY_ARCHIVE_SPOOL:-/var/lib/ar-local-day-archives}/write-hold.json"; do
+                [[ ! -e "$marker" && ! -L "$marker" ]] || { echo "Drive write hold present; refusing"; exit 1; }
+              done
+              exec "$@"
+            ' check-archive-hold /usr/bin/python3 "$WD/pi_daily_cdr_day_archive.py" "$@"
+          }
           status() {
             unit 300 /usr/bin/python3 -c 'import datetime, json, os, pathlib, zoneinfo
           gaps = {"2026-05-14", "2026-06-26", "2026-10-08", "2026-10-09", "2026-10-10"}
@@ -342,8 +357,8 @@ jobs:
           status
           rc=0
           case "$MODE" in
-            backfill) unit 19800 /usr/bin/python3 "$WD/pi_daily_cdr_day_archive.py" --backfill --max-days "$MAX" || rc=$? ;;
-            dates) for d in "$@"; do unit 7200 /usr/bin/python3 "$WD/pi_daily_cdr_day_archive.py" --date "$d" || { rc=$?; echo "day $d failed (rc=$rc)"; }; done ;;
+            backfill) archive_unit 19800 --backfill --max-days "$MAX" || rc=$? ;;
+            dates) for d in "$@"; do archive_unit 7200 --date "$d" || { rc=$?; echo "day $d failed (rc=$rc)"; }; done ;;
           esac
           [ "$MODE" = "status" ] || status
           exit "$rc"
