@@ -7,7 +7,7 @@ import time
 
 
 class MetadataLeaseGuard:
-    """Check the absolute deadline per entry; full ownership proof every 100ms."""
+    """Check the deadline per entry and schedule the next proof 100 ms after completion."""
     def __init__(self, lease, data, *, clock=time.monotonic):
         self.lease,self.data,self.clock=lease,data,clock
         now=clock()
