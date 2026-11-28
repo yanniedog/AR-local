@@ -131,6 +131,12 @@ def test_installer_rolls_back_every_file_replacement_on_failure_or_signal() -> N
     assert "backup_timer_enabled_before" in installer
     assert "restore_timer_active_before" in installer
     assert "keep_timers_inhibited=1" in installer
+    assert 'install_lock="/run/lock/ar-local-backup-foundation-install.lock"' in installer
+    assert "flock -n 9" in installer
+    assert "ar-local-backup.service ar-local-restore-drill.service" in installer
+    assert 'enabled-runtime)' in installer
+    assert 'systemctl enable --runtime "$unit"' in installer
+    assert "trap '' HUP INT TERM" in installer
     assert 'if ! sudo cp -a -- "$rollback_root/$key" "$destination"; then' in installer
     assert 'if [ "$rollback_failed" -eq 0 ] && [ "$keep_timers_inhibited" -eq 0 ]; then' in installer
     assert "Failed to restore prior timer state; leaving both timers inhibited" in installer
@@ -138,5 +144,15 @@ def test_installer_rolls_back_every_file_replacement_on_failure_or_signal() -> N
     cleanup = installer[installer.index("cleanup_install()"):installer.index("trap cleanup_install EXIT")]
     assert 'if [ "$preserve_recovery" -eq 0 ]; then' in cleanup
     assert 'rm -rf -- "$tmp"' in cleanup
+    direct_replacements = [
+        line for line in installer.splitlines()
+        if "sudo install" in line
+        and " -d " not in line
+        and any(marker in line for marker in (
+            "/etc/systemd/system/", "$trusted/", "/usr/local/bin/",
+            "/etc/ar-local/backup-gate.sha256",
+        ))
+    ]
+    assert direct_replacements == []
     assert "sudo install -o root -g root -m 0644" not in installer
     assert 'sudo install -m 0755 "$source_tree/deploy/pi/ar-local-' not in installer

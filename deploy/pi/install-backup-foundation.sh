@@ -106,6 +106,20 @@ require_regular_file() {
   exit 1
 }
 
+command -v flock >/dev/null 2>&1 || {
+  echo "flock is required to serialize backup-foundation installs" >&2
+  exit 1
+}
+install_lock="/run/lock/ar-local-backup-foundation-install.lock"
+sudo install -d -o root -g root -m 0755 /run/lock
+sudo touch "$install_lock"
+sudo chmod 0644 "$install_lock"
+exec 9<"$install_lock"
+if ! flock -n 9; then
+  echo "Another backup-foundation install or rollback is already running" >&2
+  exit 1
+fi
+
 tmp="$(mktemp -d)"
 rollback_root="$tmp/rollback"
 rollback_log="$tmp/rollback.log"
@@ -161,6 +175,22 @@ install_file() {
   fi
 }
 
+restore_timer_enablement() {
+  unit="$1"
+  prior_state="$2"
+  case "$prior_state" in
+    enabled)
+      sudo systemctl enable "$unit" >/dev/null 2>&1
+      ;;
+    enabled-runtime)
+      sudo systemctl enable --runtime "$unit" >/dev/null 2>&1
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+}
+
 rollback_install() {
   echo "Install did not complete; restoring the previous backup control set" >&2
   rollback_failed=0
@@ -191,10 +221,10 @@ rollback_install() {
     # production-pin failure deliberately keeps both timers inhibited.
     if [ "$rollback_failed" -eq 0 ] && [ "$keep_timers_inhibited" -eq 0 ]; then
       timer_restore_failed=0
-      if [ "$backup_timer_enabled_before" = enabled ] && ! sudo systemctl enable ar-local-backup.timer >/dev/null 2>&1; then
+      if ! restore_timer_enablement ar-local-backup.timer "$backup_timer_enabled_before"; then
         timer_restore_failed=1
       fi
-      if [ "$restore_timer_enabled_before" = enabled ] && ! sudo systemctl enable ar-local-restore-drill.timer >/dev/null 2>&1; then
+      if ! restore_timer_enablement ar-local-restore-drill.timer "$restore_timer_enabled_before"; then
         timer_restore_failed=1
       fi
       if [ "$timer_restore_failed" -eq 0 ]; then
@@ -218,7 +248,9 @@ rollback_install() {
 
 cleanup_install() {
   status=$?
-  trap - EXIT HUP INT TERM
+  trap - EXIT
+  # Ignore handled signals until rollback and snapshot cleanup are complete.
+  trap '' HUP INT TERM
   preserve_recovery=0
   if [ "$status" -ne 0 ] && [ "$install_started" -eq 1 ] && [ "$install_committed" -eq 0 ]; then
     if ! rollback_install; then
@@ -276,6 +308,14 @@ if [ "$gate_bytes_only" -eq 0 ]; then
     exit 1
   }
   python3 "$source_tree/pi_backup_foundation.py" preflight --config "$config" --repo "$repo" --site-repo "$site" --data-root "$data"
+
+  # Quiesce every scheduled and running backup job before the first trusted
+  # file is snapshotted. The EXIT rollback restores the prior timer state.
+  install_started=1
+  if ! sudo systemctl stop     ar-local-backup.timer ar-local-restore-drill.timer     ar-local-backup.service ar-local-restore-drill.service; then
+    echo "Unable to quiesce backup and restore units before install" >&2
+    exit 1
+  fi
 
   require_safe_render_value "$run_user"
   require_safe_render_value "$run_group"
