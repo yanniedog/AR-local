@@ -24,6 +24,10 @@ _PAYMENT_STATEMENT = re.compile(
 _PAYMENT_PROSE = re.compile(
     r"\binterest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)\b"
 )
+_EXACT_PAYMENT_DISCLOSURES = {
+    "12 months - interest paid fortnightly (every 14 days)": "fortnightly",
+    "interest paid - fortnightly or monthly as nominated and balance on maturity": "fortnightly_or_monthly",
+}
 
 
 def _lower(text: Any) -> str:
@@ -84,11 +88,12 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
         if not isinstance(value, str):
             continue
         lowered = _lower(value)
+        exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered)
         match = _PAYMENT_STATEMENT.fullmatch(lowered)
-        if match:
+        if exact:
+            explicit.add(exact)
+        elif match:
             explicit.add(_PAYMENT_LABELS[match[1]])
-        elif lowered == "interest paid - fortnightly or monthly as nominated and balance on maturity":
-            explicit.add("fortnightly_or_monthly")
         elif _PAYMENT_PROSE.search(lowered):
             unreviewed_payment_prose = True
     if unreviewed_payment_prose or len(explicit) > 1:
