@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation
 
 RULE_VERSION = 'may13-embedded-taxonomy-v2'
 _DURATION = re.compile(r'P([1-9][0-9]*)(M|Y)')
+_COMPOUND_DURATION = re.compile(r'P([1-9][0-9]*)Y([0-9]+)M')
 _AMOUNT_NAME = re.compile(
     r'([1-9][0-9]*) (Month|Year) Term \$[0-9.]+ to less than \$[0-9.]+ '
     r'(Interest on Maturity|([1-9][0-9]*) Monthly Interest)')
@@ -54,7 +55,13 @@ def decimal(value):
 
 
 def months(value):
-    match = _DURATION.fullmatch(value) if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    compound = _COMPOUND_DURATION.fullmatch(value)
+    if compound:
+        result = int(compound[1]) * 12 + int(compound[2])
+        return result if int(compound[2]) < 12 and result <= 1200 else None
+    match = _DURATION.fullmatch(value)
     if not match:
         return None
     result = int(match[1]) * (12 if match[2] == 'Y' else 1)
@@ -240,7 +247,8 @@ def _td(raw, rate, prefix):
     payment = None
     pointers = [f'{prefix}/applicationType']
     additional_info = rate.get('additionalInfo')
-    reviewed_disclosure = _TD_PAYMENT_DISCLOSURES.get(additional_info)
+    reviewed_disclosure = (_TD_PAYMENT_DISCLOSURES.get(additional_info)
+                           if isinstance(additional_info, str) else None)
     if (reviewed_disclosure is not None
             and rate.get('applicationType') in {'MATURITY', 'PERIODIC'}
             and rate.get('applicationFrequency') == reviewed_disclosure[0]):
@@ -249,8 +257,10 @@ def _td(raw, rate, prefix):
     elif rate.get('applicationType') == 'MATURITY':
         payment = 'AT_MATURITY'
     elif rate.get('applicationType') == 'PERIODIC':
-        payment = {'P1M': 'MONTHLY', 'P3M': 'QUARTERLY', 'P6M': 'SEMI_ANNUALLY', 'P1Y': 'ANNUALLY',
-                   'P12M': 'ANNUALLY'}.get(rate.get('applicationFrequency'))
+        payment = {'P14D': 'FORTNIGHTLY', 'P2W': 'FORTNIGHTLY',
+                   'P28D': 'FOUR_WEEKLY', 'P4W': 'FOUR_WEEKLY',
+                   'P1M': 'MONTHLY', 'P3M': 'QUARTERLY', 'P6M': 'SEMI_ANNUALLY',
+                   'P1Y': 'ANNUALLY', 'P12M': 'ANNUALLY'}.get(rate.get('applicationFrequency'))
         pointers.append(f'{prefix}/applicationFrequency')
     if payment is None:
         reasons.append('payment_type_or_frequency_unsupported_or_missing')
