@@ -1,4 +1,5 @@
 """Check published NAB and ANZ disclosures retained in the repository."""
+import gzip
 import json
 from pathlib import Path
 
@@ -47,3 +48,12 @@ def test_alex_compound_term_and_monthly_disclosure():
             assert rate["applicationFrequency"] == "P1M" and row["interest_payment"] == "monthly"
             seen.add("cadence")
     assert seen == {"term", "cadence"}
+
+
+def test_real_four_week_term_is_shorter_than_one_month():
+    body = gzip.decompress((FIXTURES.parent / "boq-farm-deposit-real-20261128.json.gz").read_bytes())
+    product = json.loads(body)["data"]
+    rate = next(r for r in product["depositRates"] if r.get("additionalValue") == "P28D")
+    row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"term": rate["additionalValue"]}, rate)
+    assert row["term_months"] == ""
+    assert ".1M." not in row["taxonomy_path"]

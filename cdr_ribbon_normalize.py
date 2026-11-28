@@ -212,6 +212,12 @@ def _lower(text: Any) -> str:
     return str(text or "").strip().lower()
 
 
+def _days_in_months(days: float) -> float:
+    # A 27-day term is shorter than one month. Keep that distinction until the
+    # ribbon omits fractional months and the exact day term is displayed.
+    return days / 30 if days < 30 else round(days / 30)
+
+
 def parse_term_months(duration: Any) -> Optional[float]:
     t = str(duration or "").strip().upper()
     compound = _YEARS_AND_MONTHS.fullmatch(t)
@@ -224,11 +230,11 @@ def parse_term_months(duration: Any) -> Optional[float]:
         if unit == "M":
             return n
         if unit == "D":
-            return round(n / 30)
+            return _days_in_months(n)
         if unit == "Y":
             return n * 12
         if unit == "W":
-            return round((n * 7) / 30)
+            return _days_in_months(n * 7)
 
     tm = _MONTH_RE.search(t)
     if tm:
@@ -236,7 +242,7 @@ def parse_term_months(duration: Any) -> Optional[float]:
 
     dm = _DAY_RE.search(t)
     if dm:
-        return round(float(dm.group(1)) / 30)
+        return _days_in_months(float(dm.group(1)))
 
     ym = _YEAR_RE.search(t)
     if ym:

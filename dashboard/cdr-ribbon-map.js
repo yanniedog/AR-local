@@ -69,6 +69,10 @@
     return String(name || '').trim();
   }
 
+  function daysInMonths(days) {
+    return days < 30 ? days / 30 : Math.round(days / 30);
+  }
+
   function parseTermMonths(duration) {
     var t = String(duration == null ? '' : duration).trim().toUpperCase();
     var compound = t.match(/^P(\d+)Y(\d+)M$/);
@@ -78,13 +82,13 @@
       var n = Number(isoMatch[1]);
       var unit = isoMatch[2];
       if (unit === 'M') return n;
-      if (unit === 'D') return Math.round(n / 30);
-      if (unit === 'Y' || unit === 'W') return unit === 'Y' ? n * 12 : Math.round((n * 7) / 30);
+      if (unit === 'D') return daysInMonths(n);
+      if (unit === 'Y' || unit === 'W') return unit === 'Y' ? n * 12 : daysInMonths(n * 7);
     }
     var monthMatch = t.match(/(\d+)\s*(?:MONTH|MTH|MO)/i);
     if (monthMatch) return Number(monthMatch[1]);
     var dayMatch = t.match(/(\d+)\s*DAY/i);
-    if (dayMatch) return Math.round(Number(dayMatch[1]) / 30);
+    if (dayMatch) return daysInMonths(Number(dayMatch[1]));
     var yearMatch = t.match(/(\d+)\s*YEAR/i);
     if (yearMatch) return Number(yearMatch[1]) * 12;
     var num = Number(t);
