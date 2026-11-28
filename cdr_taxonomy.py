@@ -141,6 +141,8 @@ _INTEREST_PAYMENT_MAP: dict[str, str] = {
     "at_maturity": "AT_MATURITY",
     "monthly": "MONTHLY",
     "quarterly": "QUARTERLY",
+    "semi_annually": "SEMI_ANNUALLY",
+    "unknown": "UNKNOWN",
     "annually": "ANNUALLY",
 }
 

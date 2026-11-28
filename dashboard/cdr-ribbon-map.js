@@ -452,19 +452,20 @@
   }
 
   function normalizeInterestPayment(text, applicationType, applicationFrequency, termMonths) {
-    var t = lower([text, applicationType, applicationFrequency].join(' '));
     var appType = lower(applicationType);
-    var frequencyMonths = parseTermMonths(applicationFrequency || '');
-    if (appType.includes('maturity')) return 'at_maturity';
-    if (frequencyMonths != null && termMonths != null && frequencyMonths >= termMonths) return 'at_maturity';
-    if (t.includes('quarterly') || t.includes('quarter')) return 'quarterly';
-    if (t.includes('annual') || t.includes('yearly')) return 'annually';
-    if (frequencyMonths != null && frequencyMonths >= 12) return 'annually';
-    // Semi-annual (P6M → 6) is grouped as monthly for ribbon parity (see cdr_ribbon_normalize.normalize_interest_payment).
-    // If cadence facets split, update Python and this function together.
-    if (t.includes('monthly') || (frequencyMonths != null && (frequencyMonths === 1 || frequencyMonths === 6))) return 'monthly';
-    if (t.includes('at maturity')) return 'at_maturity';
-    return 'at_maturity';
+    if (appType === 'maturity') return 'at_maturity';
+    var frequency = String(applicationFrequency || '').trim().toUpperCase();
+    var months = { P1M: 1, P3M: 3, P6M: 6, P12M: 12, P1Y: 12 }[frequency];
+    var cadence = { 1: 'monthly', 3: 'quarterly', 6: 'semi_annually', 12: 'annually' }[months];
+    if (cadence && appType === 'periodic') return cadence;
+    var t = lower(text);
+    if (/\b(?:semi[- ]?annual(?:ly)?|half[- ]yearly|six[- ]monthly)\b/.test(t)) return 'semi_annually';
+    if (/\bquarter(?:ly)?\b/.test(t)) return 'quarterly';
+    if (/\bmonthly\b/.test(t)) return 'monthly';
+    if (/\b(?:annual(?:ly)?|yearly)\b/.test(t)) return 'annually';
+    if (/\b(?:at|on) maturity\b/.test(t)) return 'at_maturity';
+    if (!appType && months && months === termMonths) return 'at_maturity';
+    return cadence || 'unknown';
   }
 
   function mortgageRibbonRow(rateRow, item) {
@@ -521,7 +522,7 @@
       parseTermMonths(rateRow.term || '') ||
       parseTermMonths(item.name || '') ||
       parseTermMonths(rateRow.product_name || '');
-    if (termMonths == null || !Number.isFinite(termMonths) || termMonths < 1) termMonths = 12;
+    if (termMonths == null || !Number.isFinite(termMonths) || termMonths < 1) termMonths = null;
 
     var bounds = parseTierBounds(item);
     var paymentText = [item.applicationFrequency, item.additionalInfo, item.applicationType].join(' ');

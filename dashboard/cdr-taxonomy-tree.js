@@ -49,7 +49,7 @@
     FLAT: 'Flat', TIERED: 'Tiered by balance',
     // Interest payment
     AT_MATURITY: 'At maturity', MONTHLY: 'Monthly',
-    QUARTERLY: 'Quarterly', ANNUALLY: 'Annually',
+    QUARTERLY: 'Quarterly', SEMI_ANNUALLY: 'Half yearly', ANNUALLY: 'Annually',
     // Fallbacks
     OTHER_TERM: 'Other term', OTHER: 'Other', UNKNOWN: 'Unknown',
   };

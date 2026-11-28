@@ -741,30 +741,33 @@ def normalize_interest_payment(
     payment_text: str,
     application_type: str,
     application_frequency: str,
-    term_months: float,
+    term_months: Optional[float],
 ) -> str:
-    t = _lower_join(payment_text, application_type, application_frequency)
-    app_type = _lower(application_type)
-
-    fq = parse_term_months(application_frequency or "")
-
-    if "maturity" in app_type:
+    if _lower(application_type) == "maturity":
         return "at_maturity"
-    if fq is not None and math.isfinite(fq) and math.isfinite(term_months) and fq >= term_months:
-        return "at_maturity"
-    if "quarterly" in t or "quarter" in t:
+
+    frequency = str(application_frequency or "").strip().upper()
+    months = {"P1M": 1, "P3M": 3, "P6M": 6, "P12M": 12, "P1Y": 12}.get(frequency)
+    # A declared periodic schedule keeps its cadence even on a one-payment term.
+    if months is not None and _lower(application_type) == "periodic":
+        return {1: "monthly", 3: "quarterly", 6: "semi_annually", 12: "annually"}[months]
+
+    text = _lower(payment_text)
+    if re.search(r"\b(?:semi[- ]?annual(?:ly)?|half[- ]yearly|six[- ]monthly)\b", text):
+        return "semi_annually"
+    if re.search(r"\bquarter(?:ly)?\b", text):
         return "quarterly"
-    if "annual" in t or "yearly" in t:
-        return "annually"
-    if fq is not None and fq >= 12:
-        return "annually"
-    # Parity with dashboard/cdr-ribbon-map.js normalizeInterestPayment: fq==6 (P6M) → monthly here.
-    # Canonical rules live in this module; mirror changes in JS when adjusting cadence buckets.
-    if "monthly" in t or (fq is not None and (fq == 1 or fq == 6)):
+    if re.search(r"\bmonthly\b", text):
         return "monthly"
-    if "at maturity" in t:
+    if re.search(r"\b(?:annual(?:ly)?|yearly)\b", text):
+        return "annually"
+    if re.search(r"\b(?:at|on) maturity\b", text):
         return "at_maturity"
-    return "at_maturity"
+    if not application_type and months and months == term_months:
+        return "at_maturity"
+    if months:
+        return {1: "monthly", 3: "quarterly", 6: "semi_annually", 12: "annually"}[months]
+    return "unknown"
 
 
 def _num_or_empty(val: Optional[float]) -> str:
@@ -921,7 +924,7 @@ def ribbon_columns_for_bank_rate_row(
             flat_base.get("product_name") or ""
         )
         if term_m is None or not math.isfinite(term_m) or term_m < 1:
-            term_m = 12.0
+            term_m = None
 
         b_min, b_max = parse_tier_bounds(cleaned_item)
         payment_parts = (
