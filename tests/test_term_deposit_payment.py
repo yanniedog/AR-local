@@ -1,6 +1,7 @@
 """Check published NAB and ANZ disclosures retained in the repository."""
 import gzip
 import json
+import subprocess
 from pathlib import Path
 
 from cdr_ribbon_normalize import ribbon_columns_for_bank_rate_row
@@ -57,6 +58,17 @@ def test_real_four_week_term_is_shorter_than_one_month():
     row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"term": rate["additionalValue"]}, rate)
     assert row["term_months"] == ""
     assert ".1M." not in row["taxonomy_path"]
+    # The dashboard consumes this already-normalised record on its usual path.
+    program = """
+        global.window = {};
+        require('./dashboard/cdr-ribbon-map.js');
+        const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const [{row}] = window.LocalCdrRibbonMap.toRibbonProducts([input], 'TD');
+        process.stdout.write(JSON.stringify(row.term_months));
+    """
+    result = subprocess.run(["node", "-e", program], input=json.dumps(row), text=True,
+                            capture_output=True, check=True, cwd=FIXTURES.parents[2])
+    assert json.loads(result.stdout) is None
 
 
 def test_published_fortnightly_and_four_weekly_offers():

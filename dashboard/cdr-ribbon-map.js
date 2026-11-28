@@ -614,7 +614,7 @@
       };
     }
     var tm = Number(rateRow.term_months);
-    if (!Number.isFinite(tm) || tm < 1) tm = 12;
+    if (!Number.isFinite(tm) || tm < 1) tm = null;
     return {
       bank_name: bank,
       term_months: tm,
