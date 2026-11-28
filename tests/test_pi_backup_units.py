@@ -131,9 +131,16 @@ def test_installer_rolls_back_every_file_replacement_on_failure_or_signal() -> N
     assert "backup_timer_enabled_before" in installer
     assert "restore_timer_active_before" in installer
     assert "keep_timers_inhibited=1" in installer
-    assert 'install_lock="/run/lock/ar-local-backup-foundation-install.lock"' in installer
+    assert 'install_lock_dir="/run/lock/ar-local-backup-foundation"' in installer
+    assert 'install_lock="$install_lock_dir/installer.lock"' in installer
+    assert 'lock_dir_identity="$(sudo stat -c' in installer
+    assert '"0:0:755"' in installer
+    assert 'sudo test -L "$install_lock"' in installer
     assert "flock -n 9" in installer
-    assert "ar-local-backup.service ar-local-restore-drill.service" in installer
+    assert "quiesce_backup_units" in installer
+    assert "stop_unit_if_present" in installer
+    assert 'systemctl show --property=LoadState --value "$unit"' in installer
+    assert '[ "$load_state" = not-found ] && return 0' in installer
     assert 'enabled-runtime)' in installer
     assert 'systemctl enable --runtime "$unit"' in installer
     assert "trap '' HUP INT TERM" in installer
@@ -141,6 +148,12 @@ def test_installer_rolls_back_every_file_replacement_on_failure_or_signal() -> N
     assert 'if [ "$rollback_failed" -eq 0 ] && [ "$keep_timers_inhibited" -eq 0 ]; then' in installer
     assert "Failed to restore prior timer state; leaving both timers inhibited" in installer
     assert "Rollback incomplete; recovery snapshots retained at" in installer
+    rollback = installer[installer.index("rollback_install()"):installer.index("cleanup_install()")]
+    assert rollback.index("quiesce_backup_units") < rollback.index("while IFS='|' read")
+    assert rollback.index("disable_existing_backup_timers") < rollback.index("while IFS='|' read")
+    assert "Failed to quiesce backup and restore units before rollback" in rollback
+    assert "ar-local-backup.service" in installer
+    assert "ar-local-restore-drill.service" in installer
     cleanup = installer[installer.index("cleanup_install()"):installer.index("trap cleanup_install EXIT")]
     assert 'if [ "$preserve_recovery" -eq 0 ]; then' in cleanup
     assert 'rm -rf -- "$tmp"' in cleanup

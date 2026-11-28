@@ -110,9 +110,28 @@ command -v flock >/dev/null 2>&1 || {
   echo "flock is required to serialize backup-foundation installs" >&2
   exit 1
 }
-install_lock="/run/lock/ar-local-backup-foundation-install.lock"
-sudo install -d -o root -g root -m 0755 /run/lock
+install_lock_dir="/run/lock/ar-local-backup-foundation"
+install_lock="$install_lock_dir/installer.lock"
+if sudo test -e "$install_lock_dir"; then
+  if sudo test -L "$install_lock_dir" || ! sudo test -d "$install_lock_dir"; then
+    echo "Refusing unsafe installer lock directory: $install_lock_dir" >&2
+    exit 1
+  fi
+else
+  # mkdir fails closed if another actor races a filesystem entry into place.
+  sudo mkdir -m 0755 "$install_lock_dir"
+fi
+lock_dir_identity="$(sudo stat -c '%u:%g:%a' "$install_lock_dir")"
+[ "$lock_dir_identity" = "0:0:755" ] || {
+  echo "Installer lock directory must be root:root 0755: $install_lock_dir" >&2
+  exit 1
+}
+if sudo test -L "$install_lock"; then
+  echo "Refusing symlinked installer lock: $install_lock" >&2
+  exit 1
+fi
 sudo touch "$install_lock"
+sudo chown root:root "$install_lock"
 sudo chmod 0644 "$install_lock"
 exec 9<"$install_lock"
 if ! flock -n 9; then
@@ -191,9 +210,63 @@ restore_timer_enablement() {
   esac
 }
 
+unit_load_state() {
+  unit="$1"
+  if ! load_state="$(sudo systemctl show --property=LoadState --value "$unit" 2>/dev/null)"; then
+    echo "Unable to inspect systemd unit state: $unit" >&2
+    return 1
+  fi
+  [ -n "$load_state" ] || {
+    echo "Systemd returned an empty load state for $unit" >&2
+    return 1
+  }
+  printf '%s\n' "$load_state"
+}
+
+stop_unit_if_present() {
+  unit="$1"
+  load_state="$(unit_load_state "$unit")" || return 1
+  [ "$load_state" = not-found ] && return 0
+  sudo systemctl stop "$unit"
+}
+
+quiesce_backup_units() {
+  for unit in \
+    ar-local-backup.timer \
+    ar-local-restore-drill.timer \
+    ar-local-backup.service \
+    ar-local-restore-drill.service
+  do
+    stop_unit_if_present "$unit" || return 1
+  done
+}
+
+disable_existing_backup_timers() {
+  for unit in ar-local-backup.timer ar-local-restore-drill.timer; do
+    load_state="$(unit_load_state "$unit")" || return 1
+    [ "$load_state" = not-found ] && continue
+    sudo systemctl disable "$unit" >/dev/null 2>&1 || return 1
+  done
+}
+
 rollback_install() {
   echo "Install did not complete; restoring the previous backup control set" >&2
   rollback_failed=0
+
+  # No destination may be restored while a timer or service could still be
+  # executing the rejected control set. If quiescence fails, preserve every
+  # snapshot and make no rollback file changes.
+  if [ "$gate_bytes_only" -eq 0 ]; then
+    if ! quiesce_backup_units; then
+      echo "Failed to quiesce backup and restore units before rollback" >&2
+      return 1
+    fi
+    if ! disable_existing_backup_timers; then
+      echo "Failed to inhibit backup timers before rollback" >&2
+      return 1
+    fi
+  fi
+
   while IFS='|' read -r kind key destination; do
     [ -n "$destination" ] || continue
     if [ "$kind" = R ]; then
@@ -208,10 +281,6 @@ rollback_install() {
   done < "$rollback_log"
 
   if [ "$gate_bytes_only" -eq 0 ]; then
-    if ! sudo systemctl disable --now ar-local-backup.timer ar-local-restore-drill.timer >/dev/null 2>&1; then
-      echo "Failed to inhibit backup timers during rollback" >&2
-      rollback_failed=1
-    fi
     if ! sudo systemctl daemon-reload >/dev/null 2>&1; then
       echo "Failed to reload restored systemd units" >&2
       rollback_failed=1
@@ -310,9 +379,10 @@ if [ "$gate_bytes_only" -eq 0 ]; then
   python3 "$source_tree/pi_backup_foundation.py" preflight --config "$config" --repo "$repo" --site-repo "$site" --data-root "$data"
 
   # Quiesce every scheduled and running backup job before the first trusted
-  # file is snapshotted. The EXIT rollback restores the prior timer state.
+  # file is snapshotted. Confirmed absent units are valid on an initial install;
+  # failure to inspect or stop an existing unit remains fatal.
   install_started=1
-  if ! sudo systemctl stop     ar-local-backup.timer ar-local-restore-drill.timer     ar-local-backup.service ar-local-restore-drill.service; then
+  if ! quiesce_backup_units; then
     echo "Unable to quiesce backup and restore units before install" >&2
     exit 1
   fi
