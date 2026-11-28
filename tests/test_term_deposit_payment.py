@@ -98,7 +98,7 @@ def test_duration_bounds_and_browser_parser_fail_closed():
     assert parse_term_months("P100Y0M") == 1200
     for value in ("P1Y12M", "P100Y1M", "P1201M", "P" + "9" * 5000 + "Y"):
         assert parse_term_months(value) is None
-    program = """
+    program = r"""
         global.window = {};
         require('./dashboard/cdr-ribbon-map.js');
         const durations = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
@@ -157,7 +157,7 @@ def test_frequency_map_is_pinned_to_browser_mirror():
 
 
 def test_submonth_td_projection_includes_maturity_endpoint():
-    program = """
+    program = r"""
         const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8');
         const start = source.indexOf('  function simulateTd(opts) {');
         const bodyStart = source.indexOf('{', start) + 1;
@@ -306,3 +306,4 @@ def test_bcu_six_monthly_text_and_frequency_identify_income_option():
             assert "deposit_additional_info_requires_review" not in historical_reasons
             terms.add(rate["additionalValue"])
     assert terms == {"P12M", "P24M", "P36M"}
+

@@ -38,7 +38,7 @@ _NEW_ACCOUNTS_CONTEXT = {'additionalInfo': 'New business rate',
                          'rateApplicabilityType': 'NEW_ACCOUNTS'}
 _TD_PAYMENT_DISCLOSURES = {
     'Interest paid 6 monthly': ('P6M', 'SEMI_ANNUALLY'),
-    'Interest paid - fortnightly or monthly as nominated and balance on maturity':
+    'Interest Paid - Fortnightly or monthly as nominated and balance on maturity':
         ('P14D', 'FORTNIGHTLY_OR_MONTHLY'),
 }
 
@@ -308,3 +308,4 @@ def classify(raw, family, index):
     return {'taxonomy_path': None if applicability_reasons else path,
             'dimensions': evidence + dimensions + applicability,
             'unresolved_reasons': sorted(set(reasons + applicability_reasons)), 'rule_version': RULE_VERSION}
+
