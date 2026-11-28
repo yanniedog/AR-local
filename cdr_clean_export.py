@@ -13,7 +13,7 @@ from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns
 from cdr_product_facts import clean_fact_rows
 from cdr_replay_rows import ReplayRows
 from cdr_rate_normalize import normalized_rate_value, rate_divisor
-from cdr_product_classification import has_savings_term_deposit_evidence
+from cdr_product_classification import has_notice_saver_evidence, has_savings_term_deposit_evidence
 from cdr_terms.discovery import discover_references
 from cdr_rate_conditions import encoded as encode_rate_conditions, extract_rate_conditions
 NOISE_KEYS = {
@@ -282,6 +282,8 @@ def bank_base_row(path: Path, banks_root: Path, rec: Mapping[str, Any]) -> Dict[
     # the provider's conflicting category and original raw-detail location.
     if dataset == "Savings" and has_savings_term_deposit_evidence(rec):
         dataset = "TD"
+    elif dataset == "TD" and has_notice_saver_evidence(rec):
+        dataset = "Savings"
     provider = parts[1] if len(parts) > 1 else text(rec.get("brandName") or rec.get("brand"))
     name = text(rec.get("name") or rec.get("productName") or (parts[2] if len(parts) > 2 else ""))
     row = {

@@ -41,7 +41,11 @@ ASSET = re.compile(
 )
 
 
-EVIDENCE_ASSET = re.compile(r'product-(?:evidence|response)-(?:capability|index|shard)-[a-f0-9]{64}\.json\.gz')
+EVIDENCE_ASSET = re.compile(
+    r'product-(?:(?:evidence|response)-(?:capability|index|shard)|criteria-(?:index|shard-[0-9]{3}))'
+    r'-[a-f0-9]{64}\.json\.gz'
+)
+
 HASH_ASSET = re.compile(r"[a-f0-9]{64}\.json(?:\.gz)?")
 
 
