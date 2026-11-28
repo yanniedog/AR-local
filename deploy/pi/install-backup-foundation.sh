@@ -114,6 +114,16 @@ mkdir "$rollback_root"
 rollback_count=0
 install_started=0
 install_committed=0
+backup_timer_enabled_before=""
+restore_timer_enabled_before=""
+backup_timer_active_before=""
+restore_timer_active_before=""
+if [ "$gate_bytes_only" -eq 0 ]; then
+  backup_timer_enabled_before="$(systemctl is-enabled ar-local-backup.timer 2>/dev/null || true)"
+  restore_timer_enabled_before="$(systemctl is-enabled ar-local-restore-drill.timer 2>/dev/null || true)"
+  backup_timer_active_before="$(systemctl is-active ar-local-backup.timer 2>/dev/null || true)"
+  restore_timer_active_before="$(systemctl is-active ar-local-restore-drill.timer 2>/dev/null || true)"
+fi
 
 snapshot_destination() {
   destination="$1"
@@ -163,6 +173,10 @@ rollback_install() {
   if [ "$gate_bytes_only" -eq 0 ]; then
     sudo systemctl disable --now ar-local-backup.timer ar-local-restore-drill.timer >/dev/null 2>&1 || true
     sudo systemctl daemon-reload >/dev/null 2>&1 || true
+    [ "$backup_timer_enabled_before" = enabled ] && sudo systemctl enable ar-local-backup.timer >/dev/null 2>&1 || true
+    [ "$restore_timer_enabled_before" = enabled ] && sudo systemctl enable ar-local-restore-drill.timer >/dev/null 2>&1 || true
+    [ "$backup_timer_active_before" = active ] && sudo systemctl start ar-local-backup.timer >/dev/null 2>&1 || true
+    [ "$restore_timer_active_before" = active ] && sudo systemctl start ar-local-restore-drill.timer >/dev/null 2>&1 || true
   fi
 }
 
