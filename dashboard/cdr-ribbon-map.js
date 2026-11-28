@@ -467,13 +467,21 @@
       'half-yearly': 'semi_annually', 'semi-annually': 'semi_annually', '6 monthly': 'semi_annually', 'at maturity': 'at_maturity', 'on maturity': 'at_maturity' };
     var texts = [item.additionalInfo].concat((Array.isArray(item.tiers) ? item.tiers : []).map(function (tier) { return tier && tier.additionalInfo; }));
     var named = new Set();
+    var unreviewedPaymentProse = false;
     texts.forEach(function (value) {
+      if (typeof value !== 'string') return;
       var text = lower(value);
-      if (text === 'interest paid - fortnightly or monthly as nominated and balance on maturity') named.add('fortnightly_or_monthly');
+      if (text === 'interest paid - fortnightly or monthly as nominated and balance on maturity') {
+        named.add('fortnightly_or_monthly');
+        return;
+      }
       var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(text);
       if (match) named.add(labels[match[1]]);
+      else if (/\binterest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)\b/.test(text)) {
+        unreviewedPaymentProse = true;
+      }
     });
-    if (named.size > 1) return 'unknown';
+    if (unreviewedPaymentProse || named.size > 1) return 'unknown';
     var label = named.values().next().value;
     if (label === 'fortnightly_or_monthly') return appType === 'periodic' && (cadence === 'fortnightly' || cadence === 'monthly') ? label : 'unknown';
     if (appType === 'maturity' || appType === 'at_maturity') {
