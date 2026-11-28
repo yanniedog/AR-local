@@ -25,7 +25,7 @@ class MetadataLeaseGuard:
             if after<now or after>=self.deadline:
                 raise RuntimeError('probe metadata deadline or monotonic clock changed')
             self.last_observed=after
-            self.next_verification=now+0.1
+            self.next_verification=after+0.1
 
 
 def main(argv=None):
