@@ -149,7 +149,8 @@ def evaluate_gate_evidence(
     except CanaryAssembleError as exc:
         return False, str(exc)
 
-    if type(payload.get("schema_version")) is not int or payload["schema_version"] != GATE_EVIDENCE_SCHEMA_VERSION:
+    schema_version = payload.get("schema_version")
+    if type(schema_version) is not int or schema_version != GATE_EVIDENCE_SCHEMA_VERSION:
         return False, f"{path}: schema_version must be {GATE_EVIDENCE_SCHEMA_VERSION}"
     gate = payload.get("gate")
     if gate != expected_gate:
