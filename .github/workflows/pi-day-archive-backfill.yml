@@ -321,12 +321,20 @@ jobs:
             local runtime="$1"; shift
             # systemd supplies the same spool environment and identity as the worker.
             unit "$runtime" /bin/bash -eu -c '
-              for dir in /etc/ar-local "${AR_LOCAL_DRIVE_BACKUP_SPOOL:-/var/lib/ar-local-drive-backup}" "${AR_LOCAL_DAY_ARCHIVE_SPOOL:-/var/lib/ar-local-day-archives}"; do
+              backup_spool="${AR_LOCAL_DRIVE_BACKUP_SPOOL:-/var/lib/ar-local-drive-backup}"
+              archive_spool="${AR_LOCAL_DAY_ARCHIVE_SPOOL:-/var/lib/ar-local-day-archives}"
+              [[ "$backup_spool" = /* ]] || { echo "Drive backup spool path invalid; refusing"; exit 1; }
+              # The archive can have separate credentials and no backup spool.
+              # Walk up to an accessible directory to distinguish absence from denied traversal.
+              backup_parent="$backup_spool"
+              while [[ ! -e "$backup_parent" && ! -L "$backup_parent" ]]; do
+                backup_parent="$(dirname -- "$backup_parent")"
+              done
+              for dir in /etc/ar-local "$archive_spool" "$backup_parent"; do
                 [[ "$dir" = /* && -d "$dir" && -r "$dir" && -x "$dir" ]] || { echo "Drive hold directory unavailable; refusing"; exit 1; }
               done
               for marker in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock \
-                            "${AR_LOCAL_DRIVE_BACKUP_SPOOL:-/var/lib/ar-local-drive-backup}/write-hold.json" \
-                            "${AR_LOCAL_DAY_ARCHIVE_SPOOL:-/var/lib/ar-local-day-archives}/write-hold.json"; do
+                            "$backup_spool/write-hold.json" "$archive_spool/write-hold.json"; do
                 [[ ! -e "$marker" && ! -L "$marker" ]] || { echo "Drive write hold present; refusing"; exit 1; }
               done
               exec "$@"

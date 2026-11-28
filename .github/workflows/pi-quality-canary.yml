@@ -331,9 +331,8 @@ jobs:
           if rd /etc/ssh/ar-local-ci-authorized-keys | grep -q .; then echo "ci authorized keys: non-empty"; else echo "ci authorized keys: empty, absent or not readable"; fi
           REMOTE
 
-      # Read-only diagnosis of one finished canary operation: resource receipt
-      # scalars, the failure sample reason and a redacted service-log tail.
-      # Disposition contents and reasons are never printed.
+      # Read-only diagnosis of a finished canary: structured receipts and test
+      # identities. Keep free-form failures and raw log contents on the Pi.
       - name: Read-only inspection of a canary operation
         if: inputs.mode == 'inspect'
         env:
@@ -358,11 +357,15 @@ jobs:
               if isinstance(value, dict):
                   for k, v in value.items():
                       kl = k.lower()
-                      if "disposition" in kl or "reason" in kl or k in ("command", "environment"):
+                      if any(word in kl for word in ("disposition", "reason", "detail", "error", "message")):
+                          continue
+                      if kl in ("command", "environment", "stdout", "stderr", "output"):
                           continue
                       walk(f"{prefix}.{k}" if prefix else k, v, depth + 1)
               elif isinstance(value, (str, int, float, bool)) or value is None:
-                  print(f"{prefix}: {str(value)[:300]}")
+                  text = str(value)
+                  if not text or text.splitlines() == [text]:
+                      print(f"{prefix}: {text[:300]}")
           walk("", r)
           PY
           done
@@ -371,38 +374,29 @@ jobs:
             python3 - "$OP/pytest-suite-failure.json" <<'PY'
           import json, sys
           r = json.load(open(sys.argv[1]))
-          for k in ("error_type", "detail", "elapsed_seconds"):
-              val = str(r.get(k))[:400]
-              if "disposition" in val.lower() or "reason" in val.lower():
-                  val = "[redacted]"
-              print(f"{k}: {val}")
+          for k in ("error_type", "elapsed_seconds"):
+              print(f"{k}: {r.get(k)}")
           done = r.get("completed_modules") or []
           print(f"completed_modules: {len(done)}; last: {done[-1] if done else None}")
           PY
           fi
-          # Newest batch: failing test ids and the tail of its pytest output.
+          # Newest batch: failing test ids without parameters or failure bodies.
           B="$(ls -1dt "$OP"/pytest-suite/*/ 2>/dev/null | head -1)"
           if [ -n "$B" ] && [ ! -L "${B%/}" ]; then
             echo "== newest pytest batch: $(basename "$B") =="
             [ -f "$B/exit.json" ] && [ ! -L "$B/exit.json" ] && python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("returncode:", r.get("returncode"))' "$B/exit.json"
             [ -f "$B/report.json" ] && [ ! -L "$B/report.json" ] && python3 - "$B/report.json" <<'PY'
-          import json, sys
+          import json, re, sys
           r = json.load(open(sys.argv[1]))
           print("exitstatus:", r.get("exitstatus"))
           for entry in r.get("reports") or []:
               if entry.get("outcome") not in ("passed", "skipped"):
-                  print("FAILED:", entry.get("nodeid"), f"[{entry.get('when')}]")
-                  detail = str(entry.get("detail") or "")[:600]
-                  if detail and "disposition" not in detail.lower() and "reason" not in detail.lower():
-                      print("  ", detail)
+                  nodeid = str(entry.get("nodeid") or "").partition("[")[0]
+                  phase = entry.get("when")
+                  if re.fullmatch(r"[A-Za-z0-9_./:-]{1,300}", nodeid) and phase in ("setup", "call", "teardown"):
+                      print("FAILED:", nodeid, f"[{phase}]")
           PY
-            [ -f "$B/output.txt" ] && [ ! -L "$B/output.txt" ] && tail -n 60 "$B/output.txt" | sed -E '/(disposition|reason)/Is/.*/[redacted disposition line]/' | cut -c1-300
           fi
-          for name in canary-service.txt; do
-            [ -f "$OP/$name" ] && [ ! -L "$OP/$name" ] || continue
-            echo "== tail $name (disposition lines redacted) =="
-            tail -n 80 "$OP/$name" | sed -E '/(disposition|reason)/Is/.*/[redacted disposition line]/' | cut -c1-400
-          done
           REMOTE
 
       # Read-only discovery of where earlier canaries ran from: candidate
