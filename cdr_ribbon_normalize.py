@@ -751,7 +751,7 @@ _PAYMENT_LABELS = {
     "fortnightly": "fortnightly", "every 14 days": "fortnightly",
     "four weekly": "four_weekly", "four-weekly": "four_weekly", "every 28 days": "four_weekly",
     "monthly": "monthly", "quarterly": "quarterly", "half yearly": "semi_annually",
-    "half-yearly": "semi_annually", "semi-annually": "semi_annually",
+    "half-yearly": "semi_annually", "semi-annually": "semi_annually", "6 monthly": "semi_annually",
     "annually": "annually", "at maturity": "at_maturity", "on maturity": "at_maturity",
 }
 _PAYMENT_STATEMENT = re.compile(

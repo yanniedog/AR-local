@@ -74,3 +74,20 @@ def test_published_fortnightly_and_four_weekly_offers():
         result = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
         assert result["interest_payment"] == expected
         assert expected.upper() in result["taxonomy_path"].split(".")
+
+
+def test_bcu_six_monthly_text_and_frequency_identify_income_option():
+    body = gzip.decompress((FIXTURES.parent / "bcu-six-monthly-real-20261128.json.gz").read_bytes())
+    terms = set()
+    for response in json.loads(body).values():
+        product = response["data"]
+        for rate in product["depositRates"]:
+            assert rate["additionalInfo"] == "Interest paid 6 monthly"
+            assert rate["applicationType"] == "MATURITY" and rate["applicationFrequency"] == "P6M"
+            flat = {"term": rate["additionalValue"], "product_name": product["name"],
+                    "category": product["productCategory"]}
+            row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
+            assert row["interest_payment"] == "semi_annually"
+            assert ".SEMI_ANNUALLY." in row["taxonomy_path"]
+            terms.add(rate["additionalValue"])
+    assert terms == {"P12M", "P24M", "P36M"}

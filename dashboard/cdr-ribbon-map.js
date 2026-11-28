@@ -464,13 +464,13 @@
       P1M: 'monthly', P3M: 'quarterly', P6M: 'semi_annually', P12M: 'annually', P1Y: 'annually' }[frequency];
     var labels = { fortnightly: 'fortnightly', 'every 14 days': 'fortnightly', 'four weekly': 'four_weekly',
       'four-weekly': 'four_weekly', 'every 28 days': 'four_weekly', monthly: 'monthly', quarterly: 'quarterly', annually: 'annually', 'half yearly': 'semi_annually',
-      'half-yearly': 'semi_annually', 'semi-annually': 'semi_annually', 'at maturity': 'at_maturity', 'on maturity': 'at_maturity' };
+      'half-yearly': 'semi_annually', 'semi-annually': 'semi_annually', '6 monthly': 'semi_annually', 'at maturity': 'at_maturity', 'on maturity': 'at_maturity' };
     var texts = [item.additionalInfo].concat((Array.isArray(item.tiers) ? item.tiers : []).map(function (tier) { return tier && tier.additionalInfo; }));
     var named = new Set();
     texts.forEach(function (value) {
       var text = lower(value);
       if (text === 'interest paid - fortnightly or monthly as nominated and balance on maturity') named.add('fortnightly_or_monthly');
-      var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|at maturity|on maturity)\.?$/.exec(text);
+      var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(text);
       if (match) named.add(labels[match[1]]);
     });
     if (named.size > 1) return 'unknown';
