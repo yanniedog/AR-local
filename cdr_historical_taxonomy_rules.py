@@ -11,6 +11,8 @@ import json
 import re
 from decimal import Decimal, InvalidOperation
 
+from cdr_term_deposit_normalize import PAYMENT_FREQUENCY_CADENCES
+
 RULE_VERSION = 'may13-embedded-taxonomy-v2'
 _DURATION = re.compile(r'P([1-9][0-9]*)(M|Y)')
 _COMPOUND_DURATION = re.compile(r'P([1-9][0-9]*)Y([0-9]+)M')
@@ -36,6 +38,8 @@ _NEW_ACCOUNTS_CONTEXT = {'additionalInfo': 'New business rate',
                          'rateApplicabilityType': 'NEW_ACCOUNTS'}
 _TD_PAYMENT_DISCLOSURES = {
     'Interest paid 6 monthly': ('P6M', 'SEMI_ANNUALLY'),
+    'Interest paid - fortnightly or monthly as nominated and balance on maturity':
+        ('P14D', 'FORTNIGHTLY_OR_MONTHLY'),
 }
 
 
@@ -257,10 +261,8 @@ def _td(raw, rate, prefix):
     elif rate.get('applicationType') == 'MATURITY':
         payment = 'AT_MATURITY'
     elif rate.get('applicationType') == 'PERIODIC':
-        payment = {'P14D': 'FORTNIGHTLY', 'P2W': 'FORTNIGHTLY',
-                   'P28D': 'FOUR_WEEKLY', 'P4W': 'FOUR_WEEKLY',
-                   'P1M': 'MONTHLY', 'P3M': 'QUARTERLY', 'P6M': 'SEMI_ANNUALLY',
-                   'P1Y': 'ANNUALLY', 'P12M': 'ANNUALLY'}.get(rate.get('applicationFrequency'))
+        cadence = PAYMENT_FREQUENCY_CADENCES.get(rate.get('applicationFrequency'))
+        payment = cadence.upper() if cadence else None
         pointers.append(f'{prefix}/applicationFrequency')
     if payment is None:
         reasons.append('payment_type_or_frequency_unsupported_or_missing')

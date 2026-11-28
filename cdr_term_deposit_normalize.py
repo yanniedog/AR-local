@@ -11,6 +11,13 @@ _MONTH_RE = re.compile(r"(\d+)\s*(?:MONTH|MTH|MO)", re.IGNORECASE)
 _DAY_RE = re.compile(r"(\d+)\s*DAY", re.IGNORECASE)
 _YEAR_RE = re.compile(r"(\d+)\s*YEAR", re.IGNORECASE)
 
+PAYMENT_FREQUENCY_CADENCES = {
+    "P14D": "fortnightly", "P2W": "fortnightly",
+    "P28D": "four_weekly", "P4W": "four_weekly",
+    "P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
+    "P12M": "annually", "P1Y": "annually",
+}
+
 _PAYMENT_LABELS = {
     "fortnightly": "fortnightly", "every 14 days": "fortnightly",
     "four weekly": "four_weekly", "four-weekly": "four_weekly", "every 28 days": "four_weekly",
@@ -35,57 +42,74 @@ def _lower(text: Any) -> str:
     return str(text or "").strip().lower()
 
 
-def _days_in_months(days: float) -> float:
+def _valid_months(value: float) -> Optional[float]:
+    return value if math.isfinite(value) and 0 < value <= 1200 else None
+
+
+def _positive_number(value: str) -> Optional[float]:
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _days_in_months(days: float) -> Optional[float]:
+    if not math.isfinite(days) or days <= 0:
+        return None
     # Preserve sub-month terms and match JavaScript Math.round for positive ties.
-    return days / 30 if days < 30 else math.floor(days / 30 + 0.5)
+    return _valid_months(days / 30 if days < 30 else math.floor(days / 30 + 0.5))
 
 
 def parse_term_months(duration: Any) -> Optional[float]:
     t = str(duration or "").strip().upper()
     compound = _YEARS_AND_MONTHS.fullmatch(t)
-    if compound:
-        return int(compound[1]) * 12 + int(compound[2])
-    match = _ISO_DURATION.match(t)
+    if compound and len(compound[1]) <= 4 and len(compound[2]) <= 2:
+        years, trailing_months = int(compound[1]), int(compound[2])
+        if trailing_months < 12:
+            return _valid_months(float(years * 12 + trailing_months))
+        return None
+    match = _ISO_DURATION.fullmatch(t)
     if match:
-        number = float(match.group(1))
+        number = _positive_number(match.group(1))
+        if number is None:
+            return None
         unit = match.group(2).upper()
         if unit == "M":
-            return number
+            return _valid_months(number)
         if unit == "D":
             return _days_in_months(number)
         if unit == "Y":
-            return number * 12
+            return _valid_months(number * 12)
         if unit == "W":
             return _days_in_months(number * 7)
 
     month = _MONTH_RE.search(t)
     if month:
-        return float(month.group(1))
+        number = _positive_number(month.group(1))
+        return _valid_months(number) if number is not None else None
     day = _DAY_RE.search(t)
     if day:
-        return _days_in_months(float(day.group(1)))
+        number = _positive_number(day.group(1))
+        return _days_in_months(number) if number is not None else None
     year = _YEAR_RE.search(t)
     if year:
-        return float(year.group(1)) * 12
+        number = _positive_number(year.group(1))
+        return _valid_months(number * 12) if number is not None else None
 
-    try:
-        number = float(t)
-    except ValueError:
-        return None
-    return number if math.isfinite(number) and 0 < number <= 1200 else None
-
+    number = _positive_number(t)
+    return _valid_months(number) if number is not None else None
 
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
     app_type = _lower(item.get("applicationType"))
     frequency = str(item.get("applicationFrequency") or "").strip().upper()
-    cadence = {"P14D": "fortnightly", "P2W": "fortnightly", "P28D": "four_weekly", "P4W": "four_weekly",
-               "P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
-               "P12M": "annually", "P1Y": "annually"}.get(frequency)
+    cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
     text = [item.get("additionalInfo")]
     tiers = item.get("tiers")
     if isinstance(tiers, list):
         text.extend(tier.get("additionalInfo") for tier in tiers if isinstance(tier, Mapping))
     explicit = set()
+    reviewed_override = False
     unreviewed_payment_prose = False
     for value in text:
         if not isinstance(value, str):
@@ -93,7 +117,12 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
         lowered = _lower(value)
         exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered)
         match = _PAYMENT_STATEMENT.fullmatch(lowered)
-        if exact:
+        if (lowered in {"interest paid monthly", "12 months, interest paid monthly"}
+                and frequency == "P6M" and term_months == 12
+                and app_type in {"maturity", "periodic"}):
+            explicit.add("monthly")
+            reviewed_override = True
+        elif exact:
             explicit.add(exact)
         elif match:
             explicit.add(_PAYMENT_LABELS[match[1]])
@@ -102,6 +131,8 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
     if unreviewed_payment_prose or len(explicit) > 1:
         return "unknown"
     named = next(iter(explicit), None)
+    if reviewed_override:
+        return named or "unknown"
     if named == "fortnightly_or_monthly":
         return named if app_type == "periodic" and cadence in {"fortnightly", "monthly"} else "unknown"
     if app_type in {"maturity", "at_maturity"}:

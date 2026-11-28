@@ -105,6 +105,23 @@ def min_rate_filter(query: dict[str, list[str]]) -> float:
         return 0.0
 
 
+def _term_api_months(term: str, stored_months: object) -> float | None:
+    """Return one validated duration, preferring the exact retained term."""
+    candidate = parse_term_months(term) if term else None
+    if term and candidate is None:
+        return None
+    if not term:
+        try:
+            candidate = float(stored_months)
+        except (TypeError, ValueError):
+            return None
+    try:
+        months = float(candidate)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return months if math.isfinite(months) and 0 < months <= 1200 else None
+
+
 def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list[str]]) -> bytes:
     min_rate = min_rate_filter(query)
     limit = query_limit(query)
@@ -121,9 +138,8 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
               AND (CASE WHEN CAST(rate AS REAL) <= 1.0
                         THEN CAST(rate AS REAL) * 100.0
                         ELSE CAST(rate AS REAL) END) >= ?
-            LIMIT ?
             """,
-            (run_date, min_rate, limit),
+            (run_date, min_rate),
         ).fetchall()
     out: list[dict[str, object]] = []
     for row in rows:
@@ -131,17 +147,7 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
         if rate is None or rate < min_rate:
             continue
         term = str(row["term"] or "").strip()
-        months = None
-        try:
-            parsed_months = float(row["term_months"])
-            if math.isfinite(parsed_months) and 0 < parsed_months <= 1200:
-                months = parsed_months
-        except (TypeError, ValueError):
-            pass
-        if months is None and term:
-            parsed_months = parse_term_months(term)
-            if parsed_months is not None and math.isfinite(parsed_months) and 0 < parsed_months <= 1200:
-                months = parsed_months
+        months = _term_api_months(term, row["term_months"])
         if months is None:
             continue
         if not term:
@@ -161,6 +167,8 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
                 "interest_payment": row["interest_payment"] or "",
             },
         )
+        if len(out) >= limit:
+            break
     return response_rows(out)
 
 

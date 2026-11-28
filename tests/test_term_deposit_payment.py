@@ -8,6 +8,7 @@ from pathlib import Path
 from cdr_historical_taxonomy_rules import _td as historical_td
 from cdr_public_api_shims import latest_term_deposit_rows
 from cdr_ribbon_normalize import normalize_interest_payment, ribbon_columns_for_bank_rate_row
+from cdr_term_deposit_normalize import PAYMENT_FREQUENCY_CADENCES, parse_term_months
 
 FIXTURES = Path(__file__).parent / "fixtures" / "public_rates"
 
@@ -65,6 +66,116 @@ def test_submonth_term_survives_public_api_with_exact_duration(tmp_path):
     assert published["term"] == "P7D"
     assert round(published["term_months"], 8) == round(7 / 30, 8)
     assert published["interest_rate"] == float(rate["rate"]) * 100
+
+
+def test_term_api_validates_compound_consistency_and_limit(tmp_path):
+    db_path = tmp_path / "local-cdr.sqlite"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "CREATE TABLE bank_rates (run_date, dataset, rate_family, provider, product_id, "
+            "product_name, rate, term, term_months, interest_payment)"
+        )
+        rows = [
+            ("Invalid Bank", "invalid", "Invalid", "P1Y12M", "12"),
+            ("Compound Bank", "compound", "Compound", "P1Y6M", ""),
+            ("Short Bank", "short", "Short", "P7D", "12"),
+        ]
+        connection.executemany(
+            "INSERT INTO bank_rates VALUES ('2026-11-28', 'TD', 'deposit', ?, ?, ?, "
+            "'4.50', ?, ?, 'monthly')",
+            rows,
+        )
+    payload = json.loads(latest_term_deposit_rows(
+        db_path, "2026-11-28", {"limit": ["2"]},
+    ))
+    assert [(row["product_id"], row["term_months"]) for row in payload["rows"]] == [
+        ("compound", 18),
+        ("short", 7 / 30),
+    ]
+
+
+def test_duration_bounds_and_browser_parser_fail_closed():
+    assert parse_term_months("P100Y0M") == 1200
+    for value in ("P1Y12M", "P100Y1M", "P1201M", "P" + "9" * 5000 + "Y"):
+        assert parse_term_months(value) is None
+    program = """
+        global.window = {};
+        require('./dashboard/cdr-ribbon-map.js');
+        const durations = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const values = durations.map((term) => {
+          const [{row}] = window.LocalCdrRibbonMap.toRibbonProducts([{
+            rate_family: 'deposit',
+            term,
+            details_json: JSON.stringify({
+              depositRateType: 'FIXED',
+              additionalValue: term,
+              applicationType: 'MATURITY',
+              applicationFrequency: term,
+            }),
+          }], 'TD');
+          return row.term_months;
+        });
+        process.stdout.write(JSON.stringify(values));
+    """
+    result = subprocess.run(
+        ["node", "-e", program],
+        input=json.dumps(["P1Y12M", "P100Y1M", "P1201M", "P" + "9" * 5000 + "Y"]),
+        text=True, capture_output=True, check=True, cwd=FIXTURES.parents[2],
+    )
+    assert json.loads(result.stdout) == [None, None, None, None]
+
+
+def test_reviewed_twelve_month_monthly_override_matches_browser():
+    rate = {
+        "additionalValue": "P12M",
+        "applicationType": "MATURITY",
+        "applicationFrequency": "P6M",
+        "additionalInfo": "Interest paid monthly",
+    }
+    row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"term": "P12M"}, rate)
+    assert row["interest_payment"] == "monthly"
+    assert normalize_interest_payment("Paid monthly", "PERIODIC", "P6M", 6) == "unknown"
+    program = """
+        global.window = {};
+        require('./dashboard/cdr-ribbon-map.js');
+        const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const [{row}] = window.LocalCdrRibbonMap.toRibbonProducts([input], 'TD');
+        process.stdout.write(JSON.stringify(row.interest_payment));
+    """
+    result = subprocess.run(["node", "-e", program], input=json.dumps({
+        "rate_family": "deposit",
+        "term": "P12M",
+        "details_json": json.dumps(rate),
+    }), text=True, capture_output=True, check=True, cwd=FIXTURES.parents[2])
+    assert json.loads(result.stdout) == "monthly"
+
+
+def test_frequency_map_is_pinned_to_browser_mirror():
+    source = (FIXTURES.parents[2] / "dashboard" / "cdr-ribbon-map.js").read_text()
+    for frequency, cadence in PAYMENT_FREQUENCY_CADENCES.items():
+        assert f"{frequency}: '{cadence}'" in source
+
+
+def test_submonth_td_projection_includes_maturity_endpoint():
+    program = """
+        const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8');
+        const start = source.indexOf('  function simulateTd(opts) {');
+        const bodyStart = source.indexOf('{', start) + 1;
+        const end = source.indexOf('\n  }\n\n  // ---------------------------------------------------------------------------\n  // Inputs', bodyStart);
+        if (start < 0 || end < 0) throw new Error('simulateTd source not found');
+        const simulateTd = new Function('opts', source.slice(bodyStart, end));
+        process.stdout.write(JSON.stringify(simulateTd({
+          principal: 1000, ratePct: 6, months: 7 / 30,
+        })));
+    """
+    result = subprocess.run(
+        ["node", "-e", program], text=True, capture_output=True, check=True,
+        cwd=FIXTURES.parents[2],
+    )
+    projection = json.loads(result.stdout)
+    assert len(projection["series"]) == 2
+    assert projection["series"][-1]["m"] == 7 / 30
+    assert projection["series"][-1]["bal"] == projection["final"] > 1000
 
 
 def test_malformed_tiers_and_legacy_payment_helper_fail_closed():
@@ -153,13 +264,21 @@ def test_published_fortnightly_and_four_weekly_offers():
                 "Bank First": ("P14D", "fortnightly_or_monthly")}
     for bank, (frequency, expected) in examples.items():
         product = sources[bank]["response"]["data"]
-        rate = next(r for r in product["depositRates"] if r.get("applicationFrequency") == frequency
-                    and (bank == "BCU Bank" or r.get("applicationType") == "PERIODIC"))
+        index, rate = next((index, rate) for index, rate in enumerate(product["depositRates"])
+                           if rate.get("applicationFrequency") == frequency
+                           and (bank == "BCU Bank" or rate.get("applicationType") == "PERIODIC"))
         flat = {"term": rate.get("additionalValue"), "product_name": product["name"],
                 "category": product["productCategory"]}
         result = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
         assert result["interest_payment"] == expected
         assert expected.upper() in result["taxonomy_path"].split(".")
+        if bank == "Bank First":
+            _path, evidence, reasons = historical_td(
+                product, rate, f"/depositRates/{index}",
+            )
+            payment = next(item for item in evidence if item["dimension"] == "interest_payment")
+            assert payment["value"] == "FORTNIGHTLY_OR_MONTHLY"
+            assert "deposit_additional_info_requires_review" not in reasons
 
 
 def test_bcu_six_monthly_text_and_frequency_identify_income_option():
