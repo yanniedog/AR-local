@@ -215,7 +215,7 @@ def _lower(text: Any) -> str:
 def _days_in_months(days: float) -> float:
     # A 27-day term is shorter than one month. Keep that distinction until the
     # ribbon omits fractional months and the exact day term is displayed.
-    return days / 30 if days < 30 else round(days / 30)
+    return days / 30 if days < 30 else math.floor(days / 30 + 0.5)
 
 
 def parse_term_months(duration: Any) -> Optional[float]:
@@ -757,6 +757,9 @@ _PAYMENT_LABELS = {
 _PAYMENT_STATEMENT = re.compile(
     r"(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(" + "|".join(_PAYMENT_LABELS) + r")\.?"
 )
+_PAYMENT_PROSE = re.compile(
+    r"\binterest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)\b"
+)
 
 
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
@@ -767,11 +770,21 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
                "P12M": "annually", "P1Y": "annually"}.get(frequency)
     text = [item.get("additionalInfo")]
     text.extend(tier.get("additionalInfo") for tier in (item.get("tiers") or []) if isinstance(tier, Mapping))
-    explicit = {_PAYMENT_LABELS[match[1]] for value in text if (match := _PAYMENT_STATEMENT.fullmatch(_lower(value)))}
-    # Bank First allows the customer to nominate either payment schedule.
-    if any(_lower(value) == "interest paid - fortnightly or monthly as nominated and balance on maturity" for value in text):
-        explicit.add("fortnightly_or_monthly")
-    if len(explicit) > 1:
+    explicit = set()
+    unreviewed_payment_prose = False
+    for value in text:
+        if not isinstance(value, str):
+            continue
+        lowered = _lower(value)
+        match = _PAYMENT_STATEMENT.fullmatch(lowered)
+        if match:
+            explicit.add(_PAYMENT_LABELS[match[1]])
+        # Bank First allows the customer to nominate either payment schedule.
+        elif lowered == "interest paid - fortnightly or monthly as nominated and balance on maturity":
+            explicit.add("fortnightly_or_monthly")
+        elif _PAYMENT_PROSE.search(lowered):
+            unreviewed_payment_prose = True
+    if unreviewed_payment_prose or len(explicit) > 1:
         return "unknown"
     named = next(iter(explicit), None)
     if named == "fortnightly_or_monthly":
