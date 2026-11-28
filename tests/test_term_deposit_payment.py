@@ -50,7 +50,7 @@ def test_submonth_term_survives_public_api_with_exact_duration(tmp_path):
         )
         connection.execute(
             "INSERT INTO bank_rates VALUES (?, 'TD', 'deposit', ?, ?, ?, ?, ?, ?, ?)",
-            ("2026-10-14", product["brandName"], product["productId"], product["name"], rate["rate"],
+            ("2026-10-14", product["brand"], product["productId"], product["name"], rate["rate"],
              rate["additionalValue"], normalized["term_months"], normalized["interest_payment"]),
         )
     payload = json.loads(latest_term_deposit_rows(db_path, "2026-10-14", {}))
