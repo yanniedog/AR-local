@@ -102,12 +102,17 @@
 
   /** Simple-interest TD projection (typical for at-maturity payment). */
   function simulateTd(opts) {
-    const interest = opts.principal * (opts.ratePct / 100) * (opts.months / 12);
-    const series = [];
-    for (let m = 0; m <= opts.months; m++) {
-      series.push({ m, bal: opts.principal + interest * (m / opts.months) });
+    const months = Math.max(0, Number(opts.months) || 0);
+    const interest = opts.principal * (opts.ratePct / 100) * (months / 12);
+    const final = opts.principal + interest;
+    const series = [{ m: 0, bal: opts.principal }];
+    if (months > 0) {
+      for (let m = 1; m <= Math.floor(months); m++) {
+        series.push({ m, bal: opts.principal + interest * (m / months) });
+      }
+      if (series[series.length - 1].m !== months) series.push({ m: months, bal: final });
     }
-    return { interest, final: opts.principal + interest, series };
+    return { interest, final, series };
   }
 
   // ---------------------------------------------------------------------------
