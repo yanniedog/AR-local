@@ -119,11 +119,13 @@ def _product_dataset_matches(product, records):
         r["dataset"] != "Savings" or r.get("notice_detail") not in names for r in details
     ):
         return False
-    # Older accounting bound the source index dataset. A corrected Savings
-    # claim must additionally reference the raw detail proving that correction.
-    return expected == "TD" or (expected == "Savings" and any(
-        r["body_sha256"] in product["evidence_ids"] for r in details
-    ))
+    # Bind either disposition to the matching raw record that proves it:
+    # the provider's TD index for an unchanged TD claim, or the notice-saver
+    # detail for the corrected Savings claim.
+    required = indexes if expected == "TD" else details if expected == "Savings" else []
+    return bool(required) and any(
+        r["body_sha256"] in product["evidence_ids"] for r in required
+    )
 
 
 def _provider_directories(
