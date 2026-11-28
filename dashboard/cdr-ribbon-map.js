@@ -481,7 +481,7 @@
       }
       var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(text);
       if (match) named.add(labels[match[1]]);
-      else if (/\binterest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)\b/.test(text)) {
+      else if (/\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)|(?:paid|payable)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|at maturity))\b/.test(text)) {
         unreviewedPaymentProse = true;
       }
     });
