@@ -126,6 +126,8 @@ def validate_output(store, extraction_id, context, output):
         rid = by_locator.get(canonical_json(locator))
         if rid is None: raise ValueError('Staged clause omits reviewed structure association')
         ids.append(rid)
+    if len(ids) != len(set(ids)) or set(ids) != set(a['clauses']):
+        raise ValueError('Staged output must disposition every reviewed region exactly once')
     for term in output['terms']:
         selected = {ids[i] for i in term['clause_indexes']}
         if not _dependencies(a, selected) <= selected:
