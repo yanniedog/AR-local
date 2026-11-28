@@ -1,9 +1,12 @@
 """Check published NAB and ANZ disclosures retained in the repository."""
 import gzip
 import json
+import sqlite3
 import subprocess
 from pathlib import Path
 
+from cdr_historical_taxonomy_rules import _td as historical_td
+from cdr_public_api_shims import latest_term_deposit_rows
 from cdr_ribbon_normalize import ribbon_columns_for_bank_rate_row
 
 FIXTURES = Path(__file__).parent / "fixtures" / "public_rates"
@@ -33,6 +36,29 @@ def test_submonth_term_is_never_defaulted_to_a_year():
     row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"product_name": product["name"]}, rate)
     assert row["term_months"] == ""
     assert ".12M." not in row["taxonomy_path"]
+
+
+def test_submonth_term_survives_public_api_with_exact_duration(tmp_path):
+    product = json.loads((FIXTURES / "anz-term-deposit-cdr-20261014.json").read_bytes())["data"]
+    rate = next(r for r in product["depositRates"] if r["additionalValue"] == "P7D")
+    normalized = ribbon_columns_for_bank_rate_row("TD", "deposit", {"product_name": product["name"]}, rate)
+    db_path = tmp_path / "local-cdr.sqlite"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "CREATE TABLE bank_rates (run_date, dataset, rate_family, provider, product_id, "
+            "product_name, rate, term, term_months, interest_payment)"
+        )
+        connection.execute(
+            "INSERT INTO bank_rates VALUES (?, 'TD', 'deposit', ?, ?, ?, ?, ?, ?, ?)",
+            ("2026-10-14", product["brandName"], product["productId"], product["name"], rate["rate"],
+             rate["additionalValue"], normalized["term_months"], normalized["interest_payment"]),
+        )
+    payload = json.loads(latest_term_deposit_rows(db_path, "2026-10-14", {}))
+    assert len(payload["rows"]) == 1
+    published = payload["rows"][0]
+    assert published["term"] == "P7D"
+    assert published["term_months"] is None
+    assert published["interest_rate"] == float(rate["rate"]) * 100
 
 
 def test_alex_compound_term_and_monthly_disclosure():
@@ -101,5 +127,15 @@ def test_bcu_six_monthly_text_and_frequency_identify_income_option():
             row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
             assert row["interest_payment"] == "semi_annually"
             assert ".SEMI_ANNUALLY." in row["taxonomy_path"]
+            _path, historical_evidence, historical_reasons = historical_td(
+                product, rate, "/depositRates/0",
+            )
+            payment = next(item for item in historical_evidence if item["dimension"] == "interest_payment")
+            assert payment["value"] == "SEMI_ANNUALLY"
+            assert {item["pointer"] for item in payment["evidence"]} >= {
+                "/depositRates/0/applicationFrequency",
+                "/depositRates/0/additionalInfo",
+            }
+            assert "deposit_additional_info_requires_review" not in historical_reasons
             terms.add(rate["additionalValue"])
     assert terms == {"P12M", "P24M", "P36M"}
