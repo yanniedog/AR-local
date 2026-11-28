@@ -359,3 +359,54 @@ def test_refuses_overwrite_existing_manifest(tmp_path: Path) -> None:
             output=output,
             gate_paths={g: evidence / f"{g}.json" for g in canary.REQUIRED_ACCEPTANCE_GATES},
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("schema_version", True, "schema_version"),
+        ("result", [], "result must be one of"),
+        ("result", {}, "result must be one of"),
+        ("completed_at", "2026-10-25 10:00:00+11:00", "RFC3339"),
+    ],
+)
+def test_rejects_non_schema_gate_scalars(
+    tmp_path: Path, field: str, value: object, message: str
+) -> None:
+    gate = canary.REQUIRED_ACCEPTANCE_GATES[0]
+    path = write_gate(tmp_path, gate)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload[field] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    passed, reason = assemble.evaluate_gate_evidence(
+        path,
+        expected_gate=gate,
+        expected_commit=COMMIT,
+        expected_candidate_generation=GENERATION,
+        expected_preservation_snapshot_sha256=SNAPSHOT,
+        latest_completed_at=COMPLETED,
+    )
+
+    assert passed is False
+    assert message in reason
+
+
+def test_rejects_gate_evidence_later_than_manifest(tmp_path: Path) -> None:
+    gate = canary.REQUIRED_ACCEPTANCE_GATES[0]
+    path = write_gate(tmp_path, gate)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["completed_at"] = "2026-10-25T10:00:01+11:00"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    passed, reason = assemble.evaluate_gate_evidence(
+        path,
+        expected_gate=gate,
+        expected_commit=COMMIT,
+        expected_candidate_generation=GENERATION,
+        expected_preservation_snapshot_sha256=SNAPSHOT,
+        latest_completed_at=COMPLETED,
+    )
+
+    assert passed is False
+    assert "later than manifest" in reason
