@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import re
 import sqlite3
 from pathlib import Path
+
+from cdr_term_deposit_normalize import parse_term_months
 
 
 @contextlib.contextmanager
@@ -127,16 +130,25 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
         rate = percent_rate(row["rate"])
         if rate is None or rate < min_rate:
             continue
+        term = str(row["term"] or "").strip()
         months = None
         try:
-            parsed_months = int(float(row["term_months"]))
-            if parsed_months > 0:
+            parsed_months = float(row["term_months"])
+            if math.isfinite(parsed_months) and 0 < parsed_months <= 1200:
                 months = parsed_months
         except (TypeError, ValueError):
             pass
-        term = str(row["term"] or "").strip()
-        if not term and months is not None:
-            term = f"P{months}M"
+        if months is None and term:
+            parsed_months = parse_term_months(term)
+            if parsed_months is not None and math.isfinite(parsed_months) and 0 < parsed_months <= 1200:
+                months = parsed_months
+        if months is None:
+            continue
+        if not term:
+            if not months.is_integer():
+                continue
+            term = f"P{int(months)}M"
+        months = int(months) if months.is_integer() else months
         out.append(
             {
                 "collection_date": run_date,
