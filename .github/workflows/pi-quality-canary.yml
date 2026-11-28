@@ -396,12 +396,12 @@ jobs:
                   if detail and "disposition" not in detail.lower() and "reason" not in detail.lower():
                       print("  ", detail)
           PY
-            [ -f "$B/output.txt" ] && [ ! -L "$B/output.txt" ] && tail -n 60 "$B/output.txt" | sed -E '/([Dd]isposition|reason_text|"reason":)/s/.*/[redacted disposition line]/' | cut -c1-300
+            [ -f "$B/output.txt" ] && [ ! -L "$B/output.txt" ] && tail -n 60 "$B/output.txt" | sed -E '/(disposition|reason)/Is/.*/[redacted disposition line]/' | cut -c1-300
           fi
           for name in canary-service.txt; do
             [ -f "$OP/$name" ] && [ ! -L "$OP/$name" ] || continue
             echo "== tail $name (disposition lines redacted) =="
-            tail -n 80 "$OP/$name" | sed -E '/([Dd]isposition|reason_text|"reason":)/s/.*/[redacted disposition line]/' | cut -c1-400
+            tail -n 80 "$OP/$name" | sed -E '/(disposition|reason)/Is/.*/[redacted disposition line]/' | cut -c1-400
           done
           REMOTE
 
