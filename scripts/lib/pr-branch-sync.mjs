@@ -1,8 +1,8 @@
 /**
- * PR branch freshness + squash auto-merge progression (WORKFLOW.md step 7).
+ * PR branch freshness and guarded squash closeout (WORKFLOW.md step 7).
  */
 import { spawnSync } from 'node:child_process';
-import { mergePullRequest } from './pr-merge.mjs';
+import { disarmNativeAutoMerge, mergePullRequest } from './pr-merge.mjs';
 import { ghJson } from './gh-pr-review-threads.mjs';
 
 const GH_TIMEOUT_MS = 120_000;
@@ -50,10 +50,6 @@ export function classifyBranchState(meta) {
     canUpdate: true,
     detail: `merge state ${ms} — try gh pr update-branch if checks require fresh base`,
   };
-}
-
-export function isAutoMergeEnabled(meta) {
-  return Boolean(meta?.autoMergeRequest?.enabledAt);
 }
 
 export function fetchPrMergeMeta(prNumber) {
@@ -129,8 +125,7 @@ export function updatePrBranch(prNumber, { dryRun = false, force = false } = {})
   };
 }
 
-export function enableSquashAutoMerge(prNumber, { dryRun = false } = {}) {
-  // Even an already-armed PR must prove current-head CI; cached auto-merge is not readiness.
+export function closeoutSquashMerge(prNumber, { dryRun = false } = {}) {
   const result = mergePullRequest(prNumber, { dryRun });
   if (!result.ok) {
     return {
@@ -142,22 +137,23 @@ export function enableSquashAutoMerge(prNumber, { dryRun = false } = {}) {
   }
   return {
     ok: true,
-    action: dryRun ? 'skipped' : 'enabled',
-    detail: dryRun ? result.stdout : 'squash auto-merge enabled',
+    action: dryRun ? 'skipped' : 'merged',
+    detail: dryRun ? result.stdout : `squash merged at ${result.stdout}`,
     exitCode: 0,
   };
 }
 
-export function progressPullRequest(prNumber, { dryRun = false, syncBranch = true, enableAuto = true,
-  fetchMeta = fetchPrMergeMeta, updateBranch = updatePrBranch, enableMerge = enableSquashAutoMerge } = {}) {
+export function progressPullRequest(prNumber, { dryRun = false, syncBranch = true, closeout = true,
+  fetchMeta = fetchPrMergeMeta, updateBranch = updatePrBranch, merge = closeoutSquashMerge, disarm = disarmNativeAutoMerge } = {}) {
   const meta = fetchMeta(prNumber);
+  if (meta.autoMergeRequest && !dryRun) disarm(prNumber);
   const state = classifyBranchState(meta);
   const out = {
     prNumber,
     headRefName: meta.headRefName,
     branchState: state,
     sync: null,
-    autoMerge: null,
+    merge: null,
     blocked: false,
     ok: true,
   };
@@ -183,9 +179,9 @@ export function progressPullRequest(prNumber, { dryRun = false, syncBranch = tru
   } else if (syncBranch) {
     out.sync = { ok: true, action: 'skipped', detail: state.detail, exitCode: 0 };
   }
-  if (enableAuto) {
-    out.autoMerge = enableMerge(prNumber, { dryRun });
-    if (!out.autoMerge.ok) out.ok = false;
+  if (closeout) {
+    out.merge = merge(prNumber, { dryRun });
+    if (!out.merge.ok) out.ok = false;
   }
   return out;
 }
@@ -215,14 +211,12 @@ export function gateBranchFreshMeta(meta) {
   };
 }
 
-export function gateAutoMergeEnabled(meta) {
-  const enabled = isAutoMergeEnabled(meta);
+export function gateNoNativeAutoMerge(meta) {
+  const disarmed = meta?.autoMergeRequest === null;
   return {
-    id: 'auto-merge',
-    pass: enabled,
-    detail: enabled
-      ? `Squash auto-merge enabled (${meta?.autoMergeRequest?.enabledAt || 'active'})`
-      : 'Squash auto-merge not enabled',
-    action: enabled ? undefined : `npm run pr:merge -- --pr ${meta?.number} --enable-only`,
+    id: 'native-auto-merge',
+    pass: disarmed,
+    detail: disarmed ? 'No standing native auto-merge request' : 'Native auto-merge is enabled or its state is unavailable',
+    action: disarmed ? undefined : `npm run pr:merge -- --pr ${meta?.number} --no-sync`,
   };
 }
