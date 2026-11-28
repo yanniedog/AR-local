@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from cdr_atomic import atomic_write_json, canonical_json_bytes
 from cdr_clean_export import bank_base_row, inner_record
+from cdr_product_classification import has_notice_saver_evidence, has_savings_term_deposit_evidence
 from cdr_public_rates_cdr import compile_record, inventory_from_compiled
 from cdr_public_rates_source_capture import pricing_capture_for_path
 from cdr_public_rates_sources import source_inventory, reference_ids_for_product
@@ -61,6 +62,10 @@ def _source_clock_projection(store: EvidenceStore, observation_id: str):
 
 def _section(record: dict) -> str | None:
     category = record.get("productCategory")
+    if has_notice_saver_evidence(record):
+        return "Savings"
+    if has_savings_term_deposit_evidence(record):
+        return "TD"
     return {"RESIDENTIAL_MORTGAGES": "Mortgage", "TERM_DEPOSITS": "TD",
             "TRANS_AND_SAVINGS_ACCOUNTS": "Savings"}.get(category)
 
