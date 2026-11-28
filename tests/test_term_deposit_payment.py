@@ -91,7 +91,8 @@ def test_unreviewed_paid_prose_conflicts_in_python_and_browser():
         process.stdout.write(JSON.stringify(row.interest_payment));
     """
     result = subprocess.run(["node", "-e", program], input=json.dumps({
-        **row,
+        "rate_family": "deposit",
+        "term": "P6M",
         "details_json": json.dumps(rate),
     }), text=True, capture_output=True, check=True, cwd=FIXTURES.parents[2])
     assert json.loads(result.stdout) == "unknown"
