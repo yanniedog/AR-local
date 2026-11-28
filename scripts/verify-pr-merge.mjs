@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Self-test for canonical PR merge flags. Run: node scripts/verify-pr-merge.mjs
+ * Verify promotion and disarming for guarded closeout. Run: node scripts/verify-pr-merge.mjs
  */
-import { PR_MERGE_FLAGS, mergeCommandLine } from './lib/pr-merge.mjs';
+import { disarmNativeAutoMerge } from './lib/pr-merge.mjs';
 import { strict as check } from 'node:assert';
 import { prepareExplicitCloseout } from './lib/pr-closeout-guard.mjs';
 
@@ -11,7 +11,7 @@ function fixture(overrides = {}) {
   return {
     calls,
     read: (args) => args[0] === 'repo' ? { defaultBranchRef: { name: 'release' } } :
-      { number: 42, state: 'OPEN', baseRefName: 'release', isDraft: true, ...overrides },
+      { number: 42, state: 'OPEN', baseRefName: 'release', isDraft: true, autoMergeRequest: null, ...overrides },
     run: (...args) => { calls.push(args); return { status: 0 }; },
   };
 }
@@ -37,25 +37,16 @@ check.throws(() => prepareExplicitCloseout(42, {
   ...fixture(), run: () => ({ status: 1, stderr: 'denied' }),
 }), /denied/);
 
-let failed = 0;
-
-function assert(cond, msg) {
-  if (!cond) {
-    console.error(`FAIL: ${msg}`);
-    failed += 1;
-  }
-}
-
-assert(PR_MERGE_FLAGS.includes('--auto'), '--auto in PR_MERGE_FLAGS');
-assert(PR_MERGE_FLAGS.includes('--squash'), '--squash in PR_MERGE_FLAGS');
-assert(PR_MERGE_FLAGS.includes('--delete-branch'), '--delete-branch in PR_MERGE_FLAGS');
-assert(
-  mergeCommandLine(42) === 'gh pr merge 42 --auto --squash --delete-branch',
-  'mergeCommandLine canonical form',
-);
-
-if (failed) {
-  console.error(`verify-pr-merge: ${failed} failure(s)`);
-  process.exit(1);
-}
+const armed = fixture({ autoMergeRequest: { enabledAt: '2026-11-28T15:42:12Z' } });
+prepareExplicitCloseout(42, armed);
+check.deepEqual(armed.calls.map(call => call[1]), [
+  ['pr', 'merge', '42', '--disable-auto'],
+  ['pr', 'ready', '42'],
+], 'standing auto-merge is disabled before promotion');
+const disarmed = fixture();
+disarmNativeAutoMerge(42, disarmed);
+check.equal(disarmed.calls.length, 0, 'disarming an unarmed PR needs no mutation');
+check.throws(() => disarmNativeAutoMerge(42, { ...armed,
+  run: () => ({ status: 1, stderr: 'disable rejected' }),
+}), /disable rejected/);
 console.log('verify-pr-merge: pass');
