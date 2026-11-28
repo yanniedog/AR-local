@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -71,6 +72,13 @@ def _require_iso_timestamp(value: object, *, field: str, path: Path) -> str:
     if not isinstance(value, str) or not value.strip():
         raise CanaryAssembleError(f"{field} must be a non-empty string ({path})")
     text = value.strip()
+    if not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
+        text,
+    ):
+        raise CanaryAssembleError(
+            f"{field} must be RFC3339 date-time with timezone ({path})"
+        )
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError as exc:
@@ -132,6 +140,7 @@ def evaluate_gate_evidence(
     expected_commit: str,
     expected_candidate_generation: Optional[str] = None,
     expected_preservation_snapshot_sha256: Optional[str] = None,
+    latest_completed_at: Optional[str] = None,
 ) -> tuple[bool, str]:
     """Return (passed, reason). Never treats missing/UNKNOWN as PASS."""
 
@@ -140,13 +149,13 @@ def evaluate_gate_evidence(
     except CanaryAssembleError as exc:
         return False, str(exc)
 
-    if payload.get("schema_version") != GATE_EVIDENCE_SCHEMA_VERSION:
+    if type(payload.get("schema_version")) is not int or payload["schema_version"] != GATE_EVIDENCE_SCHEMA_VERSION:
         return False, f"{path}: schema_version must be {GATE_EVIDENCE_SCHEMA_VERSION}"
     gate = payload.get("gate")
     if gate != expected_gate:
         return False, f"{path}: gate must be {expected_gate!r} (got {gate!r})"
     result = payload.get("result")
-    if result not in ALLOWED_RESULTS:
+    if not isinstance(result, str) or result not in ALLOWED_RESULTS:
         return False, f"{path}: result must be one of {sorted(ALLOWED_RESULTS)}"
     target = payload.get("target_commit")
     if not isinstance(target, str) or not canary.COMMIT_RE.fullmatch(target):
@@ -157,7 +166,21 @@ def evaluate_gate_evidence(
             f"{path}: target_commit mismatch ({target} != {expected_commit})",
         )
     try:
-        _require_iso_timestamp(payload.get("completed_at"), field="completed_at", path=path)
+        evidence_completed_at = _require_iso_timestamp(
+            payload.get("completed_at"), field="completed_at", path=path
+        )
+        if latest_completed_at is not None:
+            manifest_completed_at = _require_iso_timestamp(
+                latest_completed_at, field="manifest completed_at", path=Path("<cli>")
+            )
+            evidence_time = datetime.fromisoformat(
+                evidence_completed_at.replace("Z", "+00:00")
+            )
+            manifest_time = datetime.fromisoformat(
+                manifest_completed_at.replace("Z", "+00:00")
+            )
+            if evidence_time > manifest_time:
+                return False, f"{path}: completed_at is later than manifest completed_at"
     except CanaryAssembleError as exc:
         return False, str(exc)
 
@@ -245,6 +268,7 @@ def collect_gate_results(
     expected_commit: str,
     expected_candidate_generation: str,
     expected_preservation_snapshot_sha256: str,
+    latest_completed_at: str,
 ) -> tuple[dict[str, bool], list[str]]:
     """Evaluate all eight gates. Missing files are failures, never true."""
 
@@ -262,6 +286,7 @@ def collect_gate_results(
             expected_commit=expected_commit,
             expected_candidate_generation=expected_candidate_generation,
             expected_preservation_snapshot_sha256=expected_preservation_snapshot_sha256,
+            latest_completed_at=latest_completed_at,
         )
         gates[gate] = passed
         if not passed:
@@ -389,11 +414,13 @@ def assemble_canary_acceptance(
     output: Path,
     gate_paths: Mapping[str, Path],
 ) -> tuple[dict[str, Any], str]:
+    _require_iso_timestamp(completed_at, field="completed_at", path=Path("<cli>"))
     gates, problems = collect_gate_results(
         gate_paths,
         expected_commit=target_commit,
         expected_candidate_generation=candidate_generation,
         expected_preservation_snapshot_sha256=preservation_snapshot_sha256,
+        latest_completed_at=completed_at,
     )
     if problems:
         raise CanaryAssembleError(
