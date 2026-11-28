@@ -75,9 +75,19 @@ def test_unrecomputed_contract_digest_is_refused(protocol, monkeypatch, field):
         finalized_capture(store, template['sourceGenerationId'], template['runDate'])
 
 
-@pytest.mark.parametrize('cadence', ['monthly', 'quarterly', 'annually'])
-def test_conflicting_published_interest_cadence_is_refused(protocol, cadence):
+@pytest.mark.parametrize('cadence', [
+    None, 'maturity', 'at_maturity', 'fortnightly', 'four_weekly', 'monthly',
+    'quarterly', 'semi_annually', 'annually', 'fortnightly_or_monthly',
+])
+def test_canonical_published_interest_cadence_is_accepted(protocol, cadence):
     _, template, core, _ = protocol
     row = {**core['sections']['TD']['rates'][0], 'interest_payment': cadence}
-    with pytest.raises(ValueError, match='pay at maturity'):
+    validate_row_semantics(template, row)
+
+
+@pytest.mark.parametrize('cadence', ['unknown', 'weekly'])
+def test_unsupported_interest_cadence_is_refused(protocol, cadence):
+    _, template, core, _ = protocol
+    row = {**core['sections']['TD']['rates'][0], 'interest_payment': cadence}
+    with pytest.raises(ValueError, match='unsupported interest payment cadence'):
         validate_row_semantics(template, row)
