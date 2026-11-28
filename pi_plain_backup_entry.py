@@ -82,18 +82,19 @@ def failure_record(action,nonce,stage,error):
     raw=(json.dumps(value,sort_keys=True)+'\n').encode()
     directory=os.open(private,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     final='failure-'+action+'.json'
-    temporary='.'+final+'.'+str(os.getpid())+'.tmp'
+    temporary='.'+final+'.'+str(os.getpid())+'.'+os.urandom(8).hex()+'.tmp'
     try:
-        fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
         try:
-            if os.write(fd,raw)!=len(raw):raise RuntimeError('short failure receipt')
-            os.fchmod(fd,0o600);os.fsync(fd)
-        finally:os.close(fd)
-        try:
+            fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
+            try:
+                if os.write(fd,raw)!=len(raw):raise RuntimeError('short failure receipt')
+                os.fchmod(fd,0o600);os.fsync(fd)
+            finally:os.close(fd)
             os.link(temporary,final,src_dir_fd=directory,dst_dir_fd=directory,follow_symlinks=False)
             os.fsync(directory)
         finally:
-            os.unlink(temporary,dir_fd=directory)
+            try:os.unlink(temporary,dir_fd=directory)
+            except FileNotFoundError:pass
     finally:os.close(directory)
 
 
