@@ -107,7 +107,79 @@ require_regular_file() {
 }
 
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+rollback_root="$tmp/rollback"
+rollback_log="$tmp/rollback.log"
+mkdir "$rollback_root"
+: > "$rollback_log"
+rollback_count=0
+install_started=0
+install_committed=0
+
+snapshot_destination() {
+  destination="$1"
+  if [ -L "$destination" ]; then
+    echo "Refusing symlinked install destination: $destination" >&2
+    exit 1
+  fi
+  rollback_count=$((rollback_count + 1))
+  key="$rollback_count"
+  if sudo test -e "$destination"; then
+    sudo test -f "$destination" || {
+      echo "Refusing non-regular install destination: $destination" >&2
+      exit 1
+    }
+    sudo cp -a -- "$destination" "$rollback_root/$key"
+    printf 'R|%s|%s\n' "$key" "$destination" >> "$rollback_log"
+  else
+    printf 'N|%s|%s\n' "$key" "$destination" >> "$rollback_log"
+  fi
+}
+
+install_file() {
+  mode="$1"
+  owner="$2"
+  group="$3"
+  source="$4"
+  destination="$5"
+  snapshot_destination "$destination"
+  install_started=1
+  if [ -n "$owner" ]; then
+    sudo install -o "$owner" -g "$group" -m "$mode" "$source" "$destination"
+  else
+    sudo install -m "$mode" "$source" "$destination"
+  fi
+}
+
+rollback_install() {
+  echo "Install did not complete; restoring the previous backup control set" >&2
+  while IFS='|' read -r kind key destination; do
+    [ -n "$destination" ] || continue
+    if [ "$kind" = R ]; then
+      sudo cp -a -- "$rollback_root/$key" "$destination"
+    else
+      sudo rm -f -- "$destination"
+    fi
+  done < "$rollback_log"
+  if [ "$gate_bytes_only" -eq 0 ]; then
+    sudo systemctl disable --now ar-local-backup.timer ar-local-restore-drill.timer >/dev/null 2>&1 || true
+    sudo systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+}
+
+cleanup_install() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  if [ "$status" -ne 0 ] && [ "$install_started" -eq 1 ] && [ "$install_committed" -eq 0 ]; then
+    rollback_install || true
+  fi
+  sudo rm -rf -- "$rollback_root" >/dev/null 2>&1 || true
+  rm -rf -- "$tmp" >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup_install EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 source_tree="$tmp/source"
 mkdir "$source_tree"
 git -C "$repo" archive --format=tar "$candidate" > "$tmp/source.tar"
@@ -168,7 +240,7 @@ if [ "$gate_bytes_only" -eq 0 ]; then
   for name in ar-local-backup.service ar-local-restore-drill.service; do
     require_regular_file "$source_tree/deploy/pi/$name"
     render "$source_tree/deploy/pi/$name" "$tmp/$name"
-    sudo install -m 0644 "$tmp/$name" "/etc/systemd/system/$name"
+    install_file 0644 "" "" "$tmp/$name" "/etc/systemd/system/$name"
   done
 fi
 
@@ -219,12 +291,12 @@ for name in \
   laptop_backup_daily_verify.py
 do
   require_regular_file "$source_tree/$name"
-  sudo install -o root -g root -m 0644 "$source_tree/$name" "$trusted/$name"
+  install_file 0644 root root "$source_tree/$name" "$trusted/$name"
 done
 sudo install -d -o root -g root -m 0755 "$trusted/contracts"
 for name in export-contract-v2.schema.json observation-v1.schema.json product-accounting-v1.schema.json pi-backup-boot-proof-v1.schema.json pi-deployment-acceptance-v1.schema.json pi-preservation-snapshot-v1.schema.json pi-restore-acceptance-v1.schema.json pi-rollback-acceptance-v1.schema.json; do
   require_regular_file "$source_tree/contracts/$name"
-  sudo install -o root -g root -m 0644 "$source_tree/contracts/$name" "$trusted/contracts/$name"
+  install_file 0644 root root "$source_tree/contracts/$name" "$trusted/contracts/$name"
 done
 (
   cd "$source_tree"
@@ -284,7 +356,7 @@ done
 if [ "$gate_bytes_only" -eq 0 ]; then
   for name in ar-local-backup.timer ar-local-restore-drill.timer; do
     require_regular_file "$source_tree/deploy/pi/$name"
-    sudo install -m 0644 "$source_tree/deploy/pi/$name" "/etc/systemd/system/$name"
+    install_file 0644 "" "" "$source_tree/deploy/pi/$name" "/etc/systemd/system/$name"
   done
 fi
 
@@ -295,9 +367,9 @@ for wrapper_src in \
 do
   require_regular_file "$source_tree/$wrapper_src"
 done
-sudo install -m 0755 "$source_tree/deploy/pi/ar-local-restore-latest.sh" /usr/local/bin/ar-local-restore-latest
-sudo install -m 0755 "$source_tree/deploy/pi/ar-local-backup-gate.sh" /usr/local/bin/ar-local-backup-gate
-sudo install -m 0755 "$source_tree/deploy/pi/ar-local-backup-run.sh" /usr/local/bin/ar-local-backup-run
+install_file 0755 "" "" "$source_tree/deploy/pi/ar-local-restore-latest.sh" /usr/local/bin/ar-local-restore-latest
+install_file 0755 "" "" "$source_tree/deploy/pi/ar-local-backup-gate.sh" /usr/local/bin/ar-local-backup-gate
+install_file 0755 "" "" "$source_tree/deploy/pi/ar-local-backup-run.sh" /usr/local/bin/ar-local-backup-run
 
 # Record wrappers under their installed absolute paths so both this installer and
 # runtime `ar-local-backup-gate` (cd $trusted && sha256sum -c) accept the same
@@ -313,7 +385,7 @@ append_installed_wrapper_hash deploy/pi/ar-local-backup-gate.sh /usr/local/bin/a
 append_installed_wrapper_hash deploy/pi/ar-local-backup-run.sh /usr/local/bin/ar-local-backup-run
 
 sudo install -d -o root -g root -m 0755 /etc/ar-local
-sudo install -o root -g root -m 0644 "$tmp/backup-gate.sha256" /etc/ar-local/backup-gate.sha256
+install_file 0644 root root "$tmp/backup-gate.sha256" /etc/ar-local/backup-gate.sha256
 if [ -L /var/lib/ar-local-day-archives ]; then
   echo "Refusing symlinked day-archive spool: /var/lib/ar-local-day-archives" >&2
   exit 1
@@ -388,3 +460,5 @@ if [ -n "$prod_repo" ]; then
     exit 1
   fi
 fi
+
+install_committed=1
