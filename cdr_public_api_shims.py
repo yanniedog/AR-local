@@ -109,10 +109,10 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
         con.row_factory = sqlite3.Row
         rows = con.execute(
             """
-            SELECT provider, product_id, product_name, rate, term_months, interest_payment
+            SELECT provider, product_id, product_name, rate, term, term_months, interest_payment
             FROM bank_rates
             WHERE run_date = ? AND dataset = 'TD' AND rate_family = 'deposit'
-              AND rate IS NOT NULL AND rate != '' AND term_months IS NOT NULL AND term_months != ''
+              AND rate IS NOT NULL AND rate != '' AND term IS NOT NULL AND term != ''
             LIMIT ?
             """,
             (run_date, limit),
@@ -122,12 +122,13 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
         rate = percent_rate(row["rate"])
         if rate is None or rate < min_rate:
             continue
+        months = None
         try:
-            months = int(float(row["term_months"]))
+            parsed_months = int(float(row["term_months"]))
+            if parsed_months > 0:
+                months = parsed_months
         except (TypeError, ValueError):
-            continue
-        if months <= 0:
-            continue
+            pass
         out.append(
             {
                 "collection_date": run_date,
@@ -135,6 +136,7 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
                 "product_id": row["product_id"],
                 "product_name": row["product_name"],
                 "interest_rate": rate,
+                "term": row["term"],
                 "term_months": months,
                 "interest_payment": row["interest_payment"] or "",
             },
