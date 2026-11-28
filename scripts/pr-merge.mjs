@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { progressPullRequest, enableSquashAutoMerge } from './lib/pr-branch-sync.mjs';
+import { progressPullRequest, closeoutSquashMerge } from './lib/pr-branch-sync.mjs';
 import { hasGh } from './lib/gh-pr-review-threads.mjs';
 import { prepareExplicitCloseout } from './lib/pr-closeout-guard.mjs';
 
@@ -29,14 +29,14 @@ function main() {
     process.exit(1);
   }
   if (args.enableOnly) {
-    const auto = enableSquashAutoMerge(args.pr, { dryRun: args.dryRun });
-    console.log(`auto-merge ${auto.action}: ${auto.detail}`);
-    process.exit(auto.ok ? 0 : auto.exitCode || 1);
+    const merge = closeoutSquashMerge(args.pr, { dryRun: args.dryRun });
+    console.log(`merge ${merge.action}: ${merge.detail}`);
+    process.exit(merge.ok ? 0 : merge.exitCode || 1);
   }
-  const r = progressPullRequest(args.pr, { dryRun: args.dryRun, syncBranch: !args.noSync, enableAuto: true });
+  const r = progressPullRequest(args.pr, { dryRun: args.dryRun, syncBranch: !args.noSync, closeout: true });
   if (r.sync && !args.noSync) console.log(`sync ${r.sync.action}: ${r.sync.detail}`);
-  if (r.autoMerge) console.log(`auto-merge ${r.autoMerge.action}: ${r.autoMerge.detail}`);
+  if (r.merge) console.log(`merge ${r.merge.action}: ${r.merge.detail}`);
   if (r.blocked) process.exit(r.sync?.exitCode === 2 ? 2 : 1);
-  process.exit(r.ok ? 0 : r.autoMerge?.exitCode || 1);
+  process.exit(r.ok ? 0 : r.merge?.exitCode || 1);
 }
 main();

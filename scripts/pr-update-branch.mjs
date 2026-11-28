@@ -3,7 +3,6 @@
  * Update a PR branch when behind origin/main (WORKFLOW.md step 7 pre-merge).
  */
 import {
-  enableSquashAutoMerge,
   progressPullRequest,
   updatePrBranch,
 } from './lib/pr-branch-sync.mjs';
@@ -46,19 +45,19 @@ function main() {
   }
 
   try {
-    if (args.progress) {
+    if (args.progress || args.enableAuto) {
       const result = progressPullRequest(args.pr, {
         dryRun: args.dryRun,
         syncBranch: true,
-        enableAuto: args.enableAuto,
+        closeout: args.enableAuto,
       });
       if (result.sync) console.log(`pr-update-branch: sync ${result.sync.action} — ${result.sync.detail}`);
-      if (result.autoMerge) console.log(`pr-update-branch: auto-merge ${result.autoMerge.action} — ${result.autoMerge.detail}`);
+      if (result.merge) console.log(`pr-update-branch: merge ${result.merge.action} — ${result.merge.detail}`);
       if (result.blocked) {
         if (result.sync?.hint) console.error(`pr-update-branch: ${result.sync.hint}`);
         process.exit(result.sync?.exitCode === 2 ? 2 : 1);
       }
-      process.exit(result.ok ? 0 : 1);
+      process.exit(result.ok ? 0 : result.merge?.exitCode || 1);
     }
 
     const sync = updatePrBranch(args.pr, { dryRun: args.dryRun });
@@ -66,11 +65,6 @@ function main() {
     if (sync.hint) console.error(`pr-update-branch: ${sync.hint}`);
     if (!sync.ok) process.exit(sync.exitCode === 2 ? 2 : 1);
 
-    if (args.enableAuto) {
-      const auto = enableSquashAutoMerge(args.pr, { dryRun: args.dryRun });
-      console.log(`pr-update-branch: auto-merge ${auto.action} — ${auto.detail}`);
-      if (!auto.ok) process.exit(auto.exitCode || 1);
-    }
     process.exit(0);
   } catch (e) {
     console.error(`pr-update-branch: ${e.message}`);
