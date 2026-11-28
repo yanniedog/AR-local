@@ -175,3 +175,19 @@ def test_parent_imports_only_hashed_snapshot_without_root_search_path(monkeypatc
     assert module.approval()['qualified'] and sys.path==before
     rows[parent.ROOT/'pi_shared_queue_post_hooks.py']=b'raise RuntimeError("unapproved source")'
     with pytest.raises(RuntimeError):parent.load_hooks()
+
+
+@pytest.mark.skipif(os.name!='posix',reason='actual root-private diagnostic descriptor semantics')
+def test_incomplete_failure_receipt_never_publishes_final_name(tmp_path,monkeypatch):
+    private=tmp_path/NONCE;private.mkdir(mode=0o700)
+    monkeypatch.setattr(entry,'STATE',tmp_path)
+    original_lstat=Path.lstat
+    def trusted_stat(path):
+        info=original_lstat(path)
+        return SimpleNamespace(st_uid=0,st_mode=stat.S_IFDIR|(0o700 if path==private else 0o755))
+    monkeypatch.setattr(Path,'lstat',trusted_stat)
+    monkeypatch.setattr(entry.os,'write',lambda _fd,_raw:0)
+    with pytest.raises(RuntimeError,match='short failure receipt'):
+        entry.failure_record('finish',NONCE,'worker',RuntimeError('private'))
+    assert not (private/'failure-finish.json').exists()
+    assert not list(private.glob('.failure-finish.json.*.tmp'))
