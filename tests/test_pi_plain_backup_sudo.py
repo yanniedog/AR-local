@@ -125,6 +125,10 @@ def test_failure_receipt_is_private_bounded_first_failure_and_never_contains_exc
         info=original(path)
         return SimpleNamespace(st_uid=0,st_mode=stat.S_IFDIR|(0o700 if path==private else 0o755))
     monkeypatch.setattr(Path,'lstat',trusted_stat)
+    # An interrupted legacy write must not keep the final name reserved.
+    (private/'failure-acquire.json').write_bytes(b'{')
+    write=os.write
+    monkeypatch.setattr(os,'write',lambda fd,raw:write(fd,raw[:7]))
     entry.failure_record('acquire',NONCE,'admission_controller',RuntimeError('private-token-and-command'))
     path=private/'failure-acquire.json';raw=path.read_bytes();value=json.loads(raw)
     assert len(raw)<1024 and b'private-token' not in raw and value['stage']=='admission_controller'
