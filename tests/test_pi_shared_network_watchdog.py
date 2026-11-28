@@ -206,6 +206,18 @@ def test_tailscale_ssh_or_unknown_preferences_defer_without_pty(prefs):
     assert network_mutations(calls) == []
 
 
+@pytest.mark.parametrize('processes', [
+    'sshd sshd: /usr/sbin/sshd -D [listener]',
+    'sshd sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups',
+])
+def test_idle_sshd_listener_is_not_a_remote_session(processes):
+    def run(args, **kwargs):
+        return result('{"RunSSH":false}' if args[0] == 'tailscale'
+                      else processes if args[0] == 'ps' else '')
+    with patch.object(network, 'command', run):
+        assert not network.remote_sessions_active()
+
+
 @pytest.mark.parametrize('processes', ['sshd sshd: pi@notty', 'sshd sshd: pi@pts/1',
                                        'tailscaled /usr/sbin/tailscaled be-child ssh --uid=1000'])
 def test_nonstandard_port_or_noninteractive_sshd_session_is_detected(processes):
