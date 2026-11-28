@@ -88,6 +88,12 @@ def _core_with_logo_budget(core, available_bytes):
     wire = _gzip_bytes(core)
     if len(wire) <= available_bytes:
         return core, wire
+    if "exact_rate_moves" in core:
+        # Preserve the daily catalogue on editions where optional evidence cannot fit.
+        core = {key: value for key, value in core.items() if key != "exact_rate_moves"}
+        wire = _gzip_bytes(core)
+        if len(wire) <= available_bytes:
+            return core, wire
     from app_payload_provider_avatar import provider_avatar
 
     artwork = sorted(
