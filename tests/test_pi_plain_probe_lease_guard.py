@@ -77,3 +77,20 @@ def test_monotonic_regression_is_rejected_per_entry():
     now[0]=-0.001
     with pytest.raises(RuntimeError,match='monotonic clock changed'):
         guard()
+
+
+def test_slow_verification_gets_full_interval_after_it_finishes():
+    guard,lease,now,observed=guard_fixture()
+    def delayed(data):
+        observed.append((now[0],data))
+        now[0]+=0.125
+    lease.verify=delayed
+    guard(force=True)
+    guard()
+    assert len(observed)==1
+    now[0]+=0.099
+    guard()
+    assert len(observed)==1
+    now[0]+=0.001
+    guard()
+    assert len(observed)==2
