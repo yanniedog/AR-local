@@ -18,18 +18,7 @@ MAX_CORE_RAW = 32 * 1024 * 1024
 MAX_CAPTURES = 4
 MAX_CAPTURE_BYTES = 32 * 1024 * 1024
 _OPERATION = ContextVar('executable_source_operation', default=None)
-SUPPORTED_INTEREST_PAYMENTS = frozenset({
-    None,
-    'maturity',
-    'at_maturity',
-    'fortnightly',
-    'four_weekly',
-    'monthly',
-    'quarterly',
-    'semi_annually',
-    'annually',
-    'fortnightly_or_monthly',
-})
+SUPPORTED_INTEREST_PAYMENTS = frozenset({None, 'maturity', 'at_maturity'})
 
 
 def source_checked(function):
@@ -170,7 +159,7 @@ def validate_row_semantics(template, row):
     if row.get('rate_type') != 'FIXED':
         raise ValueError('Executable selected variant is not fixed')
     if row.get('interest_payment') not in SUPPORTED_INTEREST_PAYMENTS:
-        raise ValueError('Executable selected variant has unsupported interest payment cadence')
+        raise ValueError('Executable selected variant does not pay at maturity')
 
 
 def validate_current_sources(store, template):
