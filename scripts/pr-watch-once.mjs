@@ -118,8 +118,15 @@ async function runCycle(args) {
     if (hint && !args.quiet) {
       console.error(`  PR #${pr.number} (${pr.headRefName}): ${hint}`);
     }
-    try { progressPullRequest(pr.number); } catch (e) { if (!args.quiet) console.error(`  PR #${pr.number}: ${e.message}`); }
-    const gateResult = auditPr(pr.number, { quiet: args.quiet, json: args.json });
+    let gateResult;
+    try {
+      const progress = progressPullRequest(pr.number);
+      if (progress.merge?.action === 'merged') {
+        status(`  PR #${pr.number}: ${progress.merge.detail}`, { quiet: args.quiet, json: args.json });
+        gateResult = { pass: true, gates: [] };
+      }
+    } catch (e) { if (!args.quiet) console.error(`  PR #${pr.number}: ${e.message}`); }
+    gateResult ??= auditPr(pr.number, { quiet: args.quiet, json: args.json });
     results.push({
       number: pr.number,
       title: pr.title,
