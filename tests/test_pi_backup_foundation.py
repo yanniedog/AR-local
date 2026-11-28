@@ -32,9 +32,17 @@ COMMIT = "a" * 40
 DIGEST = "b" * 64
 
 
-def test_snapshot_preserves_status_and_legacy_nginx_configs() -> None:
-    assert Path("/etc/nginx/sites-available/ar-local-status") in backup.SYSTEM_CONFIGURATION_PATHS
-    assert Path("/etc/nginx/sites-available/ar-local-dashboard") in backup.SYSTEM_CONFIGURATION_PATHS
+def test_snapshot_pins_production_configuration_and_secret_inventories() -> None:
+    assert backup.SYSTEM_CONFIGURATION_PATHS == (
+        Path("/etc/fstab"),
+        Path("/etc/nginx/sites-available/ar-local-status"),
+        Path("/etc/nginx/sites-available/ar-local-dashboard"),
+    )
+    assert backup.SECRET_PATHS == (
+        Path("/etc/ar-local/app-payload.env"),
+        Path("/etc/ar-local/notify.env"),
+        Path("/etc/ar-local/payload.key"),
+    )
 
 
 def valid_snapshot_manifest(files: list[dict[str, object]]) -> dict[str, object]:
