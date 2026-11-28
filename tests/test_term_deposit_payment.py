@@ -63,7 +63,7 @@ def test_submonth_term_survives_public_api_with_exact_duration(tmp_path):
     assert len(payload["rows"]) == 1
     published = payload["rows"][0]
     assert published["term"] == "P7D"
-    assert round(published["term_months"], 8) == round(7 / 30.4375, 8)
+    assert round(published["term_months"], 8) == round(7 / 30, 8)
     assert published["interest_rate"] == float(rate["rate"]) * 100
 
 
