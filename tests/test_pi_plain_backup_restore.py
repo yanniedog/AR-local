@@ -262,13 +262,15 @@ def test_windows_new_workspace_has_protected_user_system_dacl(tmp_path):
         kernel.LocalFree(ct.cast(text, wt.LPVOID))
 
 
-@pytest.mark.parametrize('change', ['truncate', 'extra-frame', 'checksum'])
+@pytest.mark.parametrize('change', ['truncate', 'extra-frame', 'checksum', 'missing-checksum'])
 def test_frame_corruption_detected_even_if_compressed_hash_in_catalog_matches(tmp_path, change):
     mirror, catalog_path, _ = make_recovery(tmp_path)
     catalog = json.loads(catalog_path.read_text()); descriptor = catalog['packs'][0]['descriptor']
     archive = next(mirror.glob('packs/*/archive.tar.zst')); value = archive.read_bytes()
     if change == 'truncate':
         value = value[:-4]
+    elif change == 'missing-checksum':
+        value = zstandard.ZstdCompressor(write_checksum=False).compress(zstandard.ZstdDecompressor().decompress(value))
     elif change == 'extra-frame':
         value += zstandard.ZstdCompressor(write_checksum=True).compress(b'')
     else:
@@ -279,6 +281,8 @@ def test_frame_corruption_detected_even_if_compressed_hash_in_catalog_matches(tm
     with pytest.raises((ValueError, zstandard.ZstdError)):
         run(tmp_path, mirror, catalog_path)
     assert not (tmp_path / 'restored/restore-result.json').exists()
+    if change == 'missing-checksum':
+        assert not list((tmp_path / 'restored').glob('manifest-*.json'))
 
 
 @pytest.mark.parametrize('value', ['a/b<c', 'a/b>c', 'a/b"c', 'a/b|c', 'a/b?c', 'a/b*c', 'a/b\x01c',

@@ -260,14 +260,19 @@ def load_index(root, catalog, db, guard):
     return count
 
 
+def checked_frame_header(source, guard):
+    guard()
+    header = source.read(18)
+    parameters = zstandard.get_frame_parameters(header)
+    if parameters.window_size > 128 * 1024**2 or not parameters.has_checksum or parameters.dict_id:
+        raise ValueError('unsupported recovery compression frame')
+    return zstandard.frame_header_size(header)
+
+
 def frame(path, guard):
     """Require exactly one complete checksummed, dictionary-free Zstd frame."""
     with path.open('rb') as source:
-        guard(); header = source.read(18)
-        parameters = zstandard.get_frame_parameters(header)
-        if parameters.window_size > 128 * 1024**2 or not parameters.has_checksum or parameters.dict_id:
-            raise ValueError('unsupported recovery compression frame')
-        source.seek(zstandard.frame_header_size(header))
+        source.seek(checked_frame_header(source, guard))
         while True:
             guard(); raw = source.read(3)
             if len(raw) != 3:
@@ -353,6 +358,8 @@ def restore_pack(root, descriptor, db, work, guard, *, manifest_only=False):
     checked = databases = 0
     sql = hashlib.sha256()
     with archive.open('rb') as source:
+        checked_frame_header(source, guard)
+        source.seek(0)
         decoder = zstandard.ZstdDecompressor(max_window_size=128 * 1024**2)
         with decoder.stream_reader(Guarded(source, guard), read_across_frames=True) as stream:
             bounded = Guarded(stream, guard, limit)
