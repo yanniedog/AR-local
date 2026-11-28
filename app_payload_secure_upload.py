@@ -41,8 +41,8 @@ ASSET = re.compile(
 )
 
 
-EVIDENCE_ASSET = re.compile(r'product-(?:evidence|response)-(?:capability|index|shard)-[a-f0-9]{64}\\.json\\.gz')
-HASH_ASSET = re.compile(r"[a-f0-9]{64}\\.json(?:\\.gz)?")
+EVIDENCE_ASSET = re.compile(r'product-(?:evidence|response)-(?:capability|index|shard)-[a-f0-9]{64}\.json\.gz')
+HASH_ASSET = re.compile(r"[a-f0-9]{64}\.json(?:\.gz)?")
 
 
 def classify_asset(name: str) -> str:
