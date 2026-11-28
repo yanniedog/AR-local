@@ -54,6 +54,11 @@ def test_submonth_term_survives_public_api_with_exact_duration(tmp_path):
             ("2026-10-14", product["brand"], product["productId"], product["name"], rate["rate"],
              rate["additionalValue"], normalized["term_months"], normalized["interest_payment"]),
         )
+        connection.execute(
+            "INSERT INTO bank_rates VALUES (?, 'TD', 'deposit', ?, ?, ?, ?, ?, ?, ?)",
+            ("2026-10-14", "Invalid Bank", "bad-term", "Invalid Term", "4.50",
+             "", "not-a-duration", "monthly"),
+        )
     payload = json.loads(latest_term_deposit_rows(db_path, "2026-10-14", {}))
     assert len(payload["rows"]) == 1
     published = payload["rows"][0]
