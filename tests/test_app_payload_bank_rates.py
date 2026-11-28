@@ -54,3 +54,14 @@ def test_export_packaging_keeps_missing_days_and_rejects_other_rate_families(tmp
     embed_bank_rate_history(current, tmp_path)
     assert current['bank_rate_history']['run_dates'] == ['2026-09-20', '2026-09-21', '2026-09-22']
     assert current['bank_rate_history']['sections']['Mortgage'] == [[[0, 1, [5.0]], [2, 1, [5.0]]]]
+
+
+def test_income_plus_movements_match_each_published_term():
+    from app_payload_bank_rates import latest_tier_move
+
+    # Australian Military Bank, November 2026 archive, rate indexes 9 and 10.
+    days = [f"2026-11-{day}" for day in range(23, 29)]
+    for old, new in [(5.35, 5.6), (5.3, 5.5)]:
+        spans = [[0, 1, [old]], [1, 5, [new]]]
+        assert latest_tier_move(days, spans, new) == [days[0], old / 100, days[1], new / 100]
+        assert latest_tier_move(days, spans[1:], new) is None

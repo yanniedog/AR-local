@@ -38,6 +38,25 @@ def rate_percent(value):
     return number if number > 1 else number * 100
 
 
+def latest_tier_move(dates, spans, current):
+    """Only consecutive unambiguous observations ending at the current rate."""
+    previous = change = None
+    end = 0
+    for start, length, values in spans:
+        if start != end or len(values) != 1:
+            previous = change = None
+        end = start + length
+        if len(values) != 1:
+            continue
+        rate = values[0]
+        if previous is not None and not math.isclose(previous, rate, abs_tol=1e-10):
+            change = [dates[start - 1], previous / 100, dates[start], rate / 100]
+        previous = rate
+    if end == len(dates) and previous is not None and current is not None and math.isclose(previous, current, abs_tol=1e-10):
+        return change
+    return None
+
+
 class _History:
     """One pass, bounded memory: encoded tier series, never daily catalogues."""
 
@@ -79,6 +98,20 @@ class _History:
             "schema_version": 1, "run_dates": self.dates,
             "row_tiers": self.row_tiers, "sections": self.sections,
         }
+        moves = {}
+        for section in VALID_SECTIONS:
+            by_product = {}
+            for row, tier in zip(self.core["sections"][section]["rates"], self.row_tiers[section]):
+                index = row.get("rate_index")
+                if not row.get("product_key") or type(index) is not int:
+                    continue
+                move = latest_tier_move(self.dates, self.sections[section][tier], rate_percent(row.get("rate")))
+                entries = by_product.setdefault(row["product_key"], {})
+                # An index collision cannot identify a selected occurrence.
+                entries[index] = None if index in entries else move
+            moves[section] = {key: {idx: move for idx, move in entries.items() if move}
+                              for key, entries in by_product.items() if any(entries.values())}
+        self.core["exact_rate_moves"] = moves
         if unavailable:
             self.core["bank_rate_history"]["unavailable_dates"] = unavailable
 
