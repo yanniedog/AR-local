@@ -22,7 +22,8 @@ _PAYMENT_STATEMENT = re.compile(
     r"(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(" + "|".join(_PAYMENT_LABELS) + r")\.?"
 )
 _PAYMENT_PROSE = re.compile(
-    r"\binterest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)\b"
+    r"\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)"
+    r"|(?:paid|payable)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|at maturity))\b"
 )
 _EXACT_PAYMENT_DISCLOSURES = {
     "12 months - interest paid fortnightly (every 14 days)": "fortnightly",
@@ -81,7 +82,9 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
                "P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
                "P12M": "annually", "P1Y": "annually"}.get(frequency)
     text = [item.get("additionalInfo")]
-    text.extend(tier.get("additionalInfo") for tier in (item.get("tiers") or []) if isinstance(tier, Mapping))
+    tiers = item.get("tiers")
+    if isinstance(tiers, list):
+        text.extend(tier.get("additionalInfo") for tier in tiers if isinstance(tier, Mapping))
     explicit = set()
     unreviewed_payment_prose = False
     for value in text:
