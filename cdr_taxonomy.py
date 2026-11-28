@@ -214,7 +214,15 @@ def classify_bank_rate_row(
         parts.append("TIERED" if has_tier else "FLAT")
 
     elif pc == "TERM_DEPOSIT":
-        tm = _parse_term_months(ribbon, flat_base)
+        # TD normalization deliberately leaves sub-month or invalid durations
+        # without a whole-month facet. Do not reparse the raw exact term here.
+        tm = None
+        try:
+            parsed_tm = float(ribbon.get("term_months"))
+            if parsed_tm.is_integer() and 0 < parsed_tm <= 1200:
+                tm = int(parsed_tm)
+        except (TypeError, ValueError):
+            pass
         parts.append(f"{tm}M" if tm else "OTHER_TERM")
         ip = str(ribbon.get("interest_payment") or "").strip()
         parts.append(_INTEREST_PAYMENT_MAP.get(ip, "OTHER"))
