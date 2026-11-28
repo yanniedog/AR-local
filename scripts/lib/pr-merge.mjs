@@ -26,6 +26,16 @@ export function mergePullRequest(prNumber, opts = {}) {
       `CI pending: ${(ci.pendingNames || []).join(', ') || 'verified current head unavailable'}`);
     return { ok: false, stdout: '', stderr: detail, exitCode: ci.ok && !ci.failed && ci.pending ? 2 : 1 };
   }
+  const snapshot = run('gh', ['pr', 'view', String(prNumber), '--json', 'headRefOid,updatedAt'], { encoding: 'utf8', timeout: GH_TIMEOUT_MS });
+  let current;
+  try { current = JSON.parse(snapshot.stdout); } catch { /* Missing evidence blocks closeout. */ }
+  const lastActivity = Date.parse(current?.updatedAt);
+  if (snapshot.status !== 0 || current?.headRefOid !== ci.headSha || !Number.isFinite(lastActivity)) {
+    return { ok: false, stdout: '', stderr: 'Could not verify review window on the tested head', exitCode: 2 };
+  }
+  if (Date.now() - lastActivity < 10 * 60_000) {
+    return { ok: false, stdout: '', stderr: 'Review window open; retry closeout after ten minutes of quiet', exitCode: 2 };
+  }
   const args = ['pr', 'merge', String(prNumber), ...PR_MERGE_FLAGS, '--match-head-commit', ci.headSha, ...extraArgs];
   if (dryRun) {
     return { ok: true, stdout: `gh ${args.join(' ')}`, stderr: '', exitCode: 0 };
