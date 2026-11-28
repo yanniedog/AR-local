@@ -471,8 +471,12 @@
     texts.forEach(function (value) {
       if (typeof value !== 'string') return;
       var text = lower(value);
-      if (text === 'interest paid - fortnightly or monthly as nominated and balance on maturity') {
-        named.add('fortnightly_or_monthly');
+      var exactDisclosure = {
+        '12 months - interest paid fortnightly (every 14 days)': 'fortnightly',
+        'interest paid - fortnightly or monthly as nominated and balance on maturity': 'fortnightly_or_monthly',
+      }[text];
+      if (exactDisclosure) {
+        named.add(exactDisclosure);
         return;
       }
       var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(text);
