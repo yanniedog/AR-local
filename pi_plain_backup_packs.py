@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import sqlite3
 import tarfile
 import stat
+import unicodedata
 
 import zstandard
 
@@ -48,6 +49,7 @@ class PackIndex:
         self.db.execute('PRAGMA cache_size=-2048')
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('CREATE TABLE rows (group_key TEXT, logical TEXT PRIMARY KEY, folded TEXT UNIQUE, value TEXT)')
+        self.db.execute('CREATE TABLE recovery_paths (path TEXT PRIMARY KEY, is_file INTEGER NOT NULL)')
         self.db.execute('CREATE INDEX grouped ON rows(group_key,logical)')
         self.db.execute('CREATE TABLE source_dirs (path TEXT PRIMARY KEY, identity TEXT)')
         self.db.execute('CREATE TABLE verified_packs (group_key TEXT PRIMARY KEY, pack_id TEXT)')
@@ -58,11 +60,29 @@ class PackIndex:
             validate_archive_path(row['logical_path'], {})
             if len(row['logical_path'].encode('utf-8')) > 4096 or type(row['size']) is not int or row['size'] < 0:
                 raise ValueError('invalid archive path/size')
+            folded = unicodedata.normalize('NFC', row['logical_path']).casefold()
+            parts = folded.split('/')
             try:
+                for index in range(1, len(parts)):
+                    ancestor = '/'.join(parts[:index])
+                    existing = self.db.execute(
+                        'SELECT is_file FROM recovery_paths WHERE path=?', (ancestor,)
+                    ).fetchone()
+                    if existing == (1,):
+                        raise ValueError('file and descendant recovery paths collide')
+                    self.db.execute(
+                        'INSERT OR IGNORE INTO recovery_paths VALUES(?,0)', (ancestor,)
+                    )
+                existing = self.db.execute(
+                    'SELECT is_file FROM recovery_paths WHERE path=?', (folded,)
+                ).fetchone()
+                if existing is not None:
+                    raise ValueError('duplicate, normalized, or ancestor recovery path collision')
+                self.db.execute('INSERT INTO recovery_paths VALUES(?,1)', (folded,))
                 self.db.execute('INSERT INTO rows VALUES(?,?,?,?)',
-                    (group_for(row['logical_path']), row['logical_path'], row['logical_path'].casefold(), encoded(row).decode()))
+                    (group_for(row['logical_path']), row['logical_path'], folded, encoded(row).decode()))
             except sqlite3.IntegrityError as error:
-                raise ValueError('duplicate or case-colliding recovery path') from error
+                raise ValueError('duplicate, normalized, or case-colliding recovery path') from error
             if row.get('direct') and data is not None:
                 parent = Path(row['source_path']).parent
                 while parent != data:
