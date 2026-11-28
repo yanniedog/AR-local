@@ -64,12 +64,18 @@ def test_submonth_term_survives_public_api_with_exact_duration(tmp_path):
 def test_alex_compound_term_and_monthly_disclosure():
     product = json.loads((FIXTURES.parent / "alex-direct-td-real-20261128.json").read_bytes())["data"]
     seen = set()
-    for rate in product["depositRates"]:
+    for index, rate in enumerate(product["depositRates"]):
         flat = {"term": rate["additionalValue"], "product_name": product["name"],
                 "category": product["productCategory"]}
         row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
         if rate["additionalValue"] == "P1Y6M":
             assert row["term_months"] == "18" and ".18M." in row["taxonomy_path"]
+            _path, historical_evidence, _reasons = historical_td(
+                product, rate, f"/depositRates/{index}",
+            )
+            term = next(item for item in historical_evidence if item["dimension"] == "term_months")
+            assert term["value"] == 18
+            assert term["evidence"][0]["pointer"] == f"/depositRates/{index}/additionalValue"
             seen.add("term")
         if rate["applicationType"] == "MATURITY" and rate.get("additionalInfo", "").lower() == "interest paid monthly":
             assert rate["applicationFrequency"] == "P1M" and row["interest_payment"] == "monthly"
@@ -119,7 +125,7 @@ def test_bcu_six_monthly_text_and_frequency_identify_income_option():
     terms = set()
     for response in json.loads(body).values():
         product = response["data"]
-        for rate in product["depositRates"]:
+        for index, rate in enumerate(product["depositRates"]):
             assert rate["additionalInfo"] == "Interest paid 6 monthly"
             assert rate["applicationType"] == "MATURITY" and rate["applicationFrequency"] == "P6M"
             flat = {"term": rate["additionalValue"], "product_name": product["name"],
@@ -128,13 +134,13 @@ def test_bcu_six_monthly_text_and_frequency_identify_income_option():
             assert row["interest_payment"] == "semi_annually"
             assert ".SEMI_ANNUALLY." in row["taxonomy_path"]
             _path, historical_evidence, historical_reasons = historical_td(
-                product, rate, "/depositRates/0",
+                product, rate, f"/depositRates/{index}",
             )
             payment = next(item for item in historical_evidence if item["dimension"] == "interest_payment")
             assert payment["value"] == "SEMI_ANNUALLY"
             assert {item["pointer"] for item in payment["evidence"]} >= {
-                "/depositRates/0/applicationFrequency",
-                "/depositRates/0/additionalInfo",
+                f"/depositRates/{index}/applicationFrequency",
+                f"/depositRates/{index}/additionalInfo",
             }
             assert "deposit_additional_info_requires_review" not in historical_reasons
             terms.add(rate["additionalValue"])
