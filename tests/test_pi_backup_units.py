@@ -57,7 +57,7 @@ def test_installer_uses_approved_commit_snapshot_for_installed_bytes() -> None:
     installer = read("install-backup-foundation.sh")
     assert 'git -C "$repo" archive --format=tar "$candidate"' in installer
     assert 'tar -xf "$tmp/source.tar" -C "$source_tree"' in installer
-    assert 'sudo install -o root -g root -m 0644 "$source_tree/$name" "$trusted/$name"' in installer
+    assert 'install_file 0644 root root "$source_tree/$name" "$trusted/$name"' in installer
     assert 'cd "$source_tree"' in installer
     assert 'sha256sum --quiet -c /etc/ar-local/backup-gate.sha256' in installer
     assert "append_installed_wrapper_hash" in installer
@@ -116,3 +116,17 @@ def test_actual_notification_secret_location_is_inventory_only() -> None:
     implementation = (ROOT / "pi_backup_foundation.py").read_text(encoding="utf-8")
     assert 'Path("/etc/ar-local/notify.env")' in implementation
     assert "ingest-notify.env" not in implementation
+
+
+def test_installer_rolls_back_every_file_replacement_on_failure_or_signal() -> None:
+    installer = read("install-backup-foundation.sh")
+    assert "snapshot_destination" in installer
+    assert "rollback_install" in installer
+    assert "trap cleanup_install EXIT" in installer
+    assert "trap 'exit 130' INT" in installer
+    assert "trap 'exit 143' TERM" in installer
+    assert "install_committed=1" in installer
+    assert "sudo cp -a --" in installer
+    assert "sudo rm -f --" in installer
+    assert "sudo install -o root -g root -m 0644" not in installer
+    assert 'sudo install -m 0755 "$source_tree/deploy/pi/ar-local-' not in installer
