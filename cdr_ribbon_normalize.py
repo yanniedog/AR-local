@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from cdr_lvr import intersect_bounds, interval_tier, invalid_structured_bounds, minimum_inclusive, percent as lvr_percent
 
+_YEARS_AND_MONTHS = re.compile(r"^P(\d+)Y(\d+)M$", re.IGNORECASE)
 _ISO_DURATION = re.compile(r"^P(\d+)([DMYW])$", re.IGNORECASE)
 _MONTH_RE = re.compile(r"(\d+)\s*(?:MONTH|MTH|MO)", re.IGNORECASE)
 _DAY_RE = re.compile(r"(\d+)\s*DAY", re.IGNORECASE)
@@ -213,6 +214,9 @@ def _lower(text: Any) -> str:
 
 def parse_term_months(duration: Any) -> Optional[float]:
     t = str(duration or "").strip().upper()
+    compound = _YEARS_AND_MONTHS.fullmatch(t)
+    if compound:
+        return int(compound[1]) * 12 + int(compound[2])
     m = _ISO_DURATION.match(t)
     if m:
         n = float(m.group(1))
@@ -737,37 +741,40 @@ def normalize_deposit_rate_kind(raw: Any) -> str:
     return "base"
 
 
-def normalize_interest_payment(
-    payment_text: str,
-    application_type: str,
-    application_frequency: str,
-    term_months: Optional[float],
-) -> str:
-    if _lower(application_type) == "maturity":
-        return "at_maturity"
+_PAYMENT_LABELS = {
+    "monthly": "monthly", "quarterly": "quarterly", "half yearly": "semi_annually",
+    "half-yearly": "semi_annually", "semi-annually": "semi_annually",
+    "annually": "annually", "at maturity": "at_maturity", "on maturity": "at_maturity",
+}
+_PAYMENT_STATEMENT = re.compile(
+    r"(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(" + "|".join(_PAYMENT_LABELS) + r")\.?"
+)
 
-    frequency = str(application_frequency or "").strip().upper()
-    months = {"P1M": 1, "P3M": 3, "P6M": 6, "P12M": 12, "P1Y": 12}.get(frequency)
-    # A declared periodic schedule keeps its cadence even on a one-payment term.
-    if months is not None and _lower(application_type) == "periodic":
-        return {1: "monthly", 3: "quarterly", 6: "semi_annually", 12: "annually"}[months]
 
-    text = _lower(payment_text)
-    if re.search(r"\b(?:semi[- ]?annual(?:ly)?|half[- ]yearly|six[- ]monthly)\b", text):
-        return "semi_annually"
-    if re.search(r"\bquarter(?:ly)?\b", text):
-        return "quarterly"
-    if re.search(r"\bmonthly\b", text):
-        return "monthly"
-    if re.search(r"\b(?:annual(?:ly)?|yearly)\b", text):
-        return "annually"
-    if re.search(r"\b(?:at|on) maturity\b", text):
+def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
+    app_type = _lower(item.get("applicationType"))
+    frequency = str(item.get("applicationFrequency") or "").strip().upper()
+    cadence = {"P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
+               "P12M": "annually", "P1Y": "annually"}.get(frequency)
+    text = [item.get("additionalInfo")]
+    text.extend(tier.get("additionalInfo") for tier in (item.get("tiers") or []) if isinstance(tier, Mapping))
+    explicit = {_PAYMENT_LABELS[match[1]] for value in text if (match := _PAYMENT_STATEMENT.fullmatch(_lower(value)))}
+    if len(explicit) > 1:
+        return "unknown"
+    named = next(iter(explicit), None)
+    if app_type in {"maturity", "at_maturity"}:
+        if named and named != "at_maturity":
+            # Two agreeing source fields can identify a periodic option even
+            # when its enum says MATURITY. A lone contradiction stays unknown.
+            return named if named == cadence else "unknown"
         return "at_maturity"
-    if not application_type and months and months == term_months:
-        return "at_maturity"
-    if months:
-        return {1: "monthly", 3: "quarterly", 6: "semi_annually", 12: "annually"}[months]
-    return "unknown"
+    if named:
+        if app_type == "periodic" and cadence and named != cadence:
+            # NAB encodes a single payment at the contractual maturity as PERIODIC.
+            if named != "at_maturity" or not term_months or parse_term_months(frequency) != term_months:
+                return "unknown"
+        return named
+    return cadence or "unknown"
 
 
 def _num_or_empty(val: Optional[float]) -> str:
@@ -927,18 +934,8 @@ def ribbon_columns_for_bank_rate_row(
             term_m = None
 
         b_min, b_max = parse_tier_bounds(cleaned_item)
-        payment_parts = (
-            cleaned_item.get("applicationFrequency"),
-            cleaned_item.get("additionalInfo"),
-            cleaned_item.get("applicationType"),
-        )
-        payment_text = " ".join(str(p or "") for p in payment_parts)
-        interest_payment = normalize_interest_payment(
-            payment_text,
-            str(cleaned_item.get("applicationType") or ""),
-            str(cleaned_item.get("applicationFrequency") or ""),
-            term_m,
-        )
+        payment_text = str(cleaned_item.get("additionalInfo") or "")
+        interest_payment = normalize_interest_payment(cleaned_item, term_m)
         deposit_rate_display = str(
             cleaned_item.get("depositRateType")
             or cleaned_item.get("rateType")

@@ -1,22 +1,49 @@
-"""Macquarie TD001MBLTDA001, provider publication dated 24 November 2026.
-Source: https://api.macquariebank.io/cds-au/v1/banking/products/TD001MBLTDA001
-Retail table: https://www.macquarie.com.au/everyday-banking/term-deposits.html
-"""
+"""Check published NAB and ANZ disclosures retained in the repository."""
+import json
+from pathlib import Path
 
 from cdr_ribbon_normalize import ribbon_columns_for_bank_rate_row
 
+FIXTURES = Path(__file__).parent / "fixtures" / "public_rates"
 
-def test_published_macquarie_one_year_payment_options():
-    offers = [
-        ('0.0550', 'MATURITY', 'P12M', 'at_maturity'),
-        ('0.0537', 'PERIODIC', 'P1M', 'monthly'),
-        ('0.0539', 'PERIODIC', 'P3M', 'quarterly'),
-        ('0.0543', 'PERIODIC', 'P6M', 'semi_annually'),
-    ]
-    for rate, application, frequency, expected in offers:
-        item = {"rate": rate, "depositRateType": "FIXED", "additionalValue": "P12M",
-                "applicationType": application, "applicationFrequency": frequency}
-        flat = {"term": "P12M", "product_name": "Macquarie Term Deposit", "product_category": "TERM_DEPOSITS"}
-        result = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, item)
-        assert result["interest_payment"] == expected
-        assert expected.upper() in result["taxonomy_path"].split(".")
+
+def test_provider_payment_schedules():
+    expected = {"interest paid at maturity": "at_maturity", "interest paid monthly": "monthly",
+                "interest paid quarterly": "quarterly", "interest paid half yearly": "semi_annually",
+                "interest paid annually": "annually"}
+    product = json.loads((FIXTURES / "nab-term-deposit-cdr-20261014.json").read_bytes())["data"]
+    seen = set()
+    for rate in product["depositRates"]:
+        wording = rate["additionalInfo"].split(", ")[-1].lower()
+        if wording in expected:
+            flat = {"term": rate["additionalValue"], "product_name": product["name"],
+                    "product_category": product["productCategory"]}
+            row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
+            assert row["interest_payment"] == expected[wording]
+            assert expected[wording].upper() in row["taxonomy_path"].split(".")
+            seen.add(wording)
+    assert seen == set(expected)
+
+
+def test_submonth_term_is_never_defaulted_to_a_year():
+    product = json.loads((FIXTURES / "anz-term-deposit-cdr-20261014.json").read_bytes())["data"]
+    rate = next(r for r in product["depositRates"] if r["additionalValue"] == "P7D")
+    row = ribbon_columns_for_bank_rate_row("TD", "deposit", {"product_name": product["name"]}, rate)
+    assert row["term_months"] == ""
+    assert ".12M." not in row["taxonomy_path"]
+
+
+def test_alex_compound_term_and_monthly_disclosure():
+    product = json.loads((FIXTURES.parent / "alex-direct-td-real-20261128.json").read_bytes())["data"]
+    seen = set()
+    for rate in product["depositRates"]:
+        flat = {"term": rate["additionalValue"], "product_name": product["name"],
+                "category": product["productCategory"]}
+        row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
+        if rate["additionalValue"] == "P1Y6M":
+            assert row["term_months"] == "18" and ".18M." in row["taxonomy_path"]
+            seen.add("term")
+        if rate["applicationType"] == "MATURITY" and rate.get("additionalInfo", "").lower() == "interest paid monthly":
+            assert rate["applicationFrequency"] == "P1M" and row["interest_payment"] == "monthly"
+            seen.add("cadence")
+    assert seen == {"term", "cadence"}

@@ -210,7 +210,7 @@ def _td_tiers(rate, prefix, raw, term, payment):
         if match:
             named_months = int(match[1]) * (12 if match[2] == 'Year' else 1)
             named_payment = 'AT_MATURITY' if match[3] == 'Interest on Maturity' else {
-                '1': 'MONTHLY', '3': 'QUARTERLY', '12': 'ANNUALLY'}.get(match[4])
+                '1': 'MONTHLY', '3': 'QUARTERLY', '6': 'SEMI_ANNUALLY', '12': 'ANNUALLY'}.get(match[4])
             if term != named_months or payment != named_payment:
                 return None, 'term_or_payment_conflicts_with_tier_text'
         elif name.upper() not in {'AMOUNT', 'BALANCE'}:
@@ -238,7 +238,7 @@ def _td(raw, rate, prefix):
     if rate.get('applicationType') == 'MATURITY':
         payment = 'AT_MATURITY'
     elif rate.get('applicationType') == 'PERIODIC':
-        payment = {'P1M': 'MONTHLY', 'P3M': 'QUARTERLY', 'P1Y': 'ANNUALLY',
+        payment = {'P1M': 'MONTHLY', 'P3M': 'QUARTERLY', 'P6M': 'SEMI_ANNUALLY', 'P1Y': 'ANNUALLY',
                    'P12M': 'ANNUALLY'}.get(rate.get('applicationFrequency'))
         pointers.append(f'{prefix}/applicationFrequency')
     if payment is None:

@@ -165,6 +165,11 @@ def classify_bank_rate_row(
 
         if is_savings_term_deposit_row(flat_base):
             pc = "TERM_DEPOSIT"
+    elif dataset == "Savings":
+        from cdr_product_classification import is_notice_saver_row
+
+        if is_notice_saver_row(flat_base):
+            pc = "SAVINGS"
 
     rate_raw = str(flat_base.get("rate_type") or "").strip().upper()
     rate_token = _RATE_TYPE_MAP.get(rate_raw, "OTHER")
