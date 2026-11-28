@@ -97,10 +97,20 @@ def remote_sessions_active() -> bool:
     # visible in ss/who. Enabled or unknown SSH cannot prove session idleness.
     if not isinstance(settings, dict) or settings.get('RunSSH') is not False:
         return True
-    remote_process = any(
-        re.match(r'^\s*sshd\S*\s+sshd(?:-[A-Za-z0-9_-]+)?:', line)
-        or (line.split() and line.split()[0].startswith('tailscaled') and 'be-child' in line.split())
-        for line in processes.stdout.splitlines())
+    def live_remote_process(line: str) -> bool:
+        fields = line.split(maxsplit=1)
+        if len(fields) != 2:
+            return False
+        command_name, arguments = fields
+        if (command_name.startswith('sshd')
+                and re.match(r'^sshd(?:-[A-Za-z0-9_-]+)?:', arguments)):
+            # OpenSSH exposes its idle daemon as an sshd process too. It is not
+            # a live session and must not permanently suppress Wi-Fi recovery.
+            return re.search(r'\[listener\](?:\s|$)', arguments) is None
+        return command_name.startswith('tailscaled') and 'be-child' in arguments.split()
+
+    remote_process = any(live_remote_process(line)
+                         for line in processes.stdout.splitlines())
     remote_login = any(not re.fullmatch(r':\d+(?:\.\d+)?', host)
                        for host in re.findall(r'\(([^)]+)\)', users.stdout))
     return ssh.returncode != 0 or users.returncode != 0 or bool(ssh.stdout.strip()) or remote_login or remote_process
