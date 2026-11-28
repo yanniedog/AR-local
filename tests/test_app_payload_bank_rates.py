@@ -57,11 +57,17 @@ def test_export_packaging_keeps_missing_days_and_rejects_other_rate_families(tmp
 
 
 def test_income_plus_movements_match_each_published_term():
-    from app_payload_bank_rates import latest_tier_move
-
-    # Australian Military Bank, November 2026 archive, rate indexes 9 and 10.
+    # Selected fields from the 23–28 November 2026 Income Plus archive.
+    rows = [{'product_key': 'Australian Military Bank|3b2158a8-34ee-4cb2-870d-1b741ad6e77e|TERM_DEPOSITS|Income Plus', 'rate_index': 9, 'rate': '0.056', 'term': 'P6M', 'interest_payment': 'at_maturity', 'balance_min': '1000'}, {'product_key': 'Australian Military Bank|3b2158a8-34ee-4cb2-870d-1b741ad6e77e|TERM_DEPOSITS|Income Plus', 'rate_index': 10, 'rate': '0.055', 'term': 'P12M', 'interest_payment': 'monthly', 'balance_min': '1000'}]
     days = [f"2026-11-{day}" for day in range(23, 29)]
-    for old, new in [(5.35, 5.6), (5.3, 5.5)]:
-        spans = [[0, 1, [old]], [1, 5, [new]]]
-        assert latest_tier_move(days, spans, new) == [days[0], old / 100, days[1], new / 100]
-        assert latest_tier_move(days, spans[1:], new) is None
+    current = {"run_date": days[-1], "sections": {s: {"rates": rows if s == "TD" else []}
+                                                 for s in ("Mortgage", "Savings", "TD")}}
+    old = [dict(rows[0], rate="0.0535"), dict(rows[1], rate="0.053")]
+    observations = [(day, {"TD": rows if day != days[0] else old}) for day in days]
+    attach_history(current, observations, days)
+    moves = current["exact_rate_moves"]["TD"][rows[0]["product_key"]]
+    assert moves[9][:3] == [days[0], 0.0535, days[1]]
+    assert moves[10] == [days[0], 0.053, days[1], 0.055]
+    # Retain the real change on the 24th, then omit the 25th.
+    attach_history(current, observations[:2] + observations[3:], days)
+    assert current["exact_rate_moves"]["TD"] == {}

@@ -38,11 +38,16 @@ def rate_percent(value):
     return number if number > 1 else number * 100
 
 
-def latest_tier_move(dates, spans, current):
+def latest_tier_move(dates, spans, current, last_invalid=-1):
     """Only consecutive unambiguous observations ending at the current rate."""
     previous = change = None
     end = 0
     for start, length, values in spans:
+        if start + length <= last_invalid + 1:
+            continue
+        if start <= last_invalid:
+            length -= last_invalid + 1 - start
+            start = last_invalid + 1
         if start != end or len(values) != 1:
             previous = change = None
         end = start + length
@@ -65,6 +70,7 @@ class _History:
         self.ids, self.sections, self.row_tiers = {}, {}, {}
         self.date_index = {day: index for index, day in enumerate(dates)}
         self.seen = set()
+        self.last_invalid = {}
         for section in VALID_SECTIONS:
             self.ids[section], self.sections[section], self.row_tiers[section] = {}, [], []
             for row in core["sections"][section]["rates"]:
@@ -84,6 +90,8 @@ class _History:
             for row in rows_by_section.get(section, []):
                 tier = self.ids[section].get(tier_signature(row))
                 value = rate_percent(row.get("rate"))
+                if tier is not None and value is None:
+                    self.last_invalid[section, tier] = max(index, self.last_invalid.get((section, tier), -1))
                 if tier is not None and value is not None:
                     buckets.setdefault(tier, []).append(value)
             for tier, values in buckets.items():
@@ -105,7 +113,8 @@ class _History:
                 index = row.get("rate_index")
                 if not row.get("product_key") or type(index) is not int:
                     continue
-                move = latest_tier_move(self.dates, self.sections[section][tier], rate_percent(row.get("rate")))
+                move = latest_tier_move(self.dates, self.sections[section][tier], rate_percent(row.get("rate")),
+                                        self.last_invalid.get((section, tier), -1))
                 entries = by_product.setdefault(row["product_key"], {})
                 # An index collision cannot identify a selected occurrence.
                 entries[index] = None if index in entries else move
