@@ -14,7 +14,10 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from cdr_lvr import intersect_bounds, interval_tier, invalid_structured_bounds, minimum_inclusive, percent as lvr_percent
-from cdr_term_deposit_normalize import normalize_interest_payment, parse_term_months
+from cdr_term_deposit_normalize import (
+    normalize_interest_payment as normalize_term_deposit_interest_payment,
+    parse_term_months,
+)
 
 _LVR_RANGE = re.compile(r"(\d{1,2}(?:\.\d+)?)\s*(?:-|to)\s*(\d{1,2}(?:\.\d+)?)\s*%")
 _LVR_LE = re.compile(r"(?:<=|under|up to|maximum|max)\s*(\d{1,2}(?:\.\d+)?)\s*%")
@@ -28,6 +31,24 @@ _BOUND_SINGLE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 _FIXED_TERM_YEARS = re.compile(r"fixed[^0-9]*(\d+)", re.IGNORECASE)
 _FIXED_TERM_ISO = re.compile(r"\bp(\d+)y\b", re.IGNORECASE)
 _BUNDLE_VARIABLE = re.compile(r"^bundle[_-]?discount[_-]?variable\b", re.IGNORECASE)
+
+
+def normalize_interest_payment(
+    payment_text: Any,
+    application_type: Any = "",
+    application_frequency: Any = "",
+    term_months: Optional[float] = None,
+) -> str:
+    """Compatibility seam for the former four-argument public helper."""
+    if isinstance(payment_text, Mapping):
+        normalized_term = application_type if isinstance(application_type, (int, float)) else term_months
+        return normalize_term_deposit_interest_payment(payment_text, normalized_term)
+    item = {
+        "additionalInfo": payment_text,
+        "applicationType": application_type,
+        "applicationFrequency": application_frequency,
+    }
+    return normalize_term_deposit_interest_payment(item, term_months)
 
 
 # --------------------------------------------------------------------------- #
