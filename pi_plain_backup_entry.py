@@ -67,6 +67,31 @@ def load_controls(bodies):
             raise
 
 
+def publish_failure(directory,temporary,final,action,nonce):
+    import fcntl
+    fcntl.flock(directory,fcntl.LOCK_EX)
+    try:
+        os.link(temporary,final,src_dir_fd=directory,dst_dir_fd=directory,follow_symlinks=False)
+    except FileExistsError:
+        existing=os.open(final,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW,dir_fd=directory)
+        try:
+            info=os.fstat(existing)
+            if not stat.S_ISREG(info.st_mode) or info.st_size>4096:
+                raise
+            raw=os.read(existing,4097)
+            try:
+                prior=json.loads(raw)
+            except ValueError:
+                prior=None
+            if (isinstance(prior,dict) and prior.get("schema")=="ar-local-plain-backup-root-failure-v1"
+                    and prior.get("action")==action and prior.get("nonce")==nonce
+                    and all(isinstance(prior.get(key),str) and prior[key] for key in ("stage","error_type","recorded_at"))):
+                raise
+            os.replace(temporary,final,src_dir_fd=directory,dst_dir_fd=directory)
+        finally:os.close(existing)
+    os.fsync(directory)
+
+
 def failure_record(action,nonce,stage,error):
     """Best-effort root-private metadata only; never exception text or argv."""
     if action not in ("acquire","finish","recover") or not re.fullmatch("[0-9a-f]{32}",nonce):return
@@ -81,13 +106,22 @@ def failure_record(action,nonce,stage,error):
         'stage':stage,'error_type':type(error).__name__,'recorded_at':datetime.now(timezone.utc).isoformat()}
     raw=(json.dumps(value,sort_keys=True)+'\n').encode()
     directory=os.open(private,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    final='failure-'+action+'.json'
+    temporary='.'+final+'.'+str(os.getpid())+'.'+os.urandom(8).hex()+'.tmp'
     try:
-        fd=os.open('failure-'+action+'.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
         try:
-            if os.write(fd,raw)!=len(raw):raise RuntimeError('short failure receipt')
-            os.fchmod(fd,0o600);os.fsync(fd)
-        finally:os.close(fd)
-        os.fsync(directory)
+            fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
+            try:
+                while raw:
+                    written=os.write(fd,raw)
+                    if written<=0:raise RuntimeError('short failure receipt')
+                    raw=raw[written:]
+                os.fchmod(fd,0o600);os.fsync(fd)
+            finally:os.close(fd)
+            publish_failure(directory,temporary,final,action,nonce)
+        finally:
+            try:os.unlink(temporary,dir_fd=directory)
+            except FileNotFoundError:pass
     finally:os.close(directory)
 
 

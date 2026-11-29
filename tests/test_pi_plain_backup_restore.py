@@ -27,7 +27,7 @@ def metadata(logical, data, *, sqlite=False, original=False):
                 mtime_ns=1700000000123456789, uid=0, gid=0, sqlite=sqlite, sqlite_original=original)
 
 
-def make_recovery(tmp_path, *, mutate=None, mtime_ns=1700000000123456789):
+def make_recovery(tmp_path, *, mutate=None, mtime_ns=1700000000123456789, additional_paths=()):
     mirror = (tmp_path / 'downloaded').resolve(); mirror.mkdir()
     source = tmp_path / 'fixture.sqlite'
     connection = sqlite3.connect(source)
@@ -45,6 +45,8 @@ def make_recovery(tmp_path, *, mutate=None, mtime_ns=1700000000123456789):
         'sqlite-original/data/state/control.sqlite-wal': Path(str(source) + '-wal').read_bytes(),
         'control/000-status.txt': b'recovery control bytes\n',
     }
+    for logical in additional_paths:
+        values[logical] = source.read_bytes()
     connection.close()
     rows = [metadata(name, data, sqlite=name == 'data/state/control.sqlite',
                      original=name.startswith('sqlite-original/')) for name, data in sorted(values.items())]
@@ -82,7 +84,7 @@ def make_recovery(tmp_path, *, mutate=None, mtime_ns=1700000000123456789):
         index += encoded(dict(row, source_relative=relative, pack_id=identity['pack_id'],
             representation='sqlite_committed_view' if row['sqlite'] else 'exact_source_bytes')) + b'\n'
     index_descriptor = dict(path='manifests/' + sha(index) + '.jsonl', sha256=sha(index), bytes=len(index),
-                            records=len(rows)-1, schema='ar-local-plain-file-index-v1', data_root='/srv/ar-local/data')
+                            records=sum(not row['logical_path'].startswith('control/') for row in rows), schema='ar-local-plain-file-index-v1', data_root='/srv/ar-local/data')
     (mirror / 'manifests').mkdir(); (mirror / index_descriptor['path']).write_bytes(index)
     proof = dict(files_verified=len(rows), databases_verified=1,
                  sqlite_checks_sha256=sha(encoded({'logical_path': 'data/state/control.sqlite', **sqlite_checks(target)}) + b'\n'),
@@ -260,13 +262,15 @@ def test_windows_new_workspace_has_protected_user_system_dacl(tmp_path):
         kernel.LocalFree(ct.cast(text, wt.LPVOID))
 
 
-@pytest.mark.parametrize('change', ['truncate', 'extra-frame', 'checksum'])
+@pytest.mark.parametrize('change', ['truncate', 'extra-frame', 'checksum', 'missing-checksum'])
 def test_frame_corruption_detected_even_if_compressed_hash_in_catalog_matches(tmp_path, change):
     mirror, catalog_path, _ = make_recovery(tmp_path)
     catalog = json.loads(catalog_path.read_text()); descriptor = catalog['packs'][0]['descriptor']
     archive = next(mirror.glob('packs/*/archive.tar.zst')); value = archive.read_bytes()
     if change == 'truncate':
         value = value[:-4]
+    elif change == 'missing-checksum':
+        value = zstandard.ZstdCompressor(write_checksum=False).compress(zstandard.ZstdDecompressor().decompress(value))
     elif change == 'extra-frame':
         value += zstandard.ZstdCompressor(write_checksum=True).compress(b'')
     else:
@@ -277,6 +281,8 @@ def test_frame_corruption_detected_even_if_compressed_hash_in_catalog_matches(tm
     with pytest.raises((ValueError, zstandard.ZstdError)):
         run(tmp_path, mirror, catalog_path)
     assert not (tmp_path / 'restored/restore-result.json').exists()
+    if change == 'missing-checksum':
+        assert not list((tmp_path / 'restored').glob('manifest-*.json'))
 
 
 @pytest.mark.parametrize('value', ['a/b<c', 'a/b>c', 'a/b"c', 'a/b|c', 'a/b?c', 'a/b*c', 'a/b\x01c',
@@ -304,3 +310,12 @@ def test_restore_workspace_outside_production_roots_is_allowed(tmp_path):
     restore.outside_production(tmp_path / 'work', roots=(tmp_path / 'prod',))
     with pytest.raises(ValueError):
         restore.outside_production(tmp_path / 'prod' / 'work', roots=(tmp_path / 'prod',))
+
+
+@pytest.mark.parametrize('prefix', ['control/', 'data/'])
+@pytest.mark.parametrize('names', [('café', 'cafe\u0301'), ('item', 'ITEM/value')])
+def test_legacy_recovery_collision_rejected_before_extracting_members(tmp_path, prefix, names):
+    mirror, catalog, _ = make_recovery(tmp_path, additional_paths=[prefix + name for name in names])
+    with pytest.raises(ValueError, match='collision|collide'):
+        run(tmp_path, mirror, catalog)
+    assert not (tmp_path / 'restored/logical').exists()
