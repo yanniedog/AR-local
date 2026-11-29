@@ -6,7 +6,7 @@ import { mergedFeedbackViolations, readMergedFeedback } from './pr-merged-feedba
 const SHA = /^[0-9a-f]{40}$/;
 
 /** Only explicit dispatch inputs can select recovery; event text never becomes shell code. */
-export function mergedDispatch(event, eventName, repository, prNumber, ref = process.env.GITHUB_REF) {
+export function mergedDispatch(event, eventName, repository, prNumber, ref) {
   const inputs = event.inputs || {};
   if (eventName !== 'workflow_dispatch') return null;
   const enabled = inputs.merged_revalidation === true || inputs.merged_revalidation === 'true';
