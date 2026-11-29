@@ -106,8 +106,237 @@ require_regular_file() {
   exit 1
 }
 
+command -v flock >/dev/null 2>&1 || {
+  echo "flock is required to serialize backup-foundation installs" >&2
+  exit 1
+}
+install_lock_dir="/run/lock/ar-local-backup-foundation"
+install_lock="$install_lock_dir/installer.lock"
+if sudo test -e "$install_lock_dir"; then
+  if sudo test -L "$install_lock_dir" || ! sudo test -d "$install_lock_dir"; then
+    echo "Refusing unsafe installer lock directory: $install_lock_dir" >&2
+    exit 1
+  fi
+else
+  # mkdir fails closed if another actor races a filesystem entry into place.
+  sudo mkdir -m 0755 "$install_lock_dir"
+fi
+lock_dir_identity="$(sudo stat -c '%u:%g:%a' "$install_lock_dir")"
+[ "$lock_dir_identity" = "0:0:755" ] || {
+  echo "Installer lock directory must be root:root 0755: $install_lock_dir" >&2
+  exit 1
+}
+if sudo test -L "$install_lock"; then
+  echo "Refusing symlinked installer lock: $install_lock" >&2
+  exit 1
+fi
+sudo touch "$install_lock"
+sudo chown root:root "$install_lock"
+sudo chmod 0644 "$install_lock"
+exec 9<"$install_lock"
+if ! flock -n 9; then
+  echo "Another backup-foundation install or rollback is already running" >&2
+  exit 1
+fi
+
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+rollback_root="$tmp/rollback"
+rollback_log="$tmp/rollback.log"
+mkdir "$rollback_root"
+: > "$rollback_log"
+rollback_count=0
+install_started=0
+install_committed=0
+backup_timer_enabled_before=""
+restore_timer_enabled_before=""
+backup_timer_active_before=""
+restore_timer_active_before=""
+keep_timers_inhibited=0
+if [ "$gate_bytes_only" -eq 0 ]; then
+  backup_timer_enabled_before="$(systemctl is-enabled ar-local-backup.timer 2>/dev/null || true)"
+  restore_timer_enabled_before="$(systemctl is-enabled ar-local-restore-drill.timer 2>/dev/null || true)"
+  backup_timer_active_before="$(systemctl is-active ar-local-backup.timer 2>/dev/null || true)"
+  restore_timer_active_before="$(systemctl is-active ar-local-restore-drill.timer 2>/dev/null || true)"
+fi
+
+snapshot_destination() {
+  destination="$1"
+  if [ -L "$destination" ]; then
+    echo "Refusing symlinked install destination: $destination" >&2
+    exit 1
+  fi
+  rollback_count=$((rollback_count + 1))
+  key="$rollback_count"
+  if sudo test -e "$destination"; then
+    sudo test -f "$destination" || {
+      echo "Refusing non-regular install destination: $destination" >&2
+      exit 1
+    }
+    sudo cp -a -- "$destination" "$rollback_root/$key"
+    printf 'R|%s|%s\n' "$key" "$destination" >> "$rollback_log"
+  else
+    printf 'N|%s|%s\n' "$key" "$destination" >> "$rollback_log"
+  fi
+}
+
+install_file() {
+  mode="$1"
+  owner="$2"
+  group="$3"
+  source="$4"
+  destination="$5"
+  snapshot_destination "$destination"
+  install_started=1
+  if [ -n "$owner" ]; then
+    sudo install -o "$owner" -g "$group" -m "$mode" "$source" "$destination"
+  else
+    sudo install -m "$mode" "$source" "$destination"
+  fi
+}
+
+restore_timer_enablement() {
+  unit="$1"
+  prior_state="$2"
+  case "$prior_state" in
+    enabled)
+      sudo systemctl enable "$unit" >/dev/null 2>&1
+      ;;
+    enabled-runtime)
+      sudo systemctl enable --runtime "$unit" >/dev/null 2>&1
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+}
+
+unit_load_state() {
+  unit="$1"
+  if ! load_state="$(sudo systemctl show --property=LoadState --value "$unit" 2>/dev/null)"; then
+    echo "Unable to inspect systemd unit state: $unit" >&2
+    return 1
+  fi
+  [ -n "$load_state" ] || {
+    echo "Systemd returned an empty load state for $unit" >&2
+    return 1
+  }
+  printf '%s\n' "$load_state"
+}
+
+stop_unit_if_present() {
+  unit="$1"
+  load_state="$(unit_load_state "$unit")" || return 1
+  [ "$load_state" = not-found ] && return 0
+  sudo systemctl stop "$unit"
+}
+
+quiesce_backup_units() {
+  for unit in \
+    ar-local-backup.timer \
+    ar-local-restore-drill.timer \
+    ar-local-backup.service \
+    ar-local-restore-drill.service
+  do
+    stop_unit_if_present "$unit" || return 1
+  done
+}
+
+disable_existing_backup_timers() {
+  for unit in ar-local-backup.timer ar-local-restore-drill.timer; do
+    load_state="$(unit_load_state "$unit")" || return 1
+    [ "$load_state" = not-found ] && continue
+    sudo systemctl disable "$unit" >/dev/null 2>&1 || return 1
+  done
+}
+
+rollback_install() {
+  echo "Install did not complete; restoring the previous backup control set" >&2
+  rollback_failed=0
+
+  # No destination may be restored while a timer or service could still be
+  # executing the rejected control set. If quiescence fails, preserve every
+  # snapshot and make no rollback file changes.
+  if [ "$gate_bytes_only" -eq 0 ]; then
+    if ! quiesce_backup_units; then
+      echo "Failed to quiesce backup and restore units before rollback" >&2
+      return 1
+    fi
+    if ! disable_existing_backup_timers; then
+      echo "Failed to inhibit backup timers before rollback" >&2
+      return 1
+    fi
+  fi
+
+  while IFS='|' read -r kind key destination; do
+    [ -n "$destination" ] || continue
+    if [ "$kind" = R ]; then
+      if ! sudo cp -a -- "$rollback_root/$key" "$destination"; then
+        echo "Failed to restore $destination from $rollback_root/$key" >&2
+        rollback_failed=1
+      fi
+    elif ! sudo rm -f -- "$destination"; then
+      echo "Failed to remove newly installed destination $destination" >&2
+      rollback_failed=1
+    fi
+  done < "$rollback_log"
+
+  if [ "$gate_bytes_only" -eq 0 ]; then
+    if ! sudo systemctl daemon-reload >/dev/null 2>&1; then
+      echo "Failed to reload restored systemd units" >&2
+      rollback_failed=1
+    fi
+
+    # Restart prior timers only after every file and unit was restored. A
+    # production-pin failure deliberately keeps both timers inhibited.
+    if [ "$rollback_failed" -eq 0 ] && [ "$keep_timers_inhibited" -eq 0 ]; then
+      timer_restore_failed=0
+      if ! restore_timer_enablement ar-local-backup.timer "$backup_timer_enabled_before"; then
+        timer_restore_failed=1
+      fi
+      if ! restore_timer_enablement ar-local-restore-drill.timer "$restore_timer_enabled_before"; then
+        timer_restore_failed=1
+      fi
+      if [ "$timer_restore_failed" -eq 0 ]; then
+        if [ "$backup_timer_active_before" = active ] && ! sudo systemctl start ar-local-backup.timer >/dev/null 2>&1; then
+          timer_restore_failed=1
+        fi
+        if [ "$restore_timer_active_before" = active ] && ! sudo systemctl start ar-local-restore-drill.timer >/dev/null 2>&1; then
+          timer_restore_failed=1
+        fi
+      fi
+      if [ "$timer_restore_failed" -ne 0 ]; then
+        echo "Failed to restore prior timer state; leaving both timers inhibited" >&2
+        sudo systemctl disable --now ar-local-backup.timer ar-local-restore-drill.timer >/dev/null 2>&1 || true
+        rollback_failed=1
+      fi
+    fi
+  fi
+
+  [ "$rollback_failed" -eq 0 ]
+}
+
+cleanup_install() {
+  status=$?
+  trap - EXIT
+  # Ignore handled signals until rollback and snapshot cleanup are complete.
+  trap '' HUP INT TERM
+  preserve_recovery=0
+  if [ "$status" -ne 0 ] && [ "$install_started" -eq 1 ] && [ "$install_committed" -eq 0 ]; then
+    if ! rollback_install; then
+      preserve_recovery=1
+      echo "Rollback incomplete; recovery snapshots retained at $rollback_root and log at $rollback_log" >&2
+    fi
+  fi
+  if [ "$preserve_recovery" -eq 0 ]; then
+    sudo rm -rf -- "$rollback_root" >/dev/null 2>&1 || true
+    rm -rf -- "$tmp" >/dev/null 2>&1 || true
+  fi
+  exit "$status"
+}
+trap cleanup_install EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 source_tree="$tmp/source"
 mkdir "$source_tree"
 git -C "$repo" archive --format=tar "$candidate" > "$tmp/source.tar"
@@ -149,6 +378,15 @@ if [ "$gate_bytes_only" -eq 0 ]; then
   }
   python3 "$source_tree/pi_backup_foundation.py" preflight --config "$config" --repo "$repo" --site-repo "$site" --data-root "$data"
 
+  # Quiesce every scheduled and running backup job before the first trusted
+  # file is snapshotted. Confirmed absent units are valid on an initial install;
+  # failure to inspect or stop an existing unit remains fatal.
+  install_started=1
+  if ! quiesce_backup_units; then
+    echo "Unable to quiesce backup and restore units before install" >&2
+    exit 1
+  fi
+
   require_safe_render_value "$run_user"
   require_safe_render_value "$run_group"
   require_safe_render_value "$run_home"
@@ -168,7 +406,7 @@ if [ "$gate_bytes_only" -eq 0 ]; then
   for name in ar-local-backup.service ar-local-restore-drill.service; do
     require_regular_file "$source_tree/deploy/pi/$name"
     render "$source_tree/deploy/pi/$name" "$tmp/$name"
-    sudo install -m 0644 "$tmp/$name" "/etc/systemd/system/$name"
+    install_file 0644 "" "" "$tmp/$name" "/etc/systemd/system/$name"
   done
 fi
 
@@ -219,12 +457,12 @@ for name in \
   laptop_backup_daily_verify.py
 do
   require_regular_file "$source_tree/$name"
-  sudo install -o root -g root -m 0644 "$source_tree/$name" "$trusted/$name"
+  install_file 0644 root root "$source_tree/$name" "$trusted/$name"
 done
 sudo install -d -o root -g root -m 0755 "$trusted/contracts"
 for name in export-contract-v2.schema.json observation-v1.schema.json product-accounting-v1.schema.json pi-backup-boot-proof-v1.schema.json pi-deployment-acceptance-v1.schema.json pi-preservation-snapshot-v1.schema.json pi-restore-acceptance-v1.schema.json pi-rollback-acceptance-v1.schema.json; do
   require_regular_file "$source_tree/contracts/$name"
-  sudo install -o root -g root -m 0644 "$source_tree/contracts/$name" "$trusted/contracts/$name"
+  install_file 0644 root root "$source_tree/contracts/$name" "$trusted/contracts/$name"
 done
 (
   cd "$source_tree"
@@ -284,7 +522,7 @@ done
 if [ "$gate_bytes_only" -eq 0 ]; then
   for name in ar-local-backup.timer ar-local-restore-drill.timer; do
     require_regular_file "$source_tree/deploy/pi/$name"
-    sudo install -m 0644 "$source_tree/deploy/pi/$name" "/etc/systemd/system/$name"
+    install_file 0644 "" "" "$source_tree/deploy/pi/$name" "/etc/systemd/system/$name"
   done
 fi
 
@@ -295,9 +533,9 @@ for wrapper_src in \
 do
   require_regular_file "$source_tree/$wrapper_src"
 done
-sudo install -m 0755 "$source_tree/deploy/pi/ar-local-restore-latest.sh" /usr/local/bin/ar-local-restore-latest
-sudo install -m 0755 "$source_tree/deploy/pi/ar-local-backup-gate.sh" /usr/local/bin/ar-local-backup-gate
-sudo install -m 0755 "$source_tree/deploy/pi/ar-local-backup-run.sh" /usr/local/bin/ar-local-backup-run
+install_file 0755 "" "" "$source_tree/deploy/pi/ar-local-restore-latest.sh" /usr/local/bin/ar-local-restore-latest
+install_file 0755 "" "" "$source_tree/deploy/pi/ar-local-backup-gate.sh" /usr/local/bin/ar-local-backup-gate
+install_file 0755 "" "" "$source_tree/deploy/pi/ar-local-backup-run.sh" /usr/local/bin/ar-local-backup-run
 
 # Record wrappers under their installed absolute paths so both this installer and
 # runtime `ar-local-backup-gate` (cd $trusted && sha256sum -c) accept the same
@@ -313,7 +551,7 @@ append_installed_wrapper_hash deploy/pi/ar-local-backup-gate.sh /usr/local/bin/a
 append_installed_wrapper_hash deploy/pi/ar-local-backup-run.sh /usr/local/bin/ar-local-backup-run
 
 sudo install -d -o root -g root -m 0755 /etc/ar-local
-sudo install -o root -g root -m 0644 "$tmp/backup-gate.sha256" /etc/ar-local/backup-gate.sha256
+install_file 0644 root root "$tmp/backup-gate.sha256" /etc/ar-local/backup-gate.sha256
 if [ -L /var/lib/ar-local-day-archives ]; then
   echo "Refusing symlinked day-archive spool: /var/lib/ar-local-day-archives" >&2
   exit 1
@@ -352,6 +590,10 @@ if [ -n "$prod_repo" ]; then
   echo "PROD_HEAD_BEFORE_ENABLE=$prod_head_mid"
   [ "$prod_head_mid" = "$prod_head_before" ] || {
     echo "Production HEAD changed during install before timer enable — FAIL" >&2
+    if [ "$gate_bytes_only" -eq 0 ]; then
+      keep_timers_inhibited=1
+      disable_backup_timers
+    fi
     exit 1
   }
 fi
@@ -368,6 +610,7 @@ if [ "$gate_bytes_only" -eq 0 ]; then
     echo "PROD_HEAD_AFTER_ENABLE=$prod_head_after_enable"
     if [ "$prod_head_after_enable" != "$prod_head_before" ]; then
       echo "Production HEAD drifted during/after timer enable — disabling timers" >&2
+      keep_timers_inhibited=1
       disable_backup_timers
       exit 1
     fi
@@ -383,8 +626,11 @@ if [ -n "$prod_repo" ]; then
   if [ "$prod_head_after" != "$prod_head_before" ]; then
     echo "Production HEAD drifted after install steps — FAIL" >&2
     if [ "$gate_bytes_only" -eq 0 ]; then
+      keep_timers_inhibited=1
       disable_backup_timers
     fi
     exit 1
   fi
 fi
+
+install_committed=1
