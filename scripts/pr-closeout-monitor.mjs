@@ -97,7 +97,7 @@ export function isNoise(node) {
   if (isBot(node.author)) {
     const clear = BOT_CLEAR_RE.exec(text);
     // Sourcery's fixed assessment section is a revert-risk note, not a finding.
-    const rest = text.slice(clear?.index + clear?.[0].length).replace(/sourcery assessment\W+(?:approved|needs a human reviewer)[\s\S]*?(?:\*\*\*|$)/i, ' ');
+    const rest = text.slice(clear?.index + clear?.[0].length).replace(/sourcery assessment\W+(?:approved|needs a human reviewer)\W*(?:[^*]*\*\*\*)?/i, ' ');
     if (clear && !ACTIONABLE_RE.test(rest)) return true;
   }
   return isBot(node.author) && text.length <= NOISE_MAX && NOISE_RE.test(text);

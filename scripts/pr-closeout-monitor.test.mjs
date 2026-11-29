@@ -157,6 +157,8 @@ test('noise filtering is limited to short bot notices and acknowledgements', () 
     'a defect after an acknowledgement prefix stays tracked');
   assert.equal(isNoise(comment(1, 'cursor', 'x', 'Verdict: approve. Separately, the cache key ignores the locale.')), false,
     'an approval followed by an independent finding stays tracked');
+  assert.equal(isNoise(comment(1, 'sourcery-ai', 'x', '@owner, confirmed.\n\n### Sourcery assessment\nNeeds a human reviewer\n\nHowever, the retry path still deletes the live database before copying it.')), false,
+    'an assessment without its closing rule does not swallow a later finding');
   assert.equal(isNoise(comment(1, 'chatgpt-codex-connector', 'x', `Retries ignore rate-limit responses. ${'Details. '.repeat(60)}`)), false,
     'long substantive bot findings are never noise');
 });
