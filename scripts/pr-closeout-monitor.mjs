@@ -191,22 +191,22 @@ export function evaluatePr(pr, cfg, checks = null) {
     const late = comments.filter((c) => c.createdAt > closedAt && isFinding(c, cfg));
     const open = late.filter((c) => !(lastDisposition && c.createdAt < lastDisposition.createdAt));
     if (!late.length) continue;
-    let f;
     if (!open.length) {
       // Disposed; the ship bar also requires the thread to be resolved.
       if (thread.isResolved) continue;
-      f = { state: 'unresolved', by: pr.number };
-    } else {
-      // A follow-up linking the thread root covers the thread; otherwise each finding needs its own link.
-      const root = `discussion_r${comments[0].databaseId}`;
-      const pendingFindings = open.filter((c) => followUpFor([root, `discussion_r${c.databaseId}`], c.createdAt)?.state !== 'addressed');
-      if (!pendingFindings.length) continue;
-      open.splice(0, open.length, ...pendingFindings);
-      f = pendingFindings.map((c) => followUpFor([root, `discussion_r${c.databaseId}`], c.createdAt)).find(Boolean) || null;
+      const c = late[0];
+      items.push({ key: `late:${pr.number}:${c.databaseId}`, kind: 'late', pr: pr.number, at: c.createdAt, author: login(c.author),
+        url: c.url, detail: plain(c.body).slice(0, 120), count: 1, followUp: { state: 'unresolved', by: pr.number } });
+      continue;
     }
-    const first = open[0] || late[0];
-    items.push({ key: `late:${pr.number}:${first.databaseId}`, kind: 'late', pr: pr.number, at: first.createdAt,
-      author: login(first.author), url: first.url, detail: plain(first.body).slice(0, 120), count: open.length || late.length, followUp: f });
+    // Each finding needs its own linked follow-up; one linking the thread root covers the thread.
+    const root = `discussion_r${comments[0].databaseId}`;
+    for (const c of open) {
+      const f = followUpFor([root, `discussion_r${c.databaseId}`], c.createdAt);
+      if (f?.state === 'addressed') continue;
+      items.push({ key: `late:${pr.number}:${c.databaseId}`, kind: 'late', pr: pr.number, at: c.createdAt, author: login(c.author),
+        url: c.url, detail: plain(c.body).slice(0, 120), count: 1, followUp: f });
+    }
   }
 
   const prComments = pr.comments?.nodes || [];
@@ -354,12 +354,10 @@ const pageQuery = (conn) => `query($owner:String!,$name:String!,$n:Int!,$before:
  repository(owner:$owner,name:$name){pullRequest(number:$n){${conn}(last:100,before:$before${conn === 'timelineItems' ? ',itemTypes:[CROSS_REFERENCED_EVENT]' : ''}){
  pageInfo{hasPreviousPage startCursor} nodes{${PAGE_FIELDS[conn]}}}}}}`;
 
-const COMMIT_FIELDS = `oid status{contexts{context state targetUrl createdAt}}
- checkSuites(first:60){pageInfo{hasNextPage} nodes{app{slug} workflowRun{event workflow{name}}
-  checkRuns(first:40,filterBy:{checkType:ALL}){pageInfo{hasNextPage} nodes{databaseId name status conclusion startedAt detailsUrl}}}}`;
-const CHECKS_QUERY = `query($owner:String!,$name:String!,$head:GitObjectID!,$merge:GitObjectID!){rateLimit{remaining}
- repository(owner:$owner,name:$name){head:object(oid:$head){... on Commit{${COMMIT_FIELDS}}}
- merge:object(oid:$merge){... on Commit{${COMMIT_FIELDS}}}}}`;
+const COMMIT_QUERY = `query($owner:String!,$name:String!,$oid:GitObjectID!,$after:String){rateLimit{remaining}
+ repository(owner:$owner,name:$name){object(oid:$oid){... on Commit{oid status{contexts{context state targetUrl createdAt}}
+ checkSuites(first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{app{slug} workflowRun{event workflow{name}}
+  checkRuns(first:50,filterBy:{checkType:ALL}){pageInfo{hasNextPage} nodes{databaseId name status conclusion startedAt detailsUrl}}}}}}}}`;
 
 async function fetchPr(cfg, n, warn) {
   let pr = null, after = null;
@@ -384,14 +382,24 @@ async function fetchPr(cfg, n, warn) {
   return pr;
 }
 
-async function fetchChecks(cfg, pr, warn) {
-  const data = await graphql(CHECKS_QUERY, { owner: cfg.owner, name: cfg.repo, head: pr.headRefOid, merge: pr.mergeCommit?.oid || pr.headRefOid });
-  const { head, merge } = data.repository;
-  for (const c of [head, merge]) {
-    if (c?.checkSuites?.pageInfo?.hasNextPage || c?.checkSuites?.nodes?.some((s) => s.checkRuns.pageInfo.hasNextPage)) {
-      warn(`#${pr.number}: over 60 check suites or 40 runs per suite on ${c.oid.slice(0, 7)}; later ones were not read`);
-    }
+/** Every check suite on a commit; a truncated result is an error so prior items are kept and retried. */
+async function fetchCommit(cfg, oid) {
+  let commit = null, after = null;
+  for (let guard = 0; guard < 40; guard += 1) {
+    const page = (await graphql(COMMIT_QUERY, { owner: cfg.owner, name: cfg.repo, oid, after })).repository.object;
+    if (!page) return null;
+    if (!commit) commit = page;
+    else commit.checkSuites.nodes.push(...page.checkSuites.nodes);
+    if (page.checkSuites.nodes.some((suite) => suite.checkRuns.pageInfo.hasNextPage)) throw new Error(`a check suite on ${oid.slice(0, 7)} has over 50 runs`);
+    if (!page.checkSuites.pageInfo.hasNextPage) return commit;
+    after = page.checkSuites.pageInfo.endCursor;
   }
+  throw new Error(`over 2,000 check suites on ${oid.slice(0, 7)}`);
+}
+
+async function fetchChecks(cfg, pr) {
+  const head = await fetchCommit(cfg, pr.headRefOid);
+  const merge = pr.mergeCommit?.oid && pr.mergeCommit.oid !== pr.headRefOid ? await fetchCommit(cfg, pr.mergeCommit.oid) : head;
   return { head, merge };
 }
 
@@ -454,7 +462,7 @@ async function main() {
       }
       const priorRed = prior.some((i) => i.pr === n && i.kind === 'red');
       const wantChecks = pr.merged && (pr.mergedAt >= checkSince || priorRed || cfg.refreshCarried || n === cfg.prNumber);
-      const checks = wantChecks ? await fetchChecks(cfg, pr, warn) : null;
+      const checks = wantChecks ? await fetchChecks(cfg, pr) : null;
       const items = evaluatePr(pr, cfg, checks);
       // Without a check fetch, a carried red item for this PR stays as it was.
       if (!checks) items.push(...prior.filter((i) => i.pr === n && i.kind === 'red'));

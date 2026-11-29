@@ -105,7 +105,8 @@ test('late review: each late comment is judged against later trusted disposition
   const unresolved = evaluatePr(basePr(openThread(late, owner(101, '2026-11-29T04:00:00Z', 'Declined — not reachable'))), cfg);
   assert.equal(unresolved[0].followUp.state, 'unresolved', 'a disposed thread must also be resolved');
   assert.equal(markOverdue(unresolved, cfg, now)[0].overdue, false);
-  assert.equal(evaluatePr(basePr(thread(late, { ...collaborator, authorAssociation: 'NONE', author: user('random') })), cfg).length, 1);
+  assert.ok(evaluatePr(basePr(thread(late, { ...collaborator, authorAssociation: 'NONE', author: user('random') })), cfg)
+    .some((i) => i.key === 'late:7:100'), 'an untrusted "declined" reply does not dispose the finding');
   const again = comment(102, 'chatgpt-codex-connector', '2026-11-29T05:00:00Z', 'Still broken: the retry path also derefs');
   const [item] = evaluatePr(basePr(thread(late, owner(101, '2026-11-29T04:00:00Z', 'Implemented in 1a2b3c4'), again)), cfg);
   assert.equal(item.key, 'late:7:102', 'feedback after a disposition stays outstanding');
@@ -121,7 +122,11 @@ test('late review: merged follow-up must link the comment and merge after it', (
   const second = comment(105, 'chatgpt-codex-connector', '2026-11-29T03:10:00Z', 'Also: the retry path leaks the handle');
   const partial = basePr({ ...thread(comment(99, user('owner'), '2026-11-29T01:00:00Z', 'context'), late, second),
     timelineItems: { nodes: [followUp(9, 'Fixes #discussion_r100', { merged: true })] } });
-  assert.equal(evaluatePr(partial, cfg)[0].key, 'late:7:105', 'a follow-up linking one finding leaves the other outstanding');
+  assert.deepEqual(evaluatePr(partial, cfg).map((i) => i.key), ['late:7:105'], 'a follow-up linking one finding leaves the other outstanding');
+  const openForOne = { ...partial, timelineItems: { nodes: [followUp(9, 'Fixes #discussion_r100')] } };
+  const perFinding = markOverdue(evaluatePr(openForOne, cfg), cfg, now);
+  assert.deepEqual(perFinding.map((i) => [i.key, i.followUp?.by ?? null, i.overdue]), [['late:7:100', 9, false], ['late:7:105', null, true]],
+    'an open follow-up for one finding does not shield the others');
   const whole = { ...partial, timelineItems: { nodes: [followUp(9, 'Fixes #discussion_r99', { merged: true })] } };
   assert.deepEqual(evaluatePr(whole, cfg), [], 'a follow-up linking the thread root covers the thread');
   const fork = basePr({ ...thread(late), timelineItems: { nodes: [followUp(99, 'Fixes https://github.com/owner/repo/pull/7#discussion_r100', { merged: true, repo: 'someone/fork' })] } });
