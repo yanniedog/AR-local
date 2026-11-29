@@ -49,8 +49,8 @@ That probe-only entry budget allows approximately three times the measured
 168,438-check retained tree, which completed metadata-only validation in 10.33s.
 The source validator's legacy 100,000-check default remains unchanged. The probe
 checks its absolute monotonic deadline for every entry, verifies the complete
-sealed lease before and after validation and at 100ms checkpoints during it, and
-retains the independent Root monitor and existing 120-second probe limit.
+sealed lease before and after validation, and checks it again during validation at the
+first entry checkpoint at least 100 ms after the previous proof completed. It retains the independent Root monitor and existing 120-second probe limit.
 It reads no retained payload bytes and does not claim a complete archive proof.
 
 Legacy source freezes keep their 1,200-second default. The typed manual plaintext

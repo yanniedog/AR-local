@@ -8,6 +8,7 @@ import sqlite3
 
 import pytest
 
+from app_payload_secure_upload import classify_asset
 from app_payload_product_criteria import prepare_criteria, verify_criteria
 from app_payload_criteria_wire import decode_products
 from app_payload_product_evidence_contract import canonical, digest
@@ -50,6 +51,8 @@ def build(tmp_path):
 
 def test_retained_whole_product_inventory_and_readback_preserve_originals(tmp_path):
     database, contract, rows, original, output, prepared, manifest = build(tmp_path)
+    for asset in prepared['files'].values():
+        assert classify_asset(asset['name']) == 'cdr_domain'
     proof = verify_criteria(output, manifest)
     assert proof['coverage'] == {'productsExpected': 3, 'productsObserved': 3, 'complete': True}
     index = json.loads(gzip.decompress((output / prepared['files']['product_criteria_index']['name']).read_bytes()))

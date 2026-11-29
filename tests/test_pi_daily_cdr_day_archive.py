@@ -593,6 +593,36 @@ def test_hold_blocks_upload(tmp_path: Path, monkeypatch):
         )
 
 
+def test_late_drive_hold_stops_active_transport(tmp_path: Path, monkeypatch):
+    import pi_drive_backup_hold as hold
+
+    spool = tmp_path / "archive"
+    backup_spool = tmp_path / "missing-backup"
+    marker = tmp_path / hold.GLOBAL_LOCK_NAME
+    monkeypatch.setattr(hold, "SYSTEM_HOLD", tmp_path / "drive-write-hold.json")
+    monkeypatch.setenv("AR_LOCAL_DRIVE_BACKUP_SPOOL", str(backup_spool))
+    started = tmp_path / "child-started"
+    finished = tmp_path / "child-finished"
+    command = [
+        sys.executable, "-c",
+        "import os, sys, time; from pathlib import Path; "
+        "Path(sys.argv[1]).write_text(str(os.getpid())); "
+        "time.sleep(5); Path(sys.argv[2]).touch()",
+        str(started), str(finished),
+    ]
+
+    def check_hold():
+        if started.exists():
+            marker.touch(exist_ok=True)
+        transport.require_day_archive_writes_allowed(spool)
+
+    with pytest.raises(transport.DayArchiveTransportError, match="Google Drive writes held"):
+        transport._run_guarded_rclone(command, os.environ.copy(), check_hold)
+
+    assert started.is_file()
+    assert not finished.exists()
+
+
 def test_atomic_json_uses_unique_temp(tmp_path: Path):
     target = tmp_path / "latest.json"
     archive._atomic_json(target, {"a": 1})
