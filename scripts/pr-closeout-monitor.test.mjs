@@ -140,6 +140,15 @@ test('noise filtering is limited to short bot notices and acknowledgements', () 
   assert.equal(isNoise(comment(1, 'chatgpt-codex-connector', 'x', "Codex Review: Didn't find any major issues. 🚀")), true);
   assert.equal(isNoise(comment(1, 'coderabbitai', 'x', '👍')), true);
   assert.equal(isNoise(comment(1, user('alice'), 'x', 'The rate limit check fails open when Firestore cannot be read')), false, 'humans are never noise');
+  for (const body of ["Hey - I've reviewed your changes and they look great!\n\n### Sourcery assessment\nApproved. " + 'x'.repeat(500),
+    '## Staff review\n\nVerdict: approve\n\nNo blocking or actionable findings. ' + 'y'.repeat(500),
+    '`@yanniedog`, thank you. This addresses the sidecar durability concern. ' + 'z'.repeat(500),
+    '> Skipped: comment is from another GitHub bot.']) {
+    assert.equal(isNoise(comment(1, 'sourcery-ai', 'x', body)), true, body.slice(0, 40));
+  }
+  assert.equal(isNoise(comment(1, 'cursor', 'x', 'Verdict: request changes. The projection drops the offset balance.')), false,
+    'a request-changes verdict is a finding');
+  assert.equal(isNoise(comment(1, user('alice'), 'x', 'Verdict: approve')), false, 'only bot verdicts are cleared');
   assert.equal(isNoise(comment(1, 'chatgpt-codex-connector', 'x', `Retries ignore rate-limit responses. ${'Details. '.repeat(60)}`)), false,
     'long substantive bot findings are never noise');
 });

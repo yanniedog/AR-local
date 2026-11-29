@@ -30,7 +30,7 @@ const ISSUE_TITLE = 'PR closeout monitor: red merges and late reviews';
 const STATE_RE = /<!-- closeout-state:v3:([A-Za-z0-9+/=]*) -->/;
 const GEMINI_MARKER = '<!-- gemini-code-review -->';
 // Review bodies that only summarise their inline threads.
-const SUMMARY_RE = /found \d+ issues?|automated review suggestions|reviewed your changes|actionable comments posted|prompt for ai agents|reviewer'?s guide|codex-review-receipt/i;
+const SUMMARY_RE = /verdict:|found \d+ issues?|automated review suggestions|reviewed your changes|actionable comments posted|prompt for ai agents|reviewer'?s guide|codex-review-receipt/i;
 const OK_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 // A trusted reply that opens with a disposition verb and carries a reason or reference.
@@ -38,6 +38,8 @@ const DISPOSITION_RE = /^\s*(?:\*\*)?(implemented|fixed|addressed|resolved|decli
 // Bot service notices and acknowledgements; only applied to short bot comments.
 const NOISE_RE = /rate.?limit|quota|usage limit|review (?:was )?skipped|reviews? paused|out of credits|actionable comments posted: 0|no actionable comments|didn'?t find any (?:major )?issues|no issues found|looks? great|lgtm|useful\? react|^(?:thanks|thank you|ok|okay|done|noted|great|nice)\b|^[\p{Extended_Pictographic}\s!.]+$/iu;
 const NOISE_MAX = 400;
+// Whole-body bot verdicts with nothing to act on: approvals and confirmations of an earlier fix.
+const BOT_CLEAR_RE = /^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\W*approve\b|^\W*hey - i'?ve reviewed your changes and they look great|^\W*#*\s*sourcery assessment\W+approved|^\W*(?:`?@[\w-]+`?,?\s*)(?:thank you|thanks|confirmed|understood)\b|^\W*>?\s*skipped: comment is from another github bot/i;
 // Acknowledgement-only replies from anyone, humans included.
 const ACK_RE = /^(?:thanks|thank you|thx|ty|lgtm|looks good(?: to me)?|nice|great|cool|ok|okay|done|noted|merged|\+1|[\p{Extended_Pictographic}])(?:[\s!.,]|[\p{Extended_Pictographic}])*$/iu;
 const BUILTIN_IGNORED = ['pr-closeout-monitor'];
@@ -83,6 +85,7 @@ export function isNoise(node) {
   const text = plain(node.body);
   if (!text) return true;
   if (text.length <= 60 && ACK_RE.test(text)) return true;
+  if (isBot(node.author) && BOT_CLEAR_RE.test(text)) return true;
   return isBot(node.author) && text.length <= NOISE_MAX && NOISE_RE.test(text);
 }
 
