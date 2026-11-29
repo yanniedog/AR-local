@@ -7,7 +7,7 @@ try {
   const repository = process.env.GITHUB_REPOSITORY;
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const merged = mergedDispatch(event, process.env.GITHUB_EVENT_NAME, repository,
-    process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? validPrNumber(event.inputs?.pr_number) : null);
+    process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? validPrNumber(event.inputs?.pr_number) : null, process.env.GITHUB_REF);
   if (process.argv.includes('--discover')) {
     const prs = discoverGatePrs(event, process.env.GITHUB_EVENT_NAME, repository);
     if (!process.env.GITHUB_OUTPUT) throw new Error('Missing GitHub output file');
