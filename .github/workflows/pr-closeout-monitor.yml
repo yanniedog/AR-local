@@ -1,0 +1,67 @@
+name: pr-closeout-monitor
+
+# Audits merged and closed PRs for red or unfinished checks on the merged head
+# and for review feedback that arrived after the PR closed. Outstanding items
+# live in one issue labelled `pr-closeout-monitor` until a merged follow-up PR
+# links them (or a trusted in-thread disposition is recorded). The job fails
+# while any item is overdue with no follow-up, or the default branch head is red.
+#
+# Security: pull_request_target only checks out the default branch; PR code is
+# never fetched or run. pull_request runs the PR's copy read-only as a dry run.
+on:
+  pull_request_target:
+    types: [closed]
+  pull_request:
+    paths:
+      - scripts/pr-closeout-monitor.mjs
+      - scripts/pr-closeout-monitor.test.mjs
+      - .github/workflows/pr-closeout-monitor.yml
+  schedule:
+    - cron: '13,43 * * * *'   # incremental: closed PRs updated in the last 2 days
+    - cron: '41 19 * * *'     # daily sweep (~06:41 Hobart): last 45 days
+  workflow_dispatch:
+    inputs:
+      lookback_days:
+        type: string
+        description: Days of closed-PR activity to audit
+        default: '45'
+      pr_number:
+        type: string
+        description: Audit one PR only (blank for lookback window)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-closeout-monitor-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    name: PR closeout monitor
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Unit tests
+        run: node --test scripts/pr-closeout-monitor.test.mjs
+      - name: Audit closed PRs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LOOKBACK_DAYS: ${{ inputs.lookback_days || (github.event.schedule == '41 19 * * *' && '45') || '2' }}
+          PR_NUMBER: ${{ inputs.pr_number || (github.event_name == 'pull_request_target' && github.event.pull_request.number) || '' }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+          GRACE_HOURS: '1'
+          IGNORE_CHECKS: ${{ vars.PR_CLOSEOUT_IGNORE_CHECKS }}
+          TRUSTED_LOGINS: ${{ vars.PR_CLOSEOUT_TRUSTED_LOGINS }}
+        run: node scripts/pr-closeout-monitor.mjs
