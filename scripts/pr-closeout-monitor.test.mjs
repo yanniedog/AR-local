@@ -22,9 +22,11 @@ const basePr = (over = {}) => ({
   mergedAt: '2026-11-29T02:00:00Z', closedAt: '2026-11-29T02:00:00Z',
   reviewThreads: { nodes: [] }, reviews: { nodes: [] }, comments: { nodes: [] }, timelineItems: { nodes: [] }, ...over,
 });
-const thread = (...comments) => ({ reviewThreads: { nodes: [{ comments: { nodes: comments } }] } });
-const followUp = (number, body, { merged = false, mergedAt = '2026-11-29T06:00:00Z', title = '' } = {}) =>
-  ({ source: { number, url: `https://github.com/owner/repo/pull/${number}`, title, state: merged ? 'MERGED' : 'OPEN', merged, mergedAt: merged ? mergedAt : null, body } });
+const thread = (...comments) => ({ reviewThreads: { nodes: [{ isResolved: true, comments: { nodes: comments } }] } });
+const openThread = (...comments) => ({ reviewThreads: { nodes: [{ isResolved: false, comments: { nodes: comments } }] } });
+const followUp = (number, body, { merged = false, mergedAt = '2026-11-29T06:00:00Z', title = '', repo = 'owner/repo' } = {}) =>
+  ({ source: { number, url: `https://github.com/${repo}/pull/${number}`, title, state: merged ? 'MERGED' : 'OPEN', merged,
+    mergedAt: merged ? mergedAt : null, body, repository: { nameWithOwner: repo } } });
 const greenChecks = { head: commit('h', suite('app-ci', [run('mobile-ci', 'SUCCESS')])), merge: commit('m', suite('app-ci', [run('mobile-ci', 'SUCCESS')], { event: 'push' })) };
 
 test('config validates manual inputs', () => {
@@ -92,6 +94,13 @@ test('late review: each late comment is judged against later trusted disposition
     'broken automation output is not a disposition');
   const collaborator = { ...comment(101, user('teammate'), '2026-11-29T04:00:00Z', 'Declined — covered by the gate'), authorAssociation: 'COLLABORATOR' };
   assert.deepEqual(evaluatePr(basePr(thread(late, collaborator)), cfg), [], 'collaborator dispositions count');
+  const collabFinding = { ...comment(103, user('teammate'), '2026-11-29T03:00:00Z', 'The rollback deletes live user data before copying it'), authorAssociation: 'COLLABORATOR' };
+  assert.equal(evaluatePr(basePr(thread(collabFinding)), cfg)[0].key, 'late:7:103', 'collaborator findings are tracked');
+  assert.deepEqual(evaluatePr(basePr(thread(owner(104, '2026-11-29T03:00:00Z', 'Note for later: consider caching'))), cfg), [],
+    'the configured trusted logins never raise findings');
+  const unresolved = evaluatePr(basePr(openThread(late, owner(101, '2026-11-29T04:00:00Z', 'Declined — not reachable'))), cfg);
+  assert.equal(unresolved[0].followUp.state, 'unresolved', 'a disposed thread must also be resolved');
+  assert.equal(markOverdue(unresolved, cfg, now)[0].overdue, false);
   assert.equal(evaluatePr(basePr(thread(late, { ...collaborator, authorAssociation: 'NONE', author: user('random') })), cfg).length, 1);
   const again = comment(102, 'chatgpt-codex-connector', '2026-11-29T05:00:00Z', 'Still broken: the retry path also derefs');
   const [item] = evaluatePr(basePr(thread(late, owner(101, '2026-11-29T04:00:00Z', 'Implemented in 1a2b3c4'), again)), cfg);
@@ -105,6 +114,9 @@ test('late review: merged follow-up must link the comment and merge after it', (
   assert.equal(evaluatePr(linked({ merged: false }), cfg)[0].followUp.state, 'in-progress', 'an already-open follow-up counts once it merges');
   assert.equal(evaluatePr(basePr({ ...thread(late), timelineItems: { nodes: [followUp(9, 'Follow-up to #7', { merged: true })] } }), cfg).length, 1,
     'a PR number alone does not address a specific comment');
+  const fork = basePr({ ...thread(late), timelineItems: { nodes: [followUp(99, 'Fixes https://github.com/owner/repo/pull/7#discussion_r100', { merged: true, repo: 'someone/fork' })] } });
+  const [forkItem] = evaluatePr(fork, cfg);
+  assert.equal(forkItem.followUp, null, 'a PR merged in another repository or fork never addresses an item');
 });
 
 test('noise filtering is limited to short bot notices and acknowledgements', () => {
@@ -123,9 +135,24 @@ test('late reviews: body-only reviews are tracked; reviews with inline threads d
   assert.equal(evaluatePr(pr, cfg)[0].key, 'review:7:55');
   assert.deepEqual(evaluatePr({ ...pr, comments: { nodes: [owner(0, '2026-11-29T04:00:00Z', 'Declined — pullrequestreview-55 rollback is not supported')] } }, cfg), []);
   assert.deepEqual(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'see pullrequestreview-55', { merged: true })] } }, cfg), []);
-  const inline = basePr({ ...thread(comment(100, 'sourcery-ai', '2026-11-29T03:00:00Z', 'x'.repeat(30), { pullRequestReview: { databaseId: 56 } }),
-    owner(101, '2026-11-29T04:00:00Z', 'Declined — intended behaviour')), reviews: { nodes: [review(56, 'CHANGES_REQUESTED', '')] } });
-  assert.deepEqual(evaluatePr(inline, cfg), [], 'disposing the inline thread clears its review');
+  const inline = (body) => basePr({ ...thread(comment(100, 'sourcery-ai', '2026-11-29T03:00:00Z', 'x'.repeat(30), { pullRequestReview: { databaseId: 56 } }),
+    owner(101, '2026-11-29T04:00:00Z', 'Declined — intended behaviour')), reviews: { nodes: [review(56, 'CHANGES_REQUESTED', body)] } });
+  assert.deepEqual(evaluatePr(inline(''), cfg), [], 'an empty review body is covered by its disposed threads');
+  assert.deepEqual(evaluatePr(inline("Hey - I've found 3 issues, and left some high level feedback"), cfg), [], 'summary bodies are covered by their threads');
+  assert.equal(evaluatePr(inline('Separately, the auth middleware accepts expired tokens when the clock skews.'), cfg)[0].key, 'review:7:56',
+    'an independent finding in a review body stays tracked');
+});
+
+test('late PR conversation comments: humans and Gemini workflow reviews are findings', () => {
+  const pc = (id, author, body, assoc = 'NONE') => ({ databaseId: id, url: `c${id}`, author, authorAssociation: assoc, body, createdAt: '2026-11-29T03:00:00Z' });
+  const pr = (comments) => basePr({ comments: { nodes: comments } });
+  assert.equal(evaluatePr(pr([pc(1, user('alice'), 'This breaks the Windows build path handling')]), cfg)[0].key, 'comment:7:1');
+  assert.equal(evaluatePr(pr([pc(2, bot('github-actions'), '<!-- gemini-code-review -->\nThe cache key ignores the locale')]), cfg)[0].key, 'comment:7:2');
+  assert.deepEqual(evaluatePr(pr([pc(3, bot('github-actions'), 'Deploy preview ready')]), cfg), []);
+  assert.deepEqual(evaluatePr(pr([pc(4, bot('coderabbitai'), 'Walkthrough of the changes in this PR and a long summary')]), cfg), [], 'bot summaries are not findings');
+  const disposed = [pc(1, user('alice'), 'This breaks the Windows build path handling'),
+    { ...pc(5, user('owner'), 'Declined — issuecomment-1 Windows is unsupported', 'OWNER'), createdAt: '2026-11-29T04:00:00Z' }];
+  assert.deepEqual(evaluatePr(pr(disposed), cfg), []);
 });
 
 test('closed unmerged PRs are checked for late reviews but not red checks', () => {
@@ -149,9 +176,10 @@ test('state round-trips through the issue body for any PR number and escapes cel
   ], cfg, now);
   const body = renderIssue(items, cfg);
   assert.match(body, /a\\\|b\\\\c/);
-  const back = decodeState(body);
+  const back = decodeState(body).items;
   assert.deepEqual(back.map((i) => [i.key, i.pr, i.overdue, i.followUp?.by ?? null]), [['red:1234', 1234, true, null], ['late:88:5', 88, false, 90]]);
-  assert.deepEqual(decodeState('no state'), []);
+  assert.deepEqual(decodeState('no state'), { items: [], pending: [] });
+  assert.deepEqual(decodeState(renderIssue([], cfg, [], [41, 40])).pending, [41, 40], 'budget-limited runs persist their unaudited PRs');
   assert.match(renderIssue([], cfg), /All merged and closed PRs in scope are clear/);
   assert.equal(renderIssue(items, cfg), body, 'rendering is deterministic, so unchanged runs do not edit the issue');
 });

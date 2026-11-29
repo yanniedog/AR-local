@@ -8,9 +8,10 @@
  *   - review feedback that arrived after the PR closed (late reviews)
  *
  * A red merge clears when the failed checks re-run green or a follow-up PR that
- * mentions `#<pr>` merges afterwards. A late review clears when a follow-up PR
- * linking the comment (`discussion_r<id>` / `pullrequestreview-<id>`) merges
- * afterwards, or a trusted reply after it opens with a disposition verb.
+ * mentions `#<pr>` merges afterwards. A late review clears when a follow-up PR in
+ * this repository linking the comment (`discussion_r<id>`, `pullrequestreview-<id>`,
+ * `issuecomment-<id>`) merges afterwards, or a trusted reply after it opens with
+ * a disposition verb (and, for inline threads, the thread is resolved).
  * Outstanding items persist in one labelled tracking issue. The run fails when
  * an item first becomes overdue (no follow-up after the grace period) or the
  * audit could not read something it needed.
@@ -26,7 +27,10 @@ import { appendFileSync } from 'node:fs';
 
 const LABEL = 'pr-closeout-monitor';
 const ISSUE_TITLE = 'PR closeout monitor: red merges and late reviews';
-const STATE_RE = /<!-- closeout-state:v2:([A-Za-z0-9+/=]*) -->/;
+const STATE_RE = /<!-- closeout-state:v3:([A-Za-z0-9+/=]*) -->/;
+const GEMINI_MARKER = '<!-- gemini-code-review -->';
+// Review bodies that only summarise their inline threads.
+const SUMMARY_RE = /found \d+ issues?|automated review suggestions|reviewed your changes|actionable comments posted|prompt for ai agents|reviewer'?s guide|codex-review-receipt/i;
 const OK_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 // A trusted reply that opens with a disposition verb and carries a reason or reference.
@@ -63,7 +67,14 @@ const login = (a) => String(a?.login || '').toLowerCase();
 const isBot = (a) => a?.__typename === 'Bot' || /\[bot\]$/.test(login(a));
 const plain = (s) => String(s || '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const isTrusted = (node, cfg) => cfg.trusted.has(login(node.author)) || TRUSTED_ASSOCIATIONS.has(node.authorAssociation);
-const isAutomation = (node) => ['github-actions', 'github-actions[bot]', 'github-advanced-security', 'github-advanced-security[bot]'].includes(login(node.author));
+const isAutomation = (node) => ['github-actions', 'github-actions[bot]', 'github-advanced-security', 'github-advanced-security[bot]'].includes(login(node.author))
+  && !String(node.body || '').trimStart().startsWith(GEMINI_MARKER);
+// Findings come from anyone except the configured trusted logins (owner, claude, ...) and automation.
+// Collaborators' findings are tracked; their disposition replies still count.
+const isFinding = (node, cfg) => !cfg.trusted.has(login(node.author)) && !isAutomation(node) && !isNoise(node)
+  && !(TRUSTED_ASSOCIATIONS.has(node.authorAssociation) && DISPOSITION_RE.test(node.body || ''));
+const isAutomationGemini = (node) => String(node.body || '').trimStart().startsWith(GEMINI_MARKER);
+const isDisposition = (node, cfg) => isTrusted(node, cfg) && DISPOSITION_RE.test(node.body || '');
 
 /** Short bot service notice or acknowledgement; never a human or substantive comment. */
 export function isNoise(node) {
@@ -129,9 +140,12 @@ export function redChecks(runs, ignored, mergedAt = null) {
   return red;
 }
 
+/** Cross-referencing PRs from the audited repository only (fork or other-repo PRs never land here). */
 function followUps(pr) {
+  const repo = String(pr.url || '').match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1]?.toLowerCase();
   return (pr.timelineItems?.nodes || []).map((n) => n?.source)
-    .filter((s) => s?.number && s.number !== pr.number && String(s.url || '').includes('/pull/'));
+    .filter((s) => s?.number && s.number !== pr.number && String(s.url || '').includes('/pull/')
+      && String(s.repository?.nameWithOwner || '').toLowerCase() === repo);
 }
 
 /** Pure evaluation of one closed PR. `checks` = { head, merge } commits when fetched. */
@@ -168,30 +182,51 @@ export function evaluatePr(pr, cfg, checks = null) {
   for (const thread of pr.reviewThreads?.nodes || []) {
     const comments = [...(thread.comments?.nodes || [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     for (const c of comments) if (c.pullRequestReview?.databaseId) reviewsWithThreads.add(c.pullRequestReview.databaseId);
-    const lastDisposition = comments.filter((c) => isTrusted(c, cfg) && DISPOSITION_RE.test(c.body || '')).at(-1);
-    const open = comments.filter((c) => c.createdAt > closedAt && !isTrusted(c, cfg) && !isAutomation(c) && !isNoise(c)
-      && !(lastDisposition && c.createdAt < lastDisposition.createdAt));
-    if (!open.length) continue;
-    const first = open[0], latest = open.at(-1);
-    const needles = [...new Set([comments[0], ...open].map((c) => `discussion_r${c.databaseId}`))];
-    const f = followUpFor(needles, latest.createdAt);
-    if (f?.state === 'addressed') continue;
+    const lastDisposition = comments.filter((c) => isDisposition(c, cfg)).at(-1);
+    const late = comments.filter((c) => c.createdAt > closedAt && isFinding(c, cfg));
+    const open = late.filter((c) => !(lastDisposition && c.createdAt < lastDisposition.createdAt));
+    const first = open[0] || late[0];
+    if (!first) continue;
+    let f;
+    if (!open.length) {
+      // Disposed; the ship bar also requires the thread to be resolved.
+      if (thread.isResolved) continue;
+      f = { state: 'unresolved', by: pr.number };
+    } else {
+      const needles = [...new Set([comments[0], ...open].map((c) => `discussion_r${c.databaseId}`))];
+      f = followUpFor(needles, open.at(-1).createdAt);
+      if (f?.state === 'addressed') continue;
+    }
     items.push({ key: `late:${pr.number}:${first.databaseId}`, kind: 'late', pr: pr.number, at: first.createdAt,
-      author: login(first.author), url: first.url, detail: plain(first.body).slice(0, 120), count: open.length, followUp: f });
+      author: login(first.author), url: first.url, detail: plain(first.body).slice(0, 120), count: open.length || late.length, followUp: f });
   }
 
   const prComments = pr.comments?.nodes || [];
   for (const r of pr.reviews?.nodes || []) {
     if (!(r.submittedAt > closedAt) || !['COMMENTED', 'CHANGES_REQUESTED'].includes(r.state)) continue;
-    if (reviewsWithThreads.has(r.databaseId) || isTrusted(r, cfg) || isAutomation(r) || isNoise(r)) continue;
+    if (!isFinding(r, cfg)) continue;
+    // A body that only summarises its inline threads is covered by those threads.
+    if (reviewsWithThreads.has(r.databaseId) && (SUMMARY_RE.test(r.body || '') || plain(r.body).length < 40)) continue;
     const link = `pullrequestreview-${r.databaseId}`;
-    const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isTrusted(c, cfg)
-      && DISPOSITION_RE.test(c.body || '') && mentions(c.body, link));
+    const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isDisposition(c, cfg) && mentions(c.body, link));
     if (disposed) continue;
     const f = followUpFor([link], r.submittedAt);
     if (f?.state === 'addressed') continue;
     items.push({ key: `review:${pr.number}:${r.databaseId}`, kind: 'late', pr: pr.number, at: r.submittedAt,
       author: login(r.author), url: r.url, detail: plain(r.body).slice(0, 120), count: 1, followUp: f });
+  }
+
+  // Late findings posted as PR conversation comments (humans, and Gemini's workflow-posted reviews).
+  for (const c of prComments) {
+    if (!(c.createdAt > closedAt) || !isFinding(c, cfg)) continue;
+    if (isBot(c.author) && !isAutomationGemini(c)) continue;
+    const link = `issuecomment-${c.databaseId}`;
+    const disposed = prComments.some((d) => d.createdAt > c.createdAt && isDisposition(d, cfg) && mentions(d.body, link));
+    if (disposed) continue;
+    const f = followUpFor([link], c.createdAt);
+    if (f?.state === 'addressed') continue;
+    items.push({ key: `comment:${pr.number}:${c.databaseId}`, kind: 'late', pr: pr.number, at: c.createdAt,
+      author: login(c.author), url: c.url, detail: plain(c.body).slice(0, 120), count: 1, followUp: f });
   }
   return items;
 }
@@ -205,25 +240,27 @@ export function markOverdue(items, cfg, now = new Date()) {
 
 const FIELDS = ['key', 'kind', 'pr', 'at', 'author', 'url', 'detail', 'count', 'fu', 'overdue'];
 
-export function encodeState(items) {
+export function encodeState(items, pending = []) {
   const rows = items.map((i) => [i.key, i.kind, i.pr, i.at, i.author || '', i.url || '', (i.detail || '').slice(0, 120),
     i.count || 0, i.followUp ? `${i.followUp.state}:${i.followUp.by}` : '', i.overdue ? 1 : 0]);
-  return deflateRawSync(Buffer.from(JSON.stringify(rows))).toString('base64');
+  return deflateRawSync(Buffer.from(JSON.stringify({ i: rows, p: pending }))).toString('base64');
 }
 
+/** Tracked items plus PR numbers a budget-limited run left unaudited. */
 export function decodeState(body) {
   const m = String(body || '').match(STATE_RE);
-  if (!m) return [];
-  const rows = JSON.parse(inflateRawSync(Buffer.from(m[1], 'base64')).toString());
-  return rows.map((row) => {
+  if (!m) return { items: [], pending: [] };
+  const data = JSON.parse(inflateRawSync(Buffer.from(m[1], 'base64')).toString());
+  const items = (data.i || []).map((row) => {
     const o = Object.fromEntries(FIELDS.map((f, k) => [f, row[k]]));
     const [state, by] = String(o.fu || '').split(':');
     return { key: o.key, kind: o.kind, pr: o.pr, at: o.at, author: o.author, url: o.url, detail: o.detail, count: o.count,
       followUp: state ? { state, by: Number(by) } : null, overdue: Boolean(o.overdue) };
   });
+  return { items, pending: (data.p || []).map(Number) };
 }
 
-export function renderIssue(items, cfg, notes = []) {
+export function renderIssue(items, cfg, notes = [], pending = []) {
   const esc = (t, n = 90) => String(t || '').slice(0, n).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
   const prUrl = (n) => `https://github.com/${cfg.owner}/${cfg.repo}/pull/${n}`;
   const groups = new Map();
@@ -250,7 +287,8 @@ export function renderIssue(items, cfg, notes = []) {
     lines.push(...rows.slice(0, 250));
     if (rows.length > 250) lines.push('', `…and ${rows.length - 250} more PRs (see the run summary).`);
   }
-  lines.push('', `<!-- closeout-state:v2:${encodeState(items)} -->`);
+  if (pending.length) lines.push('', `${pending.length} PR(s) queued for the next run (API budget).`);
+  lines.push('', `<!-- closeout-state:v3:${encodeState(items, pending)} -->`);
   return lines.join('\n');
 }
 
@@ -291,12 +329,12 @@ async function graphql(query, variables) {
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
  repository(owner:$owner,name:$name){pullRequest(number:$n){
  number title body url state merged mergedAt closedAt headRefOid mergeCommit{oid}
- reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{comments(first:100){pageInfo{hasNextPage}
+ reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:100){pageInfo{hasNextPage}
   nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId}}}}}
  reviews(last:100){nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
- comments(last:100){nodes{author{__typename login} authorAssociation body createdAt}}
+ comments(last:100){nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
  timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{
-  ... on PullRequest{number url title state merged mergedAt body}}}}}}}}`;
+  ... on PullRequest{number url title state merged mergedAt body repository{nameWithOwner}}}}}}}}}`;
 
 const COMMIT_FIELDS = `oid status{contexts{context state targetUrl createdAt}}
  checkSuites(first:60){pageInfo{hasNextPage} nodes{app{slug} workflowRun{event workflow{name}}
@@ -355,7 +393,7 @@ async function main() {
   const problems = [];
   const warn = (m) => { problems.push(m); console.log(`::warning::${m}`); };
   const issue = await findIssue(cfg);
-  const prior = decodeState(issue?.body);
+  const { items: prior, pending: priorPending } = decodeState(issue?.body);
 
   let queue;
   if (cfg.prNumber) queue = [cfg.prNumber];
@@ -363,7 +401,8 @@ async function main() {
     const since = new Date(Date.now() - cfg.lookbackHours * 3600e3).toISOString();
     const set = new Set((await closedPrsSince(cfg, since)).map((p) => p.number));
     if (cfg.refreshCarried) for (const i of prior) set.add(i.pr);
-    queue = [...set];
+    // Resume PRs a budget-limited run left unaudited before new work.
+    queue = [...new Set([...priorPending, ...set])];
   }
   const seen = new Set(queue);
   const checkSince = new Date(Date.now() - Math.max(cfg.lookbackHours, 48) * 3600e3).toISOString();
@@ -371,9 +410,14 @@ async function main() {
 
   const checked = new Set();
   const fresh = [];
+  let pending = [];
   for (let k = 0; k < queue.length; k += 1) {
     const n = queue[k];
-    if (budget < BUDGET_FLOOR) { console.log(`::notice::GraphQL budget low (${budget}); ${queue.length - k} PR(s) left for the next run.`); break; }
+    if (budget < BUDGET_FLOOR) {
+      pending = queue.slice(k);
+      warn(`GraphQL budget low (${budget}); ${pending.length} PR(s) queued for the next run`);
+      break;
+    }
     try {
       const pr = await fetchPr(cfg, n, warn);
       if (!pr || pr.state === 'OPEN') { checked.add(n); continue; }
@@ -398,13 +442,13 @@ async function main() {
   const items = markOverdue(mergeState(prior, fresh, checked), cfg);
   const newlyOverdue = items.filter((i) => i.overdue && !priorOverdue.has(i.key));
   const notes = problems.length ? [`Last run could not read everything (${problems.length} problem(s)); unread PRs keep their previous items.`] : [];
-  const body = renderIssue(items, cfg, notes);
+  const body = renderIssue(items, cfg, notes, pending);
 
   for (const i of items) console.log(`${i.overdue ? '::error::' : ''}#${i.pr} ${i.kind}: ${i.detail} ${i.url || ''} follow-up=${i.followUp ? `#${i.followUp.by} ${i.followUp.state}` : 'none'}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body.replace(STATE_RE, '')}\n`);
 
   if (!cfg.dryRun) {
-    const dirty = items.length > 0;
+    const dirty = items.length > 0 || pending.length > 0;
     if (issue) {
       const state = dirty ? 'open' : 'closed';
       if (issue.body !== body || issue.state !== state) {
