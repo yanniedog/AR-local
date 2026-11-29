@@ -1644,7 +1644,15 @@ def test_restore_scratch_rejects_group_writable_root(tmp_path: Path) -> None:
     scratch = tmp_path / "shared-scratch"
     scratch.mkdir(mode=0o700)
     scratch.chmod(0o770)
-    with pytest.raises(ValueError, match="owned and writable only"):
+    with pytest.raises(ValueError, match="private to this account"):
         backup._require_private_scratch(scratch)
     scratch.chmod(0o700)
     backup._require_private_scratch(scratch)
+
+
+def test_restore_scratch_rejects_readable_root(tmp_path: Path) -> None:
+    scratch = tmp_path / "readable-scratch"
+    scratch.mkdir(mode=0o700)
+    scratch.chmod(0o755)
+    with pytest.raises(ValueError, match="private to this account"):
+        backup._require_private_scratch(scratch)

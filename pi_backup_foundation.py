@@ -484,19 +484,27 @@ def _verify_restored_manifest_files(
     return verify_restored_manifest_files(manifest, destination)
 
 
-def _require_private_scratch(scratch_root: Path) -> None:
-    """Refuse a scratch root another account could swap before or after mkdir."""
+def _require_trusted_scratch_parents(scratch_root: Path) -> None:
+    """Every existing ancestor must be unswappable by another account."""
     owner = os.geteuid()
-    info = os.lstat(scratch_root)
-    if info.st_uid != owner or info.st_mode & 0o022:
-        raise ValueError("scratch restore root must be owned and writable only by this account")
     for parent in scratch_root.parents:
-        info = os.lstat(parent)
+        try:
+            info = os.lstat(parent)
+        except FileNotFoundError:
+            continue
         if stat.S_ISLNK(info.st_mode) or info.st_uid not in {0, owner}:
             raise ValueError("scratch restore parent is not trusted")
         # A sticky world-writable parent (such as /tmp) cannot have our entry renamed.
         if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
             raise ValueError("scratch restore parent is writable by another account")
+
+
+def _require_private_scratch(scratch_root: Path) -> None:
+    """Refuse a scratch root another account could read, swap or write."""
+    info = os.lstat(scratch_root)
+    if stat.S_ISLNK(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("scratch restore root must be owned by and private to this account")
+    _require_trusted_scratch_parents(scratch_root)
 
 
 def _prepare_restore_destination(policy, scratch_root, snapshot_id):
@@ -511,6 +519,7 @@ def _prepare_restore_destination(policy, scratch_root, snapshot_id):
         checkpoint()
         if scratch_root == forbidden or forbidden in scratch_root.parents or scratch_root in forbidden.parents:
             raise ValueError("scratch restore must be outside backup storage")
+    _require_trusted_scratch_parents(scratch_root)
     scratch_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     checkpoint()
     if not scratch_root.is_dir() or scratch_root.is_symlink():

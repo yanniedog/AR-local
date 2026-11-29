@@ -143,4 +143,9 @@ def test_sandbox_reexposes_only_a_run_resolver_file(tmp_path, monkeypatch):
     monkeypatch.setattr(resources.os.path, "realpath", lambda _: stub)
     monkeypatch.setattr(resources.os.path, "isfile", lambda path: path == stub)
     monkeypatch.setattr(resources.os.path, "islink", lambda _: False)
-    assert resources.resolver_binds("/etc/resolv.conf") == ["--ro-bind", stub, stub]
+    assert resources.resolver_binds("/etc/resolv.conf") == ["--dir", "/run/systemd/resolve", "--ro-bind", stub, stub]
+    packet = {"nonce": "0" * 32, "mode": "PROBE", "remote": "drive:", "drive_root_folder_id": "root",
+              "expires_at": "2026-12-01T00:00:00Z", "uid": 1000, "gid": 1000, "control_files": []}
+    argv = resources.sandbox_argv(packet)
+    run = argv.index("/run")
+    assert argv[run - 1] == "--tmpfs" and argv[run + 1:run + 6] == ["--dir", "/run/systemd/resolve", "--ro-bind", stub, stub]

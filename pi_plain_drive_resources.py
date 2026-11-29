@@ -83,7 +83,8 @@ def resolver_binds(resolv_conf='/etc/resolv.conf'):
     # into. Re-expose only that regular file read-only, never its control sockets.
     target=os.path.realpath(resolv_conf)
     if target.startswith('/run/') and os.path.isfile(target) and not os.path.islink(target):
-        return ['--ro-bind',target,target]
+        # Create the bind target's parents inside the fresh /run tmpfs explicitly.
+        return ['--dir',os.path.dirname(target),'--ro-bind',target,target]
     return []
 
 
