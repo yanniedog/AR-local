@@ -187,6 +187,10 @@ test('late reviews: body-only reviews are tracked; reviews with inline threads d
     'review:7:56', 'only the verdict line is stripped before the finding check');
   assert.equal(evaluatePr(inline('Verdict: FAIL - auth accepts expired tokens'), cfg)[0].key, 'review:7:56',
     'a verdict carrying its own finding is not verdict-only');
+  const humanInline = basePr({ ...thread(comment(100, 'sourcery-ai', '2026-11-29T03:00:00Z', 'x'.repeat(30), { pullRequestReview: { databaseId: 59 } }),
+    owner(101, '2026-11-29T04:00:00Z', 'Declined - intended behaviour')), reviews: { nodes: [{ ...review(59, 'CHANGES_REQUESTED',
+    'I found one additional bug: the auth middleware accepts expired tokens when the clock skews.'), author: user('alice') }] } });
+  assert.equal(evaluatePr(humanInline, cfg)[0].key, 'review:7:59', 'summary markers only skip bot review bodies');
 });
 
 test('late PR conversation comments: humans and Gemini workflow reviews are findings', () => {
@@ -248,4 +252,12 @@ test('mentions matches whole tokens only', () => {
   assert.equal(mentions('see #70', '#7'), false);
   assert.equal(mentions('x/pull/7#discussion_r12', 'discussion_r1'), false);
   assert.equal(mentions('x/pull/7#discussion_r12', 'discussion_r12'), true);
+});
+
+test('draft review comments are late when their review is submitted after close', () => {
+  const drafted = comment(300, user('alice'), '2026-11-29T01:00:00Z', 'The retry path deletes the live database before copying it.',
+    { pullRequestReview: { databaseId: 77, submittedAt: '2026-11-29T05:00:00Z' } });
+  const [item] = evaluatePr(basePr({ reviewThreads: { nodes: [{ isResolved: false, comments: { nodes: [drafted] } }] } }), cfg);
+  assert.equal(item.key, 'late:7:300');
+  assert.equal(item.at, '2026-11-29T05:00:00Z', 'grace runs from publication');
 });

@@ -203,8 +203,11 @@ export function evaluatePr(pr, cfg, checks = null) {
   }
 
   const reviewsWithThreads = new Set();
+  // A drafted review comment becomes visible when its review is submitted, not when it was typed.
+  const shownAt = (c) => (c.pullRequestReview?.submittedAt > c.createdAt ? c.pullRequestReview.submittedAt : c.createdAt);
   for (const thread of pr.reviewThreads?.nodes || []) {
-    const comments = [...(thread.comments?.nodes || [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const comments = [...(thread.comments?.nodes || [])].map((c) => ({ ...c, createdAt: shownAt(c) }))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     for (const c of comments) if (c.pullRequestReview?.databaseId) reviewsWithThreads.add(c.pullRequestReview.databaseId);
     const lastDisposition = comments.filter((c) => isDisposition(c, cfg)).at(-1);
     const late = comments.filter((c) => c.createdAt > closedAt && isFinding(c, cfg));
@@ -234,7 +237,7 @@ export function evaluatePr(pr, cfg, checks = null) {
     if (!isFinding(r, cfg)) continue;
     // A body that only summarises its inline threads is covered by those threads.
     if (reviewsWithThreads.has(r.databaseId) && (VERDICT_ONLY_RE.test(plain(r.body)) || plain(r.body).length < 40
-      || (SUMMARY_RE.test(r.body || '') && !ACTIONABLE_RE.test(withoutVerdict(r.body))))) continue;
+      || (isBot(r.author) && SUMMARY_RE.test(r.body || '') && !ACTIONABLE_RE.test(withoutVerdict(r.body))))) continue;
     const link = `pullrequestreview-${r.databaseId}`;
     const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isDisposition(c, cfg) && mentions(c.body, link));
     if (disposed) continue;
@@ -358,7 +361,7 @@ const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rate
  repository(owner:$owner,name:$name){pullRequest(number:$n){
  number title body url state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
  reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:100){pageInfo{hasNextPage}
-  nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId}}}}}
+  nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId submittedAt}}}}}
  reviews(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
  comments(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
  timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){pageInfo{hasPreviousPage startCursor} nodes{... on CrossReferencedEvent{source{
