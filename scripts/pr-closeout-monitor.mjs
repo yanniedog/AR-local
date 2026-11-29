@@ -87,7 +87,7 @@ const isAutomationGemini = (node) => String(node.body || '').trimStart().startsW
 const isDisposition = (node, cfg) => isTrusted(node, cfg) && DISPOSITION_RE.test(node.body || '');
 
 // The verdict line itself ("request changes") is not an independent finding.
-const withoutVerdict = (body) => plain(String(body || '').replace(/^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?[^\n.]*[.\n]?/i, ' '));
+const withoutVerdict = (body) => plain(String(body || '').replace(/^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\s*(?:approved?|pass(?:ed)?|fail(?:ed)?|request(?:ed)? changes|changes requested|comment(?:ed)?|needs? (?:changes|work))(?:\s*\/\s*follow-up required)?\b[.!]?/i, ' '));
 
 /** Short bot service notice or acknowledgement; never a human or substantive comment. */
 export function isNoise(node) {

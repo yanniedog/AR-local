@@ -187,6 +187,8 @@ test('late reviews: body-only reviews are tracked; reviews with inline threads d
     'a verdict-led summary of inline threads is covered by them');
   assert.equal(evaluatePr(inline('Verdict: request changes\n\nSummary: inline finding reviewed\n\nSeparately, the cache ignores the locale.'), cfg)[0].key,
     'review:7:56', 'only the verdict line is stripped before the finding check');
+  assert.equal(evaluatePr(inline('Verdict: request changes - P1: auth accepts expired tokens\n\nSummary: see the inline thread.'), cfg)[0].key,
+    'review:7:56', 'a finding attached to the verdict line stays tracked');
   assert.equal(evaluatePr(inline('Verdict: FAIL - auth accepts expired tokens'), cfg)[0].key, 'review:7:56',
     'a verdict carrying its own finding is not verdict-only');
   const humanInline = basePr({ ...thread(comment(100, 'sourcery-ai', '2026-11-29T03:00:00Z', 'x'.repeat(30), { pullRequestReview: { databaseId: 59 } }),
