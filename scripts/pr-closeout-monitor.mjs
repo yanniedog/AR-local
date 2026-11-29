@@ -30,7 +30,7 @@ const ISSUE_TITLE = 'PR closeout monitor: red merges and late reviews';
 const STATE_RE = /<!-- closeout-state:v3:([A-Za-z0-9+/=]*) -->/;
 const GEMINI_MARKER = '<!-- gemini-code-review -->';
 // Review bodies that only summarise their inline threads.
-const SUMMARY_RE = /verdict:|found \d+ issues?|automated review suggestions|reviewed your changes|actionable comments posted|prompt for ai agents|reviewer'?s guide|codex-review-receipt/i;
+const SUMMARY_RE = /\bsummary:|\bi (?:also )?found (?:one|two|three|several|multiple|\d+)\b|found \d+ issues?|automated review suggestions|reviewed your changes|actionable comments posted|prompt for ai agents|reviewer'?s guide|codex-review-receipt/i;
 const OK_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 // A trusted reply that opens with a disposition verb and carries a reason or reference.
@@ -39,7 +39,13 @@ const DISPOSITION_RE = /^\s*(?:\*\*)?(implemented|fixed|addressed|resolved|decli
 const NOISE_RE = /rate.?limit|quota|usage limit|review (?:was )?skipped|reviews? paused|out of credits|actionable comments posted: 0|no actionable comments|didn'?t find any (?:major )?issues|no issues found|looks? great|lgtm|useful\? react|^(?:thanks|thank you|ok|okay|done|noted|great|nice)\b|^[\p{Extended_Pictographic}\s!.]+$/iu;
 const NOISE_MAX = 400;
 // Whole-body bot verdicts with nothing to act on: approvals and confirmations of an earlier fix.
-const BOT_CLEAR_RE = /^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\W*approve\b|^\W*hey - i'?ve reviewed your changes and they look great|^\W*#*\s*sourcery assessment\W+approved|^\W*(?:`?@[\w-]+`?,?\s*)(?:thank you|thanks|confirmed|understood)\b|^\W*>?\s*skipped: comment is from another github bot/i;
+const BOT_CLEAR_RE = /^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\W*(?:approve|pass)\b|^\W*hey - i'?ve reviewed your changes and they look great|^\W*#*\s*sourcery assessment\W+approved|^\W*(?:`?@[\w-]+`?,?\s*)(?:thank you|thanks|confirmed|understood)\b|^\W*>?\s*skipped: comment is from another github bot/i;
+// Contrastive or defect phrasing after a clearing prefix keeps the comment tracked.
+const ACTIONABLE_RE = /\b(?:however|separately|unresolved|nevertheless|that said|(?<!no )request(?:ed)? changes|one (?:remaining )?(?:issue|concern|problem))\b|\bbut (?:the |this |it )?(?:still|remains|does not|doesn'?t|is not|isn'?t)\b|\bstill (?:deletes|fails|breaks|drops|ignores|accepts|allows|loses|misses|returns|throws|crashes)\b|\bP[0-3]\b|[\u{1F534}\u{1F7E0}\u{1F7E1}]/iu;
+// A body that is only a verdict line, used to skip review summaries that sit above inline threads.
+const VERDICT_ONLY_RE = /^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\s*[\w -]{1,40}[.!]?\s*$/i;
+// Review bots that GitHub can report as unsuffixed User logins.
+const KNOWN_BOTS = new Set(['cursor', 'coderabbitai', 'sourcery-ai', 'gemini-code-assist', 'chatgpt-codex-connector', 'copilot', 'copilot-pull-request-reviewer', 'qodo-merge-pro', 'greptile-apps']);
 // Acknowledgement-only replies from anyone, humans included.
 const ACK_RE = /^(?:thanks|thank you|thx|ty|lgtm|looks good(?: to me)?|nice|great|cool|ok|okay|done|noted|merged|\+1|[\p{Extended_Pictographic}])(?:[\s!.,]|[\p{Extended_Pictographic}])*$/iu;
 const BUILTIN_IGNORED = ['pr-closeout-monitor'];
@@ -68,7 +74,7 @@ export function config(env = process.env) {
 }
 
 const login = (a) => String(a?.login || '').toLowerCase();
-const isBot = (a) => a?.__typename === 'Bot' || /\[bot\]$/.test(login(a));
+const isBot = (a) => a?.__typename === 'Bot' || /\[bot\]$/.test(login(a)) || KNOWN_BOTS.has(login(a));
 const plain = (s) => String(s || '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const isTrusted = (node, cfg) => cfg.trusted.has(login(node.author)) || TRUSTED_ASSOCIATIONS.has(node.authorAssociation);
 const isAutomation = (node) => ['github-actions', 'github-actions[bot]', 'github-advanced-security', 'github-advanced-security[bot]'].includes(login(node.author))
@@ -85,7 +91,12 @@ export function isNoise(node) {
   const text = plain(node.body);
   if (!text) return true;
   if (text.length <= 60 && ACK_RE.test(text)) return true;
-  if (isBot(node.author) && BOT_CLEAR_RE.test(text)) return true;
+  if (isBot(node.author)) {
+    const clear = BOT_CLEAR_RE.exec(text);
+    // Sourcery's fixed assessment section is a revert-risk note, not a finding.
+    const rest = text.slice(clear?.index + clear?.[0].length).replace(/sourcery assessment\W+(?:approved|needs a human reviewer)[\s\S]*?(?:\*\*\*|$)/i, ' ');
+    if (clear && !ACTIONABLE_RE.test(rest)) return true;
+  }
   return isBot(node.author) && text.length <= NOISE_MAX && NOISE_RE.test(text);
 }
 
@@ -217,7 +228,7 @@ export function evaluatePr(pr, cfg, checks = null) {
     if (!(r.submittedAt > closedAt) || !['COMMENTED', 'CHANGES_REQUESTED', 'APPROVED'].includes(r.state)) continue;
     if (!isFinding(r, cfg)) continue;
     // A body that only summarises its inline threads is covered by those threads.
-    if (reviewsWithThreads.has(r.databaseId) && (SUMMARY_RE.test(r.body || '') || plain(r.body).length < 40)) continue;
+    if (reviewsWithThreads.has(r.databaseId) && (SUMMARY_RE.test(r.body || '') || VERDICT_ONLY_RE.test(plain(r.body)) || plain(r.body).length < 40)) continue;
     const link = `pullrequestreview-${r.databaseId}`;
     const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isDisposition(c, cfg) && mentions(c.body, link));
     if (disposed) continue;

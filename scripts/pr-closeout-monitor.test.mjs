@@ -149,6 +149,12 @@ test('noise filtering is limited to short bot notices and acknowledgements', () 
   assert.equal(isNoise(comment(1, 'cursor', 'x', 'Verdict: request changes. The projection drops the offset balance.')), false,
     'a request-changes verdict is a finding');
   assert.equal(isNoise(comment(1, user('alice'), 'x', 'Verdict: approve')), false, 'only bot verdicts are cleared');
+  assert.equal(isNoise(comment(1, 'cursor', 'x', 'Verdict: PASS')), true, 'a Cursor pass verdict is clear');
+  assert.equal(isNoise(comment(1, user('cursor'), 'x', 'Verdict: PASS')), true, 'unsuffixed review-bot logins are bots');
+  assert.equal(isNoise(comment(1, 'coderabbitai', 'x', '@owner, thank you for the update. However, the retry path still deletes the live database before copying it.')), false,
+    'a defect after an acknowledgement prefix stays tracked');
+  assert.equal(isNoise(comment(1, 'cursor', 'x', 'Verdict: approve. Separately, the cache key ignores the locale.')), false,
+    'an approval followed by an independent finding stays tracked');
   assert.equal(isNoise(comment(1, 'chatgpt-codex-connector', 'x', `Retries ignore rate-limit responses. ${'Details. '.repeat(60)}`)), false,
     'long substantive bot findings are never noise');
 });
@@ -168,6 +174,9 @@ test('late reviews: body-only reviews are tracked; reviews with inline threads d
   assert.deepEqual(evaluatePr(inline("Hey - I've found 3 issues, and left some high level feedback"), cfg), [], 'summary bodies are covered by their threads');
   assert.equal(evaluatePr(inline('Separately, the auth middleware accepts expired tokens when the clock skews.'), cfg)[0].key, 'review:7:56',
     'an independent finding in a review body stays tracked');
+  assert.deepEqual(evaluatePr(inline('Verdict: request changes'), cfg), [], 'a bare verdict is covered by its disposed threads');
+  assert.equal(evaluatePr(inline('Verdict: request changes. Separately, the auth middleware accepts expired tokens when the clock skews.'), cfg)[0].key, 'review:7:56',
+    'a verdict does not hide an independent finding in the body');
 });
 
 test('late PR conversation comments: humans and Gemini workflow reviews are findings', () => {
