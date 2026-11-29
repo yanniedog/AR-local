@@ -86,6 +86,9 @@ const isFinding = (node, cfg) => !cfg.trusted.has(login(node.author)) && !isAuto
 const isAutomationGemini = (node) => String(node.body || '').trimStart().startsWith(GEMINI_MARKER);
 const isDisposition = (node, cfg) => isTrusted(node, cfg) && DISPOSITION_RE.test(node.body || '');
 
+// The verdict line itself ("request changes") is not an independent finding.
+const withoutVerdict = (text) => text.replace(/^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?[^.]*\.?/i, ' ');
+
 /** Short bot service notice or acknowledgement; never a human or substantive comment. */
 export function isNoise(node) {
   const text = plain(node.body);
@@ -228,7 +231,8 @@ export function evaluatePr(pr, cfg, checks = null) {
     if (!(r.submittedAt > closedAt) || !['COMMENTED', 'CHANGES_REQUESTED', 'APPROVED'].includes(r.state)) continue;
     if (!isFinding(r, cfg)) continue;
     // A body that only summarises its inline threads is covered by those threads.
-    if (reviewsWithThreads.has(r.databaseId) && (SUMMARY_RE.test(r.body || '') || VERDICT_ONLY_RE.test(plain(r.body)) || plain(r.body).length < 40)) continue;
+    if (reviewsWithThreads.has(r.databaseId) && (VERDICT_ONLY_RE.test(plain(r.body)) || plain(r.body).length < 40
+      || (SUMMARY_RE.test(r.body || '') && !ACTIONABLE_RE.test(withoutVerdict(plain(r.body)))))) continue;
     const link = `pullrequestreview-${r.databaseId}`;
     const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isDisposition(c, cfg) && mentions(c.body, link));
     if (disposed) continue;

@@ -177,6 +177,10 @@ test('late reviews: body-only reviews are tracked; reviews with inline threads d
   assert.deepEqual(evaluatePr(inline('Verdict: request changes'), cfg), [], 'a bare verdict is covered by its disposed threads');
   assert.equal(evaluatePr(inline('Verdict: request changes. Separately, the auth middleware accepts expired tokens when the clock skews.'), cfg)[0].key, 'review:7:56',
     'a verdict does not hide an independent finding in the body');
+  assert.equal(evaluatePr(inline('Summary: The inline issue is fixed. Separately, the auth middleware accepts expired tokens when the clock skews.'), cfg)[0].key,
+    'review:7:56', 'a summary marker does not hide an independent finding');
+  assert.deepEqual(evaluatePr(inline('Verdict: request changes I found one blocking finding. Summary: see the inline thread.'), cfg), [],
+    'a verdict-led summary of inline threads is covered by them');
 });
 
 test('late PR conversation comments: humans and Gemini workflow reviews are findings', () => {
