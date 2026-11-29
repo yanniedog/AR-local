@@ -83,6 +83,7 @@ const advisoryWorkflowPaths = new Set([
   '.github/workflows/gemini-review.yml',
   '.github/workflows/pr-bot-presence-gate.yml',
   '.github/workflows/pr-bot-spreadsheet.yml',
+  '.github/workflows/pr-closeout-monitor.yml',
 ]);
 function hasPullRequestTrigger(source) {
   const cleaned = `${source.replace(/\r/g, '').replace(/^\s*#.*$/gm, '')}\n`;
