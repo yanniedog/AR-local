@@ -484,6 +484,21 @@ def _verify_restored_manifest_files(
     return verify_restored_manifest_files(manifest, destination)
 
 
+def _require_private_scratch(scratch_root: Path) -> None:
+    """Refuse a scratch root another account could swap before or after mkdir."""
+    owner = os.geteuid()
+    info = os.lstat(scratch_root)
+    if info.st_uid != owner or info.st_mode & 0o022:
+        raise ValueError("scratch restore root must be owned and writable only by this account")
+    for parent in scratch_root.parents:
+        info = os.lstat(parent)
+        if stat.S_ISLNK(info.st_mode) or info.st_uid not in {0, owner}:
+            raise ValueError("scratch restore parent is not trusted")
+        # A sticky world-writable parent (such as /tmp) cannot have our entry renamed.
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            raise ValueError("scratch restore parent is writable by another account")
+
+
 def _prepare_restore_destination(policy, scratch_root, snapshot_id):
     checkpoint()
     configured = scratch_root.expanduser()
@@ -500,6 +515,7 @@ def _prepare_restore_destination(policy, scratch_root, snapshot_id):
     checkpoint()
     if not scratch_root.is_dir() or scratch_root.is_symlink():
         raise ValueError("scratch restore root is not a real directory")
+    _require_private_scratch(scratch_root)
     destination = scratch_root / f"restore-{snapshot_id}-{uuid.uuid4().hex[:8]}"
     destination.mkdir()
     return destination

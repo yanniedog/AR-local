@@ -223,7 +223,12 @@ def process_memory(pid: int, cgroup: Path, proc: Path, *, exit_deadline: float |
             # After it expires, poll without waiting: omission still requires
             # kernel exit proof; unreadable accounting on a live handle fails.
             wait_ms = max(0, min(250, int((exit_deadline - time.monotonic()) * 1000)))
-            if descriptor is not None and not pidfd_exited(descriptor, wait_ms):
+            try:
+                exited = descriptor is not None and pidfd_exited(descriptor, wait_ms)
+            except RuntimeError as exit_error:
+                # An unreadable exit handle still fails, with PID/state diagnostics.
+                raise MemoryAccountingError(pid, proc, exit_error) from exit_error
+            if descriptor is not None and not exited:
                 raise MemoryAccountingError(pid, proc, error) from error
         except (OSError, KeyError, ValueError) as error:
             raise MemoryAccountingError(pid, proc, error) from error

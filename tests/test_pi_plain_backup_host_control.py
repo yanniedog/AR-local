@@ -239,3 +239,13 @@ def test_preacquire_terminal_proof_does_not_require_a_never_acquired_native_file
     h.boot=lambda:'same'
     h._job=lambda *a,**kw:pytest.fail('no native/queue reacquisition permitted in stop hook')
     h.prove_terminal(p,{'invocation':'old','cgroup':'known','boot_id':'same'},recovery=True)
+
+
+def test_atomic_write_survives_stale_pending_temp(tmp_path):
+    import pi_plain_backup_linux as linux
+    target = tmp_path / "intent.json"
+    (tmp_path / ".intent.json.pending").write_text("stale")
+    linux.atomic(target, {"state": "ACTIVE"})
+    linux.atomic(target, {"state": "RESTORING"}, replace=True)
+    assert '"RESTORING"' in target.read_text()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".intent.json.pending", "intent.json"]
