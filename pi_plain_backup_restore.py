@@ -21,7 +21,7 @@ from contextlib import closing
 import zstandard
 
 from pi_drive_backup_manifest import _Reader, encoded
-from pi_laptop_backup_source import validate_archive_path
+from pi_laptop_backup_source import create_recovery_path_index, register_recovery_path, validate_archive_path
 
 BLOCK = 1024 * 1024
 PACK_SCHEMA = 'ar-local-plain-pack-v1'
@@ -179,7 +179,9 @@ def database(work):
     db.execute('PRAGMA temp_store=FILE')
     db.execute('CREATE TABLE packs(id TEXT PRIMARY KEY, value TEXT)')
     db.execute('CREATE TABLE mappings(logical TEXT PRIMARY KEY, destination TEXT UNIQUE, value TEXT, restored INTEGER DEFAULT 0)')
-    db.execute('CREATE TABLE files(logical TEXT PRIMARY KEY, folded TEXT UNIQUE, value TEXT)')
+    db.execute('CREATE TABLE files(logical TEXT PRIMARY KEY, pack_id TEXT NOT NULL, value TEXT)')
+    db.execute('CREATE INDEX pack_files ON files(pack_id,logical)')
+    create_recovery_path_index(db)
     return db
 
 
@@ -250,7 +252,7 @@ def load_index(root, catalog, db, guard):
                 raise ValueError('logical path differs from exact source mapping')
             destination = ('data/' if kind == 'exact_source_bytes' else 'committed-view/') + relative
             db.execute('INSERT INTO mappings(logical,destination,value) VALUES (?,?,?)',
-                       (row['logical_path'], destination.casefold(), encoded(row).decode()))
+                       (row['logical_path'], register_recovery_path(db, 'destination', destination), encoded(row).decode()))
             count += 1
     if count != descriptor['records']:
         raise ValueError('file-index record count differs')
@@ -258,14 +260,19 @@ def load_index(root, catalog, db, guard):
     return count
 
 
+def checked_frame_header(source, guard):
+    guard()
+    header = source.read(18)
+    parameters = zstandard.get_frame_parameters(header)
+    if parameters.window_size > 128 * 1024**2 or not parameters.has_checksum or parameters.dict_id:
+        raise ValueError('unsupported recovery compression frame')
+    return zstandard.frame_header_size(header)
+
+
 def frame(path, guard):
     """Require exactly one complete checksummed, dictionary-free Zstd frame."""
     with path.open('rb') as source:
-        guard(); header = source.read(18)
-        parameters = zstandard.get_frame_parameters(header)
-        if parameters.window_size > 128 * 1024**2 or not parameters.has_checksum or parameters.dict_id:
-            raise ValueError('unsupported recovery compression frame')
-        source.seek(zstandard.frame_header_size(header))
+        source.seek(checked_frame_header(source, guard))
         while True:
             guard(); raw = source.read(3)
             if len(raw) != 3:
@@ -321,7 +328,8 @@ def manifest_rows(path, descriptor, db, guard):
         counts['previous'] = logical
         identity.update(encoded(value) + b'\n')
         counts['files'] += 1; counts['source_bytes'] += value['size']
-        db.execute('INSERT INTO files VALUES (?,?,?)', (logical, logical.casefold(), encoded(value).decode()))
+        register_recovery_path(db, 'logical', logical)
+        db.execute('INSERT INTO files VALUES (?,?,?)', (logical, descriptor['pack_id'], encoded(value).decode()))
     result = object_arrays(path, {'files': row}, guard)
     expected = {k: descriptor[k] for k in ('pack_id', 'group', 'files', 'source_bytes')}
     if (result.get('schema') != PACK_SCHEMA or result.get('identity') != expected
@@ -331,7 +339,7 @@ def manifest_rows(path, descriptor, db, guard):
     db.commit()
 
 
-def restore_pack(root, descriptor, db, work, guard):
+def restore_pack(root, descriptor, db, work, guard, *, manifest_only=False):
     if descriptor['schema'] != PACK_SCHEMA or descriptor['compression'] != 'zstd-lossless-no-encryption':
         raise ValueError('unsupported recovery pack')
     for field in ('archive_sha256', 'manifest_sha256', 'pack_id'):
@@ -340,13 +348,18 @@ def restore_pack(root, descriptor, db, work, guard):
         if type(descriptor[field]) is not int or descriptor[field] < (1 if field != 'source_bytes' else 0):
             raise ValueError('invalid pack byte/count bound')
     archive = mirror_object(root, 'packs/' + descriptor['pack_id'] + '/archive.tar.zst')
-    if archive.stat().st_size != descriptor['archive_bytes'] or digest(archive, guard) != descriptor['archive_sha256']:
+    if archive.stat().st_size != descriptor['archive_bytes']:
+        raise ValueError('compressed pack size differs')
+    if not manifest_only and digest(archive, guard) != descriptor['archive_sha256']:
         raise ValueError('compressed pack SHA-256/size differs')
-    frame(archive, guard)
+    if not manifest_only:
+        frame(archive, guard)
     limit = descriptor['source_bytes'] + descriptor['manifest_bytes'] + (descriptor['files'] + 1) * 8192 + 65536
     checked = databases = 0
     sql = hashlib.sha256()
     with archive.open('rb') as source:
+        checked_frame_header(source, guard)
+        source.seek(0)
         decoder = zstandard.ZstdDecompressor(max_window_size=128 * 1024**2)
         with decoder.stream_reader(Guarded(source, guard), read_across_frames=True) as stream:
             bounded = Guarded(stream, guard, limit)
@@ -355,10 +368,15 @@ def restore_pack(root, descriptor, db, work, guard):
                 if member is None or member.name != MANIFEST or member.size != descriptor['manifest_bytes']:
                     raise ValueError('missing recovery manifest')
                 manifest = work / ('manifest-' + descriptor['pack_id'] + '.json')
+                if not manifest_only:
+                    manifest = manifest.with_suffix('.checked')
                 if write_member(tar, member, manifest, guard, limit=descriptor['manifest_bytes']) != descriptor['manifest_sha256']:
                     raise ValueError('embedded manifest SHA-256 differs')
-                manifest_rows(manifest, descriptor, db, guard)
-                for (raw,) in db.execute('SELECT value FROM files ORDER BY logical'):
+                if manifest_only:
+                    manifest_rows(manifest, descriptor, db, guard)
+                    return
+                manifest.unlink()
+                for (raw,) in db.execute('SELECT value FROM files WHERE pack_id=? ORDER BY logical', (descriptor['pack_id'],)):
                     row = json.loads(raw); member = tar.next()
                     stamp = row['mtime_ns']
                     seconds, nanos = divmod(abs(stamp), 10**9)
@@ -392,7 +410,7 @@ def restore_pack(root, descriptor, db, work, guard):
             for block in iter(lambda: bounded.read(BLOCK), b''):
                 if any(block):
                     raise ValueError('nonzero bytes after recovery tar')
-    db.execute('DELETE FROM files'); db.commit()
+    db.execute('DELETE FROM files WHERE pack_id=?', (descriptor['pack_id'],)); db.commit()
     return {'files_verified': checked, 'databases_verified': databases,
             'sqlite_checks_sha256': sql.hexdigest(), 'archive_sha256': descriptor['archive_sha256']}
 
@@ -506,6 +524,8 @@ def restore(mirror, catalog, catalog_sha256, workspace, *, guard, apply_metadata
     try:
         document = load_catalog(catalog, catalog_sha256, db, work, guard)
         index_count = load_index(mirror, document, db, guard)
+        for (raw,) in db.execute('SELECT value FROM packs ORDER BY id'):
+            restore_pack(mirror, json.loads(raw)['descriptor'], db, work, guard, manifest_only=True)
         files = packs = 0
         for (raw,) in db.execute('SELECT value FROM packs ORDER BY id'):
             guard(); pack = json.loads(raw)
