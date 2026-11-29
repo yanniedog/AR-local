@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 from cdr_ribbon_normalize import ribbon_columns_for_bank_rate_row
+from cdr_term_deposit_normalize import _payment_text
 
 
 def test_newcastle_durations_and_payment_schedules():
@@ -19,8 +20,10 @@ def test_newcastle_durations_and_payment_schedules():
     for rate in product["depositRates"]:
         flat = {"rate_family": "deposit", "term": rate["additionalValue"], "product_name": product["name"]}
         row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
-        expected = {"P1M": "monthly", "P3M": "quarterly", "P6M": "semi_annually",
-                    "P1Y": "annually", None: "at_maturity"}[rate.get("applicationFrequency")]
+        disclosure = rate["additionalInfo"].split("Interest paid ")[1]
+        expected = {"monthly": "monthly", "quarterly": "quarterly", "half-yearly": "semi_annually",
+                    "annually": "annually", "at maturity": "at_maturity"}[disclosure]
+        assert _payment_text(rate["additionalInfo"], flat["term"]) == f"interest paid {disclosure}"
         assert row["interest_payment"] == expected
         assert expected.upper() in row["taxonomy_path"].split(".")
         if " - " in flat["term"]:
