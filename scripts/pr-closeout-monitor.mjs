@@ -203,7 +203,7 @@ export function evaluatePr(pr, cfg, checks = null) {
 
   const prComments = pr.comments?.nodes || [];
   for (const r of pr.reviews?.nodes || []) {
-    if (!(r.submittedAt > closedAt) || !['COMMENTED', 'CHANGES_REQUESTED'].includes(r.state)) continue;
+    if (!(r.submittedAt > closedAt) || !['COMMENTED', 'CHANGES_REQUESTED', 'APPROVED'].includes(r.state)) continue;
     if (!isFinding(r, cfg)) continue;
     // A body that only summarises its inline threads is covered by those threads.
     if (reviewsWithThreads.has(r.databaseId) && (SUMMARY_RE.test(r.body || '') || plain(r.body).length < 40)) continue;
@@ -331,10 +331,20 @@ const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rate
  number title body url state merged mergedAt closedAt headRefOid mergeCommit{oid}
  reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:100){pageInfo{hasNextPage}
   nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId}}}}}
- reviews(last:100){nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
- comments(last:100){nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
- timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{
+ reviews(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
+ comments(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
+ timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){pageInfo{hasPreviousPage startCursor} nodes{... on CrossReferencedEvent{source{
   ... on PullRequest{number url title state merged mergedAt body repository{nameWithOwner}}}}}}}}}`;
+
+// Older pages of the PR-level connections (each fetched only when a PR has over 100 entries).
+const PAGE_FIELDS = {
+  reviews: 'databaseId author{__typename login} authorAssociation state body submittedAt url',
+  comments: 'databaseId url author{__typename login} authorAssociation body createdAt',
+  timelineItems: '... on CrossReferencedEvent{source{... on PullRequest{number url title state merged mergedAt body repository{nameWithOwner}}}}',
+};
+const pageQuery = (conn) => `query($owner:String!,$name:String!,$n:Int!,$before:String){rateLimit{remaining}
+ repository(owner:$owner,name:$name){pullRequest(number:$n){${conn}(last:100,before:$before${conn === 'timelineItems' ? ',itemTypes:[CROSS_REFERENCED_EVENT]' : ''}){
+ pageInfo{hasPreviousPage startCursor} nodes{${PAGE_FIELDS[conn]}}}}}}`;
 
 const COMMIT_FIELDS = `oid status{contexts{context state targetUrl createdAt}}
  checkSuites(first:60){pageInfo{hasNextPage} nodes{app{slug} workflowRun{event workflow{name}}
@@ -354,6 +364,15 @@ async function fetchPr(cfg, n, warn) {
     after = page.reviewThreads.pageInfo.hasNextPage ? page.reviewThreads.pageInfo.endCursor : null;
   } while (after);
   if (pr.reviewThreads.nodes.some((t) => t.comments.pageInfo.hasNextPage)) warn(`#${n}: a review thread has over 100 comments; later ones were not read`);
+  for (const conn of Object.keys(PAGE_FIELDS)) {
+    let info = pr[conn].pageInfo;
+    for (let guard = 0; info.hasPreviousPage && guard < 20; guard += 1) {
+      const page = (await graphql(pageQuery(conn), { owner: cfg.owner, name: cfg.repo, n, before: info.startCursor })).repository.pullRequest[conn];
+      pr[conn].nodes.unshift(...page.nodes);
+      info = page.pageInfo;
+    }
+    if (info.hasPreviousPage) throw new Error(`over 2,000 ${conn}; not evaluated, previous items kept`);
+  }
   return pr;
 }
 
@@ -439,6 +458,8 @@ async function main() {
   }
 
   const priorOverdue = new Set(prior.filter((i) => i.overdue).map((i) => i.key));
+  // Keep the saved backlog that this run did not reach (e.g. a single-PR run).
+  pending = [...new Set([...pending, ...priorPending.filter((n) => !checked.has(n))])];
   const items = markOverdue(mergeState(prior, fresh, checked), cfg);
   const newlyOverdue = items.filter((i) => i.overdue && !priorOverdue.has(i.key));
   const notes = problems.length ? [`Last run could not read everything (${problems.length} problem(s)); unread PRs keep their previous items.`] : [];

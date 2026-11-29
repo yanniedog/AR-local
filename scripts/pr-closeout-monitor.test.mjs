@@ -135,6 +135,9 @@ test('late reviews: body-only reviews are tracked; reviews with inline threads d
   assert.equal(evaluatePr(pr, cfg)[0].key, 'review:7:55');
   assert.deepEqual(evaluatePr({ ...pr, comments: { nodes: [owner(0, '2026-11-29T04:00:00Z', 'Declined — pullrequestreview-55 rollback is not supported')] } }, cfg), []);
   assert.deepEqual(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'see pullrequestreview-55', { merged: true })] } }, cfg), []);
+  const approved = basePr({ reviews: { nodes: [review(57, 'APPROVED', 'Approving, but rollback deletes live user data before copying it.')] } });
+  assert.equal(evaluatePr(approved, cfg)[0].key, 'review:7:57', 'approval does not hide a substantive finding');
+  assert.deepEqual(evaluatePr(basePr({ reviews: { nodes: [review(58, 'APPROVED', '')] } }), cfg), []);
   const inline = (body) => basePr({ ...thread(comment(100, 'sourcery-ai', '2026-11-29T03:00:00Z', 'x'.repeat(30), { pullRequestReview: { databaseId: 56 } }),
     owner(101, '2026-11-29T04:00:00Z', 'Declined — intended behaviour')), reviews: { nodes: [review(56, 'CHANGES_REQUESTED', body)] } });
   assert.deepEqual(evaluatePr(inline(''), cfg), [], 'an empty review body is covered by its disposed threads');
