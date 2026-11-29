@@ -183,6 +183,10 @@ test('late reviews: body-only reviews are tracked; reviews with inline threads d
     'review:7:56', 'a summary marker does not hide an independent finding');
   assert.deepEqual(evaluatePr(inline('Verdict: request changes I found one blocking finding. Summary: see the inline thread.'), cfg), [],
     'a verdict-led summary of inline threads is covered by them');
+  assert.equal(evaluatePr(inline('Verdict: request changes\n\nSummary: inline finding reviewed\n\nSeparately, the cache ignores the locale.'), cfg)[0].key,
+    'review:7:56', 'only the verdict line is stripped before the finding check');
+  assert.equal(evaluatePr(inline('Verdict: FAIL - auth accepts expired tokens'), cfg)[0].key, 'review:7:56',
+    'a verdict carrying its own finding is not verdict-only');
 });
 
 test('late PR conversation comments: humans and Gemini workflow reviews are findings', () => {

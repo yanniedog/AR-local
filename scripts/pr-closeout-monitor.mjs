@@ -43,7 +43,7 @@ const BOT_CLEAR_RE = /^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\W*(?:approve|p
 // Contrastive or defect phrasing after a clearing prefix keeps the comment tracked.
 const ACTIONABLE_RE = /\b(?:however|separately|unresolved|nevertheless|that said|(?<!no )request(?:ed)? changes|one (?:remaining )?(?:issue|concern|problem))\b|\bbut (?:the |this |it )?(?:still|remains|does not|doesn'?t|is not|isn'?t)\b|\bstill (?:deletes|fails|breaks|drops|ignores|accepts|allows|loses|misses|returns|throws|crashes)\b|\bP[0-3]\b|[\u{1F534}\u{1F7E0}\u{1F7E1}]/iu;
 // A body that is only a verdict line, used to skip review summaries that sit above inline threads.
-const VERDICT_ONLY_RE = /^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\s*[\w -]{1,40}[.!]?\s*$/i;
+const VERDICT_ONLY_RE = /^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\s*(?:approved?|pass(?:ed)?|fail(?:ed)?|request(?:ed)? changes|changes requested|comment(?:ed)?|needs? (?:changes|work))(?:\s*\/\s*follow-up required)?[.!]?\s*$/i;
 // Review bots that GitHub can report as unsuffixed User logins.
 const KNOWN_BOTS = new Set(['cursor', 'coderabbitai', 'sourcery-ai', 'gemini-code-assist', 'chatgpt-codex-connector', 'copilot', 'copilot-pull-request-reviewer', 'qodo-merge-pro', 'greptile-apps']);
 // Acknowledgement-only replies from anyone, humans included.
@@ -87,7 +87,7 @@ const isAutomationGemini = (node) => String(node.body || '').trimStart().startsW
 const isDisposition = (node, cfg) => isTrusted(node, cfg) && DISPOSITION_RE.test(node.body || '');
 
 // The verdict line itself ("request changes") is not an independent finding.
-const withoutVerdict = (text) => text.replace(/^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?[^.]*\.?/i, ' ');
+const withoutVerdict = (body) => plain(String(body || '').replace(/^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?[^\n.]*[.\n]?/i, ' '));
 
 /** Short bot service notice or acknowledgement; never a human or substantive comment. */
 export function isNoise(node) {
@@ -234,7 +234,7 @@ export function evaluatePr(pr, cfg, checks = null) {
     if (!isFinding(r, cfg)) continue;
     // A body that only summarises its inline threads is covered by those threads.
     if (reviewsWithThreads.has(r.databaseId) && (VERDICT_ONLY_RE.test(plain(r.body)) || plain(r.body).length < 40
-      || (SUMMARY_RE.test(r.body || '') && !ACTIONABLE_RE.test(withoutVerdict(plain(r.body)))))) continue;
+      || (SUMMARY_RE.test(r.body || '') && !ACTIONABLE_RE.test(withoutVerdict(r.body))))) continue;
     const link = `pullrequestreview-${r.databaseId}`;
     const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isDisposition(c, cfg) && mentions(c.body, link));
     if (disposed) continue;
