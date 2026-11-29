@@ -481,7 +481,9 @@ async function main() {
         for (const ref of referencedPrs(`${pr.title}\n${pr.body || ''}`)) if (!seen.has(ref)) { seen.add(ref); queue.push(ref); }
       }
       const priorRed = prior.some((i) => i.pr === n && i.kind === 'red');
-      const wantChecks = pr.merged && (pr.mergedAt >= checkSince || priorRed || cfg.refreshCarried || n === cfg.prNumber);
+      // A PR carried over from an interrupted run keeps the full check audit it was queued for.
+      const wantChecks = pr.merged && (pr.mergedAt >= checkSince || priorRed || cfg.refreshCarried
+        || n === cfg.prNumber || priorPending.includes(n));
       const checks = wantChecks ? await fetchChecks(cfg, pr) : null;
       const items = evaluatePr(pr, cfg, checks);
       // Without a check fetch, a carried red item for this PR stays as it was.
