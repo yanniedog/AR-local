@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import re
 import sqlite3
 from pathlib import Path
+
+from cdr_term_deposit_normalize import parse_term_months
 
 
 @contextlib.contextmanager
@@ -102,6 +105,23 @@ def min_rate_filter(query: dict[str, list[str]]) -> float:
         return 0.0
 
 
+def _term_api_months(term: str, stored_months: object) -> float | None:
+    """Return one validated duration, preferring the exact retained term."""
+    candidate = parse_term_months(term) if term else None
+    if term and candidate is None:
+        return None
+    if not term:
+        try:
+            candidate = float(stored_months)
+        except (TypeError, ValueError):
+            return None
+    try:
+        months = float(candidate)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return months if math.isfinite(months) and 0 < months <= 1200 else None
+
+
 def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list[str]]) -> bytes:
     min_rate = min_rate_filter(query)
     limit = query_limit(query)
@@ -109,25 +129,32 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
         con.row_factory = sqlite3.Row
         rows = con.execute(
             """
-            SELECT provider, product_id, product_name, rate, term_months, interest_payment
+            SELECT provider, product_id, product_name, rate, term, term_months, interest_payment
             FROM bank_rates
             WHERE run_date = ? AND dataset = 'TD' AND rate_family = 'deposit'
-              AND rate IS NOT NULL AND rate != '' AND term_months IS NOT NULL AND term_months != ''
-            LIMIT ?
+              AND rate IS NOT NULL AND rate != ''
+              AND ((term IS NOT NULL AND term != '')
+                   OR (term_months IS NOT NULL AND term_months != ''))
+              AND (CASE WHEN CAST(rate AS REAL) <= 1.0
+                        THEN CAST(rate AS REAL) * 100.0
+                        ELSE CAST(rate AS REAL) END) >= ?
             """,
-            (run_date, limit),
+            (run_date, min_rate),
         ).fetchall()
     out: list[dict[str, object]] = []
     for row in rows:
         rate = percent_rate(row["rate"])
         if rate is None or rate < min_rate:
             continue
-        try:
-            months = int(float(row["term_months"]))
-        except (TypeError, ValueError):
+        term = str(row["term"] or "").strip()
+        months = _term_api_months(term, row["term_months"])
+        if months is None:
             continue
-        if months <= 0:
-            continue
+        if not term:
+            if not months.is_integer():
+                continue
+            term = f"P{int(months)}M"
+        months = int(months) if months.is_integer() else months
         out.append(
             {
                 "collection_date": run_date,
@@ -135,10 +162,13 @@ def latest_term_deposit_rows(db_path: Path, run_date: str, query: dict[str, list
                 "product_id": row["product_id"],
                 "product_name": row["product_name"],
                 "interest_rate": rate,
+                "term": term,
                 "term_months": months,
                 "interest_payment": row["interest_payment"] or "",
             },
         )
+        if len(out) >= limit:
+            break
     return response_rows(out)
 
 

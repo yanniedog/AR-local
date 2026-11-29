@@ -112,6 +112,7 @@ def feature_facts(record: Mapping[str, Any], product_key: str,
         if not re.search(r"/features(?:/|$)", pointer):
             continue
         restricted.update(item["featureType"] for item in features)
+        break
     # A delimiter prevents words in different source fields forming one clause.
     evidence = {"features": features, "description": "; ".join(text)}
     dated = any(record.get(key) not in (None, "") for key in ("effectiveFrom", "effectiveTo"))

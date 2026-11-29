@@ -13,7 +13,7 @@ import zstandard
 from pi_drive_backup_manifest import encoded
 from pi_drive_backup_source import digest, fingerprint, regular, sqlite_checks
 from pi_drive_backup_read import chunks, discard_created_cache
-from pi_laptop_backup_source import validate_archive_path
+from pi_laptop_backup_source import create_recovery_path_index, register_recovery_path, validate_archive_path
 
 MANIFEST = '.ar-local-pack-manifest.json'
 SCHEMA = 'ar-local-plain-pack-v1'
@@ -48,6 +48,7 @@ class PackIndex:
         self.db.execute('PRAGMA cache_size=-2048')
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('CREATE TABLE rows (group_key TEXT, logical TEXT PRIMARY KEY, folded TEXT UNIQUE, value TEXT)')
+        create_recovery_path_index(self.db)
         self.db.execute('CREATE INDEX grouped ON rows(group_key,logical)')
         self.db.execute('CREATE TABLE source_dirs (path TEXT PRIMARY KEY, identity TEXT)')
         self.db.execute('CREATE TABLE verified_packs (group_key TEXT PRIMARY KEY, pack_id TEXT)')
@@ -58,11 +59,9 @@ class PackIndex:
             validate_archive_path(row['logical_path'], {})
             if len(row['logical_path'].encode('utf-8')) > 4096 or type(row['size']) is not int or row['size'] < 0:
                 raise ValueError('invalid archive path/size')
-            try:
-                self.db.execute('INSERT INTO rows VALUES(?,?,?,?)',
-                    (group_for(row['logical_path']), row['logical_path'], row['logical_path'].casefold(), encoded(row).decode()))
-            except sqlite3.IntegrityError as error:
-                raise ValueError('duplicate or case-colliding recovery path') from error
+            folded = register_recovery_path(self.db, 'logical', row['logical_path'])
+            self.db.execute('INSERT INTO rows VALUES(?,?,?,?)',
+                (group_for(row['logical_path']), row['logical_path'], folded, encoded(row).decode()))
             if row.get('direct') and data is not None:
                 parent = Path(row['source_path']).parent
                 while parent != data:

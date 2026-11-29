@@ -130,6 +130,20 @@ the spool `blocked/` directory so later requests can drain. The next
 Ordinary same-day requests and historical backfill stay deferred. `ar-local-day-archive.timer` still only drains queued
 requests; it is not enabled by this path and it is not the ingest cleanup gate.
 
+## Google Drive hold coordination
+
+Archive uploads, sidecars and verified PASS recording run under
+`<AR_LOCAL_DAY_ARCHIVE_SPOOL>/locks/backup.lock`. The `locks/` child is already
+writable by the archive service account, while the spool root stays protected.
+Include every authorised archive dispatcher's actual `locks/` directory
+in the [installed guard proof](DRIVE_GUARD_INVENTORY.md) and the protected
+activation helper's `--spool` arguments. Activation uses the same lock to
+coordinate with running archive work. The worker rejects new Drive work and
+stops outstanding rclone children when it observes either global hold record
+or a configured spool marker. Local-only canary archives are exempt. Proof
+and deployment still require independent review of all dispatch paths,
+including older and manual launchers.
+
 ## Google Drive write-hold lift (operator 1B)
 
 The code provides **no** automatic hold release. Under explicit operator
