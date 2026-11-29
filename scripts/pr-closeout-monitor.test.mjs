@@ -1,48 +1,169 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { carriedState, config, evaluatePr, mentions, redChecks, renderIssue } from './pr-closeout-monitor.mjs';
+import {
+  commitRuns, config, decodeState, evaluatePr, isNoise, markOverdue, mentions, mergeState, redChecks, referencedPrs, renderIssue,
+} from './pr-closeout-monitor.mjs';
 
-const cfg = { ...config({ GITHUB_REPOSITORY: 'owner/repo', GRACE_HOURS: '1', IGNORE_CHECKS: 'resolve' }) };
+const cfg = config({ GITHUB_REPOSITORY: 'owner/repo', GRACE_HOURS: '1', IGNORE_CHECKS: 'gemini-review,bookkeeping-job' });
 const now = new Date('2026-11-29T12:00:00Z');
-const run = (name, conclusion, startedAt = '2026-11-29T01:00:00Z', slug = 'github-actions', status = 'COMPLETED') =>
-  ({ __typename: 'CheckRun', name, status, conclusion, startedAt, detailsUrl: `u/${name}`, checkSuite: { app: { slug } } });
-const comment = (id, author, createdAt, body = 'Bug: null deref') =>
-  ({ databaseId: id, author: { login: author }, createdAt, body, url: `https://github.com/owner/repo/pull/7#discussion_r${id}` });
+const bot = (l) => ({ __typename: 'Bot', login: l });
+const user = (l) => ({ __typename: 'User', login: l });
+const run = (name, conclusion, startedAt = '2026-11-29T01:00:00Z', status = 'COMPLETED') =>
+  ({ name, status, conclusion, startedAt, detailsUrl: `u/${name}` });
+const suite = (workflow, runs, { event = 'pull_request', slug = 'github-actions' } = {}) =>
+  ({ app: { slug }, workflowRun: { event, workflow: { name: workflow } }, checkRuns: { nodes: runs } });
+const commit = (oid, ...suites) => ({ oid, checkSuites: { nodes: suites }, status: { contexts: [] } });
+const comment = (id, author, createdAt, body = 'Bug: null deref when the cache is cold', extra = {}) =>
+  ({ databaseId: id, author: typeof author === 'string' ? bot(author) : author, authorAssociation: 'NONE', createdAt, body,
+    url: `https://github.com/owner/repo/pull/7#discussion_r${id}`, ...extra });
+const owner = (id, createdAt, body) => ({ ...comment(id, user('owner'), createdAt, body), authorAssociation: 'OWNER' });
 const basePr = (over = {}) => ({
   number: 7, url: 'https://github.com/owner/repo/pull/7', state: 'MERGED', merged: true,
   mergedAt: '2026-11-29T02:00:00Z', closedAt: '2026-11-29T02:00:00Z',
-  commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [run('mobile-ci', 'SUCCESS')] } } } }] },
-  reviewThreads: { nodes: [] }, reviews: { nodes: [] }, timelineItems: { nodes: [] }, ...over,
+  reviewThreads: { nodes: [] }, reviews: { nodes: [] }, comments: { nodes: [] }, timelineItems: { nodes: [] }, ...over,
 });
-const withChecks = (...nodes) => ({ commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes } } } }] } });
-const followUp = (number, body, merged, createdAt = '2026-11-29T05:00:00Z') =>
-  ({ source: { number, url: `https://github.com/owner/repo/pull/${number}`, state: merged ? 'MERGED' : 'OPEN', merged, createdAt, body } });
+const thread = (...comments) => ({ reviewThreads: { nodes: [{ comments: { nodes: comments } }] } });
+const followUp = (number, body, { merged = false, mergedAt = '2026-11-29T06:00:00Z', title = '' } = {}) =>
+  ({ source: { number, url: `https://github.com/owner/repo/pull/${number}`, title, state: merged ? 'MERGED' : 'OPEN', merged, mergedAt: merged ? mergedAt : null, body } });
+const greenChecks = { head: commit('h', suite('app-ci', [run('mobile-ci', 'SUCCESS')])), merge: commit('m', suite('app-ci', [run('mobile-ci', 'SUCCESS')], { event: 'push' })) };
+
+test('config validates manual inputs', () => {
+  assert.throws(() => config({ GITHUB_REPOSITORY: 'o/r', LOOKBACK_HOURS: 'abc' }), /Invalid LOOKBACK_HOURS/);
+  assert.throws(() => config({ GITHUB_REPOSITORY: 'o/r', PR_NUMBER: '1.5' }), /Invalid PR_NUMBER/);
+  assert.equal(config({ GITHUB_REPOSITORY: 'o/r', PR_NUMBER: '' }).prNumber, null);
+  assert.equal(config({ GITHUB_REPOSITORY: 'o/r', GRACE_HOURS: '0' }).graceHours, 0);
+});
 
 test('green merge with no late feedback is clear', () => {
-  assert.deepEqual(evaluatePr(basePr(), cfg, now), []);
+  assert.deepEqual(evaluatePr(basePr(), cfg, greenChecks), []);
 });
 
-test('latest run per check decides; vendor apps and ignored names do not count', () => {
-  const red = redChecks([
-    run('mobile-ci', 'FAILURE', '2026-11-29T01:00:00Z'), run('mobile-ci', 'SUCCESS', '2026-11-29T01:30:00Z'),
-    run('CodeRabbit', 'FAILURE', '2026-11-29T01:00:00Z', 'coderabbitai'), run('resolve', 'FAILURE'),
-    run('nativeRelease', 'FAILURE'), run('explore', null, '2026-11-29T01:00:00Z', 'github-actions', 'IN_PROGRESS'),
-  ], cfg.ignoredChecks);
-  assert.deepEqual(red.map((c) => `${c.name}:${c.result}`), ['nativeRelease:failure', 'explore:in_progress']);
+test('checks: newest run per workflow/job decides regardless of input order', () => {
+  const runs = commitRuns(commit('h',
+    suite('app-ci', [run('mobile-ci', 'SUCCESS', '2026-11-29T01:30:00Z'), run('mobile-ci', 'FAILURE', '2026-11-29T01:00:00Z')]),
+    suite('other', [run('mobile-ci', 'FAILURE', '2026-11-29T01:10:00Z')]),
+    suite('CodeRabbit', [run('review', 'FAILURE')], { slug: 'coderabbitai' }),
+    suite('gemini-review', [run('review', 'FAILURE')]),
+    suite('housekeeping', [run('bookkeeping-job', 'FAILURE')]),
+  ));
+  assert.deepEqual(redChecks(runs, cfg.ignored).map((c) => c.name), ['other / mobile-ci'],
+    'same job name in another workflow is independent; vendor apps and ignored workflows/jobs do not count');
 });
 
-test('red is the final state per check, labelled at or after merge; later green re-runs clear', () => {
+test('checks: queued rerun is the newest run; red labelled at or after merge; green re-run clears', () => {
   const merged = '2026-11-29T02:00:00Z';
-  const judge = (...runs) => redChecks(runs, cfg.ignoredChecks, merged).map((c) => `${c.name}:${c.result}:${c.phase}`);
-  assert.deepEqual(judge(run('rate-evidence', 'FAILURE', '2026-11-29T02:15:00Z')), ['rate-evidence:failure:after merge'],
-    'a post-merge job on the merged head that fails is still red');
-  assert.deepEqual(judge(run('bot-feedback-gate', 'SUCCESS', '2026-11-29T01:50:00Z'),
-    run('bot-feedback-gate', 'FAILURE', '2026-11-29T02:10:00Z')), ['bot-feedback-gate:failure:after merge']);
-  assert.deepEqual(judge(run('mobile-ci', 'FAILURE', '2026-11-29T01:50:00Z')), ['mobile-ci:failure:at merge']);
-  assert.deepEqual(judge(run('mobile-ci', 'FAILURE', '2026-11-29T01:50:00Z'), run('mobile-ci', 'SUCCESS', '2026-11-29T03:00:00Z')), [],
-    'a green re-run of the merged head clears it');
-  assert.deepEqual(judge(run('mobile-ci', 'SUCCESS', '2026-11-29T01:30:00Z'), run('mobile-ci', 'CANCELLED', '2026-11-29T01:40:00Z')),
-    ['mobile-ci:cancelled:at merge'], 'an older success does not clear a newer failure');
+  const judge = (...runs) => redChecks(runs.map((r) => ({ ...r, workflow: 'wf' })), cfg.ignored, merged).map((c) => `${c.name}:${c.result}:${c.phase}`);
+  assert.deepEqual(judge(run('ci', 'SUCCESS', '2026-11-29T01:00:00Z'), run('ci', null, null, 'QUEUED')), ['wf / ci:queued:after merge']);
+  assert.deepEqual(judge(run('rate-evidence', 'FAILURE', '2026-11-29T02:15:00Z')), ['wf / rate-evidence:failure:after merge']);
+  assert.deepEqual(judge(run('ci', 'FAILURE', '2026-11-29T01:50:00Z')), ['wf / ci:failure:at merge']);
+  assert.deepEqual(judge(run('ci', 'FAILURE', '2026-11-29T01:50:00Z'), run('ci', 'SUCCESS', '2026-11-29T03:00:00Z')), []);
+  assert.deepEqual(judge(run('ci', 'SUCCESS', '2026-11-29T01:30:00Z'), run('ci', 'CANCELLED', '2026-11-29T01:40:00Z')), ['wf / ci:cancelled:at merge']);
+});
+
+test('red merge commit: only push runs on the merge commit count', () => {
+  const checks = { head: greenChecks.head, merge: commit('m', suite('app-ci', [run('mobile-ci', 'FAILURE')], { event: 'push' }),
+    suite('pi-ingest-watchdog', [run('watch', 'FAILURE')], { event: 'schedule' })) };
+  const [item] = evaluatePr(basePr(), cfg, checks);
+  assert.equal(item.detail, 'app-ci / mobile-ci (failure, merge commit)');
+});
+
+test('red merge clears only when a follow-up mentioning it merges afterwards', () => {
+  const checks = { head: commit('h', suite('app-ci', [run('nativeRelease', 'FAILURE')])), merge: null };
+  const pr = basePr();
+  assert.equal(markOverdue(evaluatePr(pr, cfg, checks), cfg, now)[0].overdue, true);
+  const open = evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'Closes gap from #7')] } }, cfg, checks);
+  assert.equal(open[0].followUp.state, 'in-progress');
+  assert.deepEqual(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, '', { merged: true, title: 'Fix red checks from #7' })] } }, cfg, checks), [],
+    'title-only reference counts');
+  assert.equal(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'about #70', { merged: true })] } }, cfg, checks).length, 1);
+  assert.equal(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, '#7', { merged: true, mergedAt: '2026-11-29T01:00:00Z' })] } }, cfg, checks).length, 1,
+    'a follow-up merged before the red merge cannot address it');
+});
+
+test('late review: each late comment is judged against later trusted dispositions', () => {
+  const late = comment(100, 'chatgpt-codex-connector', '2026-11-29T03:00:00Z');
+  assert.equal(evaluatePr(basePr(thread(late)), cfg)[0].kind, 'late');
+  assert.deepEqual(evaluatePr(basePr(thread(comment(1, 'sourcery-ai', '2026-11-29T01:00:00Z'))), cfg), [], 'pre-merge feedback is the merge gate\'s job');
+  for (const reply of ['declined — not reachable', 'Declined as an introduced regression. Base blob 921f0',
+    'Deferred to separately qualified follow-up #1162, commit d9881e5', 'Implemented in 1a2b3c4d', '**Fixed** in abcdef1 with a test']) {
+    assert.deepEqual(evaluatePr(basePr(thread(late, owner(101, '2026-11-29T04:00:00Z', reply))), cfg), [], reply);
+  }
+  assert.equal(evaluatePr(basePr(thread(late, owner(101, '2026-11-29T04:00:00Z', 'System.Collections.Hashtable.body'))), cfg).length, 1,
+    'broken automation output is not a disposition');
+  const collaborator = { ...comment(101, user('teammate'), '2026-11-29T04:00:00Z', 'Declined — covered by the gate'), authorAssociation: 'COLLABORATOR' };
+  assert.deepEqual(evaluatePr(basePr(thread(late, collaborator)), cfg), [], 'collaborator dispositions count');
+  assert.equal(evaluatePr(basePr(thread(late, { ...collaborator, authorAssociation: 'NONE', author: user('random') })), cfg).length, 1);
+  const again = comment(102, 'chatgpt-codex-connector', '2026-11-29T05:00:00Z', 'Still broken: the retry path also derefs');
+  const [item] = evaluatePr(basePr(thread(late, owner(101, '2026-11-29T04:00:00Z', 'Implemented in 1a2b3c4'), again)), cfg);
+  assert.equal(item.key, 'late:7:102', 'feedback after a disposition stays outstanding');
+});
+
+test('late review: merged follow-up must link the comment and merge after it', () => {
+  const late = comment(100, 'chatgpt-codex-connector', '2026-11-29T03:00:00Z');
+  const linked = (opts) => basePr({ ...thread(late), timelineItems: { nodes: [followUp(9, 'Fixes https://github.com/owner/repo/pull/7#discussion_r100', opts)] } });
+  assert.deepEqual(evaluatePr(linked({ merged: true }), cfg), []);
+  assert.equal(evaluatePr(linked({ merged: false }), cfg)[0].followUp.state, 'in-progress', 'an already-open follow-up counts once it merges');
+  assert.equal(evaluatePr(basePr({ ...thread(late), timelineItems: { nodes: [followUp(9, 'Follow-up to #7', { merged: true })] } }), cfg).length, 1,
+    'a PR number alone does not address a specific comment');
+});
+
+test('noise filtering is limited to short bot notices and acknowledgements', () => {
+  assert.equal(isNoise(comment(1, 'coderabbitai', 'x', 'Rate limit exceeded. Please wait 5 minutes.')), true);
+  assert.equal(isNoise(comment(1, 'coderabbitai', 'x', 'Thanks!')), true);
+  assert.equal(isNoise(comment(1, 'chatgpt-codex-connector', 'x', "Codex Review: Didn't find any major issues. 🚀")), true);
+  assert.equal(isNoise(comment(1, 'coderabbitai', 'x', '👍')), true);
+  assert.equal(isNoise(comment(1, user('alice'), 'x', 'The rate limit check fails open when Firestore cannot be read')), false, 'humans are never noise');
+  assert.equal(isNoise(comment(1, 'chatgpt-codex-connector', 'x', `Retries ignore rate-limit responses. ${'Details. '.repeat(60)}`)), false,
+    'long substantive bot findings are never noise');
+});
+
+test('late reviews: body-only reviews are tracked; reviews with inline threads defer to them', () => {
+  const review = (id, state, body) => ({ databaseId: id, author: bot('sourcery-ai'), authorAssociation: 'NONE', state, body, submittedAt: '2026-11-29T03:00:00Z', url: `r${id}` });
+  const pr = basePr({ reviews: { nodes: [review(55, 'COMMENTED', 'The migration drops the index on rollback; restore it before release.')] } });
+  assert.equal(evaluatePr(pr, cfg)[0].key, 'review:7:55');
+  assert.deepEqual(evaluatePr({ ...pr, comments: { nodes: [owner(0, '2026-11-29T04:00:00Z', 'Declined — pullrequestreview-55 rollback is not supported')] } }, cfg), []);
+  assert.deepEqual(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'see pullrequestreview-55', { merged: true })] } }, cfg), []);
+  const inline = basePr({ ...thread(comment(100, 'sourcery-ai', '2026-11-29T03:00:00Z', 'x'.repeat(30), { pullRequestReview: { databaseId: 56 } }),
+    owner(101, '2026-11-29T04:00:00Z', 'Declined — intended behaviour')), reviews: { nodes: [review(56, 'CHANGES_REQUESTED', '')] } });
+  assert.deepEqual(evaluatePr(inline, cfg), [], 'disposing the inline thread clears its review');
+});
+
+test('closed unmerged PRs are checked for late reviews but not red checks', () => {
+  const pr = basePr({ merged: false, mergedAt: null, state: 'CLOSED' });
+  const checks = { head: commit('h', suite('app-ci', [run('mobile-ci', 'FAILURE')])), merge: null };
+  assert.deepEqual(evaluatePr(pr, cfg, checks), []);
+  const late = evaluatePr({ ...pr, ...thread(comment(100, 'gemini-code-assist', '2026-11-29T03:00:00Z')) }, cfg, checks);
+  assert.equal(late.length, 1);
+});
+
+test('grace period: listed but not overdue until it passes', () => {
+  const items = evaluatePr(basePr(thread(comment(100, 'gemini-code-assist', '2026-11-29T11:30:00Z'))), cfg);
+  assert.equal(markOverdue(items, cfg, now)[0].overdue, false);
+  assert.equal(markOverdue(items, cfg, new Date('2026-11-29T13:00:00Z'))[0].overdue, true);
+});
+
+test('state round-trips through the issue body for any PR number and escapes cells', () => {
+  const items = markOverdue([
+    { key: 'red:1234', kind: 'red', pr: 1234, at: '2026-11-29T02:00:00Z', url: 'u', detail: 'a|b\\c', followUp: null },
+    { key: 'late:88:5', kind: 'late', pr: 88, at: '2026-11-29T11:30:00Z', author: 'bot', url: 'v', detail: 'd', count: 2, followUp: { state: 'in-progress', by: 90 } },
+  ], cfg, now);
+  const body = renderIssue(items, cfg);
+  assert.match(body, /a\\\|b\\\\c/);
+  const back = decodeState(body);
+  assert.deepEqual(back.map((i) => [i.key, i.pr, i.overdue, i.followUp?.by ?? null]), [['red:1234', 1234, true, null], ['late:88:5', 88, false, 90]]);
+  assert.deepEqual(decodeState('no state'), []);
+  assert.match(renderIssue([], cfg), /All merged and closed PRs in scope are clear/);
+  assert.equal(renderIssue(items, cfg), body, 'rendering is deterministic, so unchanged runs do not edit the issue');
+});
+
+test('mergeState keeps items for PRs that were not re-checked', () => {
+  const prior = [{ key: 'late:5:1', pr: 5 }, { key: 'late:6:1', pr: 6 }];
+  const merged = mergeState(prior, [{ key: 'late:6:2', pr: 6 }], new Set([6, 9]));
+  assert.deepEqual(merged.map((i) => i.key), ['late:6:2', 'late:5:1']);
+});
+
+test('referencedPrs finds #N and pull URLs, not anchors', () => {
+  assert.deepEqual([...referencedPrs('Fixes #12 and https://github.com/o/r/pull/34#discussion_r5; see x#9 and &#39;')].sort(), [12, 34]);
 });
 
 test('mentions matches whole tokens only', () => {
@@ -50,68 +171,4 @@ test('mentions matches whole tokens only', () => {
   assert.equal(mentions('see #70', '#7'), false);
   assert.equal(mentions('x/pull/7#discussion_r12', 'discussion_r1'), false);
   assert.equal(mentions('x/pull/7#discussion_r12', 'discussion_r12'), true);
-});
-
-test('red merge is outstanding until a later merged PR references it', () => {
-  const pr = basePr(withChecks(run('nativeRelease', 'FAILURE')));
-  const [item] = evaluatePr(pr, cfg, now);
-  assert.equal(item.kind, 'red-merge');
-  assert.equal(item.overdue, true);
-  const open = evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'Closes gap from #7', false)] } }, cfg, now);
-  assert.equal(open[0].followUp.state, 'in-progress');
-  assert.equal(open[0].overdue, false);
-  assert.deepEqual(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'Closes gap from #7', true)] } }, cfg, now), []);
-  assert.equal(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'Unrelated #70', true)] } }, cfg, now).length, 1,
-    'a different PR number is not a reference');
-});
-
-test('late review needs a merged follow-up linking the comment or a trusted disposition', () => {
-  const thread = (comments) => ({ reviewThreads: { nodes: [{ isResolved: false, comments: { nodes: comments } }] } });
-  const late = comment(100, 'chatgpt-codex-connector[bot]', '2026-11-29T03:00:00Z');
-  const pr = basePr(thread([late]));
-  assert.equal(evaluatePr(pr, cfg, now)[0].kind, 'late-review');
-  assert.deepEqual(evaluatePr(basePr(thread([comment(1, 'sourcery-ai[bot]', '2026-11-29T01:00:00Z')])), cfg, now), [],
-    'pre-merge feedback is the merge gate\'s job');
-  for (const reply of ['declined — not reachable', 'Declined as an introduced regression. Base blob 921f0',
-    'Deferred to separately qualified follow-up #1162, commit d9881e5', 'Implemented in 1a2b3c4d', '**Fixed** in abcdef1 with a test']) {
-    assert.deepEqual(evaluatePr(basePr(thread([late, comment(101, 'owner', '2026-11-29T04:00:00Z', reply)])), cfg, now), [], reply);
-  }
-  assert.equal(evaluatePr(basePr(thread([late, comment(101, 'owner', '2026-11-29T04:00:00Z', 'System.Collections.Hashtable.body')])), cfg, now).length, 1,
-    'broken automation output is not a disposition');
-  assert.equal(evaluatePr(basePr(thread([late, comment(101, 'owner', '2026-11-29T04:00:00Z', 'thanks')])), cfg, now).length, 1);
-  assert.equal(evaluatePr(basePr(thread([late, comment(101, 'random', '2026-11-29T04:00:00Z', 'declined — no')])), cfg, now).length, 1,
-    'only trusted logins can dispose');
-  const linked = { ...pr, timelineItems: { nodes: [followUp(9, 'Fixes https://github.com/owner/repo/pull/7#discussion_r100', true)] } };
-  assert.deepEqual(evaluatePr(linked, cfg, now), []);
-  const mentionOnly = { ...pr, timelineItems: { nodes: [followUp(9, 'Follow-up to #7', true)] } };
-  assert.equal(evaluatePr(mentionOnly, cfg, now).length, 1, 'a late review needs the comment link, not just the PR number');
-  assert.deepEqual(evaluatePr(basePr(thread([comment(5, 'coderabbitai', '2026-11-29T03:00:00Z', 'Rate limit exceeded')])), cfg, now), []);
-});
-
-test('late review inside grace is listed but not overdue', () => {
-  const pr = basePr({ reviewThreads: { nodes: [{ comments: { nodes: [comment(100, 'gemini-code-assist[bot]', '2026-11-29T11:30:00Z')] } }] } });
-  assert.equal(evaluatePr(pr, cfg, now)[0].overdue, false);
-});
-
-test('late changes-requested review body is tracked by review link', () => {
-  const review = { databaseId: 55, author: { login: 'human' }, state: 'CHANGES_REQUESTED', body: 'Revert this', submittedAt: '2026-11-29T03:00:00Z', url: 'x' };
-  const pr = basePr({ reviews: { nodes: [review] } });
-  assert.equal(evaluatePr(pr, cfg, now).length, 1);
-  assert.deepEqual(evaluatePr({ ...pr, timelineItems: { nodes: [followUp(9, 'see pullrequestreview-55', true)] } }, cfg, now), []);
-});
-
-test('closed unmerged PRs are checked for late reviews but not red checks', () => {
-  const pr = basePr({ merged: false, mergedAt: null, state: 'CLOSED', ...withChecks(run('mobile-ci', 'FAILURE')) });
-  assert.deepEqual(evaluatePr(pr, cfg, now), []);
-});
-
-test('issue body round-trips carried PR numbers and escapes table cells', () => {
-  const items = evaluatePr(basePr(withChecks(run('a|b', 'FAILURE'))), cfg, now);
-  const body = renderIssue(items, [], cfg, 'run');
-  assert.match(body, /a\\\|b/);
-  const state = carriedState(body);
-  assert.deepEqual([...state.keys], ['red:7']);
-  assert.deepEqual(state.prs, [7]);
-  assert.deepEqual(carriedState(undefined).prs, []);
-  assert.match(renderIssue([], [], cfg, 'run'), /All merged and closed PRs in scope are clear/);
 });

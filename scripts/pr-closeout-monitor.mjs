@@ -3,141 +3,73 @@
  * PR closeout monitor.
  *
  * Audits merged and closed pull requests for:
- *   - red or unfinished checks on the head that was merged
+ *   - red or unfinished GitHub Actions checks / commit statuses on the merged
+ *     PR head and on the resulting merge commit (push runs)
  *   - review feedback that arrived after the PR closed (late reviews)
  *
- * A red merge is addressed by a later merged PR that references it, or by the
- * failed checks being re-run green. A late review is addressed by a merged
- * follow-up PR that links the comment (discussion_r<id> / pullrequestreview-<id>),
- * or by a trusted in-thread disposition reply (implemented in / deferred — /
- * declined —). Outstanding items persist in one tracking issue until addressed.
- * The job fails when an item becomes overdue (no follow-up after the grace
- * period) or the default branch head is red; known items stay in the issue.
+ * A red merge clears when the failed checks re-run green or a follow-up PR that
+ * mentions `#<pr>` merges afterwards. A late review clears when a follow-up PR
+ * linking the comment (`discussion_r<id>` / `pullrequestreview-<id>`) merges
+ * afterwards, or a trusted reply after it opens with a disposition verb.
+ * Outstanding items persist in one labelled tracking issue. The run fails when
+ * an item first becomes overdue (no follow-up after the grace period) or the
+ * audit could not read something it needed.
  *
- * Env: GITHUB_TOKEN, GITHUB_REPOSITORY, LOOKBACK_DAYS (default 2), PR_NUMBER,
- *      GRACE_HOURS (default 1), TRUSTED_LOGINS, IGNORE_CHECKS (+ _EXTRA), DRY_RUN (report only:
- *      no issue writes, exit 0).
+ * Env: GITHUB_TOKEN, GITHUB_REPOSITORY, LOOKBACK_HOURS (default 3),
+ *      REFRESH_CARRIED (re-check every tracked PR), PR_NUMBER (that PR plus PRs
+ *      it references), GRACE_HOURS (default 1), TRUSTED_LOGINS, IGNORE_CHECKS
+ *      and IGNORE_CHECKS_EXTRA (workflow names, job names or "workflow/job"),
+ *      DRY_RUN (report only: no issue writes, exit 0).
  */
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { appendFileSync } from 'node:fs';
 
 const LABEL = 'pr-closeout-monitor';
 const ISSUE_TITLE = 'PR closeout monitor: red merges and late reviews';
-const STATE_RE = /<!-- closeout-state:([A-Za-z0-9+/=]*) -->/;
+const STATE_RE = /<!-- closeout-state:v2:([A-Za-z0-9+/=]*) -->/;
 const OK_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
-// A trusted reply that opens with a disposition verb and gives a reason or reference.
+const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+// A trusted reply that opens with a disposition verb and carries a reason or reference.
 const DISPOSITION_RE = /^\s*(?:\*\*)?(implemented|fixed|addressed|resolved|declined|deferred|superseded|not applicable|won'?t fix|wontfix|duplicate|already (?:fixed|handled|addressed))\b[\s\S]{8,}/i;
-const NOISE_RE = /rate.?limit|quota|usage limit|review (was )?skipped|reviews? paused|out of credits|actionable comments posted: 0|no actionable comments/i;
-const BUILTIN_IGNORED_CHECKS = ['PR closeout monitor'];
+// Bot service notices and acknowledgements; only applied to short bot comments.
+const NOISE_RE = /rate.?limit|quota|usage limit|review (?:was )?skipped|reviews? paused|out of credits|actionable comments posted: 0|no actionable comments|didn'?t find any (?:major )?issues|no issues found|looks? great|lgtm|useful\? react|^(?:thanks|thank you|ok|okay|done|noted|great|nice)\b|^[\p{Extended_Pictographic}\s!.]+$/iu;
+const NOISE_MAX = 400;
+const BUILTIN_IGNORED = ['pr-closeout-monitor'];
+const BUDGET_FLOOR = 150;
 
 export function config(env = process.env) {
   const [owner, repo] = String(env.GITHUB_REPOSITORY || '/').split('/');
   const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const num = (name, v, dflt, { int = false, zero = false } = {}) => {
+    if (v === undefined || v === '') return dflt;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0 || (n === 0 && !zero) || (int && !Number.isInteger(n))) throw new Error(`Invalid ${name}: ${v}`);
+    return n;
+  };
+  const flag = (v) => /^(1|true|yes)$/i.test(String(v || ''));
   return {
     owner, repo,
-    lookbackDays: Number(env.LOOKBACK_DAYS || 2),
-    graceHours: Number(env.GRACE_HOURS ?? 1),
-    prNumber: env.PR_NUMBER ? Number(env.PR_NUMBER) : null,
+    lookbackHours: num('LOOKBACK_HOURS', env.LOOKBACK_HOURS, 3),
+    graceHours: num('GRACE_HOURS', env.GRACE_HOURS, 1, { zero: true }),
+    prNumber: num('PR_NUMBER', env.PR_NUMBER, null, { int: true }),
+    refreshCarried: flag(env.REFRESH_CARRIED),
     trusted: new Set([owner, 'claude', ...list(env.TRUSTED_LOGINS)].map((s) => s.toLowerCase())),
-    ignoredChecks: new Set([...BUILTIN_IGNORED_CHECKS, ...list(env.IGNORE_CHECKS), ...list(env.IGNORE_CHECKS_EXTRA)]),
-    dryRun: /^(1|true|yes)$/i.test(env.DRY_RUN || ''),
+    ignored: new Set([...BUILTIN_IGNORED, ...list(env.IGNORE_CHECKS), ...list(env.IGNORE_CHECKS_EXTRA)]),
+    dryRun: flag(env.DRY_RUN),
   };
 }
 
 const login = (a) => String(a?.login || '').toLowerCase();
-const isBotAutomation = (l) => l === 'github-actions' || l === 'github-actions[bot]';
+const isBot = (a) => a?.__typename === 'Bot' || /\[bot\]$/.test(login(a));
+const plain = (s) => String(s || '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const isTrusted = (node, cfg) => cfg.trusted.has(login(node.author)) || TRUSTED_ASSOCIATIONS.has(node.authorAssociation);
+const isAutomation = (node) => ['github-actions', 'github-actions[bot]', 'github-advanced-security', 'github-advanced-security[bot]'].includes(login(node.author));
 
-const okRun = (c) => c.status === 'COMPLETED' && OK_CONCLUSIONS.has(c.conclusion);
-const resultOf = (c) => (c.status !== 'COMPLETED' ? c.status : String(c.conclusion)).toLowerCase();
-
-/**
- * Red checks on a head: the latest run per name is not green and no newer run
- * of that name succeeded. Only GitHub Actions check runs and commit statuses
- * count (vendor review apps are advisory). With `mergedAt`, each red check is
- * labelled `at merge` (its latest run started by the merge was red) or `after
- * merge` (it went red in a run that started later, e.g. a post-merge job).
- */
-export function redChecks(contexts, ignored, mergedAt = null) {
-  const byName = new Map();
-  for (const raw of contexts) {
-    let c = raw;
-    if (raw.__typename === 'StatusContext') {
-      c = { name: raw.context, status: 'COMPLETED', conclusion: raw.state, startedAt: raw.createdAt || '', detailsUrl: raw.targetUrl };
-    } else if (raw.__typename === 'CheckRun') {
-      if ((raw.checkSuite?.app?.slug || '') !== 'github-actions') continue;
-    } else continue;
-    if (ignored.has(c.name)) continue;
-    if (!byName.has(c.name)) byName.set(c.name, []);
-    byName.get(c.name).push(c);
-  }
-  const red = [];
-  for (const [name, runs] of byName) {
-    runs.sort((x, y) => String(x.startedAt || '').localeCompare(String(y.startedAt || '')));
-    const last = runs.at(-1);
-    if (okRun(last)) continue;
-    const atMerge = mergedAt ? runs.filter((r) => !r.startedAt || r.startedAt <= mergedAt).at(-1) : null;
-    const phase = !mergedAt ? null : atMerge && !okRun(atMerge) ? 'at merge' : 'after merge';
-    red.push({ name, result: resultOf(last), url: last.detailsUrl, phase });
-  }
-  return red;
-}
-
-function followUps(pr) {
-  return (pr.timelineItems?.nodes || [])
-    .map((n) => n?.source)
-    .filter((s) => s && s.number && s.number !== pr.number && s.url?.includes('/pull/'));
-}
-
-/** Pure evaluation of one closed PR. Returns outstanding items with their status. */
-export function evaluatePr(pr, cfg, now = new Date()) {
-  const items = [];
-  const closedAt = pr.closedAt;
-  if (!closedAt) return items;
-  const refs = followUps(pr);
-  const graceMs = cfg.graceHours * 3600e3;
-  const followUpFor = (needles, after) => {
-    const hits = refs.filter((s) => s.createdAt > after && needles.some((n) => mentions(s.body, n)));
-    const merged = hits.find((s) => s.merged);
-    if (merged) return { state: 'addressed', by: merged.number };
-    const open = hits.find((s) => s.state === 'OPEN');
-    return open ? { state: 'in-progress', by: open.number } : null;
-  };
-
-  if (pr.merged) {
-    const contexts = pr.allRuns || pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes || [];
-    const red = redChecks(contexts, cfg.ignoredChecks, pr.mergedAt);
-    if (red.length) {
-      const f = followUpFor([`#${pr.number}`, pr.url], pr.mergedAt);
-      items.push({ key: `red:${pr.number}`, kind: 'red-merge', pr: pr.number, url: pr.url, at: pr.mergedAt,
-        detail: red.map((c) => `${c.name} (${c.result}${c.phase ? `, ${c.phase}` : ''})`).join(', '), followUp: f });
-    }
-  }
-
-  for (const thread of pr.reviewThreads?.nodes || []) {
-    const comments = thread.comments?.nodes || [];
-    const late = comments.find((c) => c.createdAt > closedAt && !cfg.trusted.has(login(c.author))
-      && !isBotAutomation(login(c.author)) && !NOISE_RE.test(c.body || ''));
-    if (!late) continue;
-    const disposed = comments.some((c) => c.createdAt > late.createdAt && cfg.trusted.has(login(c.author))
-      && DISPOSITION_RE.test(c.body || ''));
-    if (disposed) continue;
-    const root = comments[0];
-    const f = followUpFor([`discussion_r${late.databaseId}`, `discussion_r${root.databaseId}`], late.createdAt);
-    if (f?.state === 'addressed') continue;
-    items.push({ key: `late:${pr.number}:${late.databaseId}`, kind: 'late-review', pr: pr.number, url: late.url,
-      at: late.createdAt, author: login(late.author), detail: oneLine(late.body), followUp: f });
-  }
-
-  for (const r of pr.reviews?.nodes || []) {
-    if (r.state !== 'CHANGES_REQUESTED' || !(r.submittedAt > closedAt)) continue;
-    if (cfg.trusted.has(login(r.author)) || NOISE_RE.test(r.body || '')) continue;
-    const f = followUpFor([`pullrequestreview-${r.databaseId}`], r.submittedAt);
-    if (f?.state === 'addressed') continue;
-    items.push({ key: `review:${pr.number}:${r.databaseId}`, kind: 'late-review', pr: pr.number, url: r.url,
-      at: r.submittedAt, author: login(r.author), detail: oneLine(r.body) || 'changes requested', followUp: f });
-  }
-
-  return items
-    .filter((i) => i.followUp?.state !== 'addressed')
-    .map((i) => ({ ...i, overdue: !i.followUp && now - new Date(i.at) > graceMs }));
+/** Short bot service notice or acknowledgement; never a human or substantive comment. */
+export function isNoise(node) {
+  const text = plain(node.body);
+  if (!text) return true;
+  return isBot(node.author) && text.length <= NOISE_MAX && NOISE_RE.test(text);
 }
 
 /** Whole-token mention: `#7` or `.../pull/7` must not match `#70`, `discussion_r1` not `discussion_r12`. */
@@ -146,47 +78,197 @@ export function mentions(text, needle) {
   return new RegExp(`${esc}(?![0-9A-Za-z_])`).test(String(text || ''));
 }
 
-const oneLine = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+const okRun = (c) => c.status === 'COMPLETED' && OK_CONCLUSIONS.has(c.conclusion);
+const resultOf = (c) => (c.status !== 'COMPLETED' ? c.status : String(c.conclusion)).toLowerCase();
+// A queued rerun has no start time yet; it is the newest run of its check.
+const order = (c) => c.startedAt || '9999';
 
-export function renderIssue(items, mainRed, cfg, runUrl) {
-  const esc = (t) => String(t || '').replace(/\|/g, '\\|').slice(0, 90);
+/**
+ * Flatten a commit's check suites and statuses into runs tagged with workflow
+ * name. Only GitHub Actions suites count (vendor review apps are advisory);
+ * `events` limits suites by triggering event (e.g. push for a merge commit).
+ */
+export function commitRuns(commit, { events = null } = {}) {
+  const runs = [];
+  for (const suite of commit?.checkSuites?.nodes || []) {
+    if (suite?.app?.slug !== 'github-actions') continue;
+    const event = suite.workflowRun?.event || '';
+    if (events && !events.includes(event)) continue;
+    const workflow = suite.workflowRun?.workflow?.name || '';
+    for (const r of suite.checkRuns?.nodes || []) runs.push({ ...r, workflow, event });
+  }
+  for (const s of commit?.status?.contexts || []) {
+    runs.push({ name: s.context, workflow: 'status', status: 'COMPLETED', conclusion: s.state, startedAt: s.createdAt, detailsUrl: s.targetUrl });
+  }
+  return runs;
+}
+
+/**
+ * Red checks: the newest run per workflow/job is not green (no newer run of it
+ * succeeded). With `mergedAt`, each is labelled `at merge` (its newest run
+ * started by the merge was red) or `after merge`.
+ */
+export function redChecks(runs, ignored, mergedAt = null) {
+  const byKey = new Map();
+  for (const r of runs) {
+    if (ignored.has(r.name) || ignored.has(r.workflow) || ignored.has(`${r.workflow}/${r.name}`)) continue;
+    const key = `${r.workflow}/${r.name}`;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(r);
+  }
+  const red = [];
+  for (const list of byKey.values()) {
+    list.sort((a, b) => order(a).localeCompare(order(b)));
+    const last = list.at(-1);
+    if (okRun(last)) continue;
+    const atMerge = mergedAt ? list.filter((r) => r.startedAt && r.startedAt <= mergedAt).at(-1) : null;
+    const phase = !mergedAt ? null : atMerge && !okRun(atMerge) ? 'at merge' : 'after merge';
+    const label = last.workflow && last.workflow !== 'status' ? `${last.workflow} / ${last.name}` : last.name;
+    red.push({ name: label, result: resultOf(last), url: last.detailsUrl, phase });
+  }
+  return red;
+}
+
+function followUps(pr) {
+  return (pr.timelineItems?.nodes || []).map((n) => n?.source)
+    .filter((s) => s?.number && s.number !== pr.number && String(s.url || '').includes('/pull/'));
+}
+
+/** Pure evaluation of one closed PR. `checks` = { head, merge } commits when fetched. */
+export function evaluatePr(pr, cfg, checks = null) {
+  const items = [];
+  const closedAt = pr.closedAt;
+  if (!closedAt || pr.state === 'OPEN') return items;
+  const refs = followUps(pr);
+  const followUpFor = (needles, after) => {
+    const hits = refs.filter((s) => needles.some((n) => mentions(`${s.title || ''}\n${s.body || ''}`, n)));
+    const merged = hits.find((s) => s.merged && s.mergedAt > after);
+    if (merged) return { state: 'addressed', by: merged.number };
+    const open = hits.find((s) => s.state === 'OPEN');
+    return open ? { state: 'in-progress', by: open.number } : null;
+  };
+
+  if (pr.merged && checks) {
+    const red = [
+      ...redChecks(commitRuns(checks.head), cfg.ignored, pr.mergedAt),
+      ...(checks.merge && checks.merge.oid !== checks.head?.oid
+        ? redChecks(commitRuns(checks.merge, { events: ['push'] }), cfg.ignored).map((c) => ({ ...c, phase: 'merge commit' }))
+        : []),
+    ];
+    if (red.length) {
+      const f = followUpFor([`#${pr.number}`, pr.url], pr.mergedAt);
+      if (f?.state !== 'addressed') {
+        items.push({ key: `red:${pr.number}`, kind: 'red', pr: pr.number, at: pr.mergedAt, url: pr.url,
+          detail: red.map((c) => `${c.name} (${c.result}, ${c.phase})`).join('; '), followUp: f });
+      }
+    }
+  }
+
+  const reviewsWithThreads = new Set();
+  for (const thread of pr.reviewThreads?.nodes || []) {
+    const comments = [...(thread.comments?.nodes || [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    for (const c of comments) if (c.pullRequestReview?.databaseId) reviewsWithThreads.add(c.pullRequestReview.databaseId);
+    const lastDisposition = comments.filter((c) => isTrusted(c, cfg) && DISPOSITION_RE.test(c.body || '')).at(-1);
+    const open = comments.filter((c) => c.createdAt > closedAt && !isTrusted(c, cfg) && !isAutomation(c) && !isNoise(c)
+      && !(lastDisposition && c.createdAt < lastDisposition.createdAt));
+    if (!open.length) continue;
+    const first = open[0], latest = open.at(-1);
+    const needles = [...new Set([comments[0], ...open].map((c) => `discussion_r${c.databaseId}`))];
+    const f = followUpFor(needles, latest.createdAt);
+    if (f?.state === 'addressed') continue;
+    items.push({ key: `late:${pr.number}:${first.databaseId}`, kind: 'late', pr: pr.number, at: first.createdAt,
+      author: login(first.author), url: first.url, detail: plain(first.body).slice(0, 120), count: open.length, followUp: f });
+  }
+
+  const prComments = pr.comments?.nodes || [];
+  for (const r of pr.reviews?.nodes || []) {
+    if (!(r.submittedAt > closedAt) || !['COMMENTED', 'CHANGES_REQUESTED'].includes(r.state)) continue;
+    if (reviewsWithThreads.has(r.databaseId) || isTrusted(r, cfg) || isAutomation(r) || isNoise(r)) continue;
+    const link = `pullrequestreview-${r.databaseId}`;
+    const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isTrusted(c, cfg)
+      && DISPOSITION_RE.test(c.body || '') && mentions(c.body, link));
+    if (disposed) continue;
+    const f = followUpFor([link], r.submittedAt);
+    if (f?.state === 'addressed') continue;
+    items.push({ key: `review:${pr.number}:${r.databaseId}`, kind: 'late', pr: pr.number, at: r.submittedAt,
+      author: login(r.author), url: r.url, detail: plain(r.body).slice(0, 120), count: 1, followUp: f });
+  }
+  return items;
+}
+
+/** Overdue = no follow-up and older than the grace period. */
+export function markOverdue(items, cfg, now = new Date()) {
+  return items.map((i) => ({ ...i, overdue: !i.followUp && now - new Date(i.at) > cfg.graceHours * 3600e3 }));
+}
+
+// ---------- tracking-issue state ----------
+
+const FIELDS = ['key', 'kind', 'pr', 'at', 'author', 'url', 'detail', 'count', 'fu', 'overdue'];
+
+export function encodeState(items) {
+  const rows = items.map((i) => [i.key, i.kind, i.pr, i.at, i.author || '', i.url || '', (i.detail || '').slice(0, 120),
+    i.count || 0, i.followUp ? `${i.followUp.state}:${i.followUp.by}` : '', i.overdue ? 1 : 0]);
+  return deflateRawSync(Buffer.from(JSON.stringify(rows))).toString('base64');
+}
+
+export function decodeState(body) {
+  const m = String(body || '').match(STATE_RE);
+  if (!m) return [];
+  const rows = JSON.parse(inflateRawSync(Buffer.from(m[1], 'base64')).toString());
+  return rows.map((row) => {
+    const o = Object.fromEntries(FIELDS.map((f, k) => [f, row[k]]));
+    const [state, by] = String(o.fu || '').split(':');
+    return { key: o.key, kind: o.kind, pr: o.pr, at: o.at, author: o.author, url: o.url, detail: o.detail, count: o.count,
+      followUp: state ? { state, by: Number(by) } : null, overdue: Boolean(o.overdue) };
+  });
+}
+
+export function renderIssue(items, cfg, notes = []) {
+  const esc = (t, n = 90) => String(t || '').slice(0, n).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
+  const prUrl = (n) => `https://github.com/${cfg.owner}/${cfg.repo}/pull/${n}`;
   const groups = new Map();
   for (const i of items) {
     if (!groups.has(i.pr)) groups.set(i.pr, []);
     groups.get(i.pr).push(i);
   }
-  const lines = [
-    `Maintained by \`.github/workflows/pr-closeout-monitor.yml\`. Last run: ${runUrl || 'local'}.`,
-    '',
-    'An item clears when a **merged follow-up PR links it** (late review: the comment URL; red merge: `#<pr>`), the failed checks re-run green, or a trusted in-thread reply opens with a disposition (`Implemented in <sha>`, `Deferred to #<pr> …`, `Declined — <reason>`).',
-    '',
-  ];
-  if (mainRed.length) lines.push('### Default branch head is red', '', ...mainRed.map((c) => `- ${c.name} (${c.result}) ${c.url || ''}`), '');
-  if (items.length) {
+  const lines = ['Maintained by `.github/workflows/pr-closeout-monitor.yml`. Clear an item with a merged follow-up PR that links it, a green re-run, or a trusted disposition reply.', ''];
+  for (const n of notes) lines.push(`> ${n}`);
+  if (notes.length) lines.push('');
+  if (!items.length) lines.push('All merged and closed PRs in scope are clear.');
+  else {
     const overdue = items.filter((i) => i.overdue).length;
-    lines.push(`### Outstanding: ${items.length} item(s) on ${groups.size} PR(s), ${overdue} overdue without follow-up`, '',
-      '| PR | Red checks on merged head | Late reviews | Follow-up |', '|---|---|---|---|');
-    const rows = [...groups.entries()].map(([pr, list]) => {
-      const red = list.find((i) => i.kind === 'red-merge');
-      const late = list.filter((i) => i.kind === 'late-review');
-      const fu = [...new Set(list.filter((i) => i.followUp).map((i) => `#${i.followUp.by} ${i.followUp.state}`))].join(', ');
+    lines.push(`**${items.length}** item(s) on **${groups.size}** PR(s); **${overdue}** overdue without follow-up.`, '',
+      '| PR | Red checks | Late reviews | Follow-up |', '|---|---|---|---|');
+    const rows = [...groups.entries()].sort((a, b) => b[0] - a[0]).map(([pr, list]) => {
+      const red = list.find((i) => i.kind === 'red');
+      const late = list.filter((i) => i.kind === 'late');
+      const total = late.reduce((s, i) => s + (i.count || 1), 0);
       const links = late.slice(0, 3).map((i, k) => `[${k + 1}](${i.url})`).join(' ');
-      return `| #${pr} | ${red ? esc(red.detail) : ''} | ${late.length ? `${late.length}: ${esc(late[0].author)} ${links}${late.length > 3 ? ' …' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : 'in grace')} |`;
+      const fu = [...new Set(list.filter((i) => i.followUp).map((i) => `#${i.followUp.by} ${i.followUp.state}`))].join(', ');
+      return `| [#${pr}](${prUrl(pr)}) | ${red ? esc(red.detail, 160) : ''} | ${late.length ? `${total} (${esc(late[0].author, 30)}) ${links}${late.length > 3 ? ' …' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : 'in grace')} |`;
     });
-    lines.push(...rows.slice(0, 300));
-    if (rows.length > 300) lines.push('', `…and ${rows.length - 300} more PRs (see run log).`);
-  } else lines.push('All merged and closed PRs in scope are clear.');
-  const state = Buffer.from(JSON.stringify(items.map((i) => i.key))).toString('base64');
-  lines.push('', `<!-- closeout-state:${state} -->`);
+    lines.push(...rows.slice(0, 250));
+    if (rows.length > 250) lines.push('', `…and ${rows.length - 250} more PRs (see the run summary).`);
+  }
+  lines.push('', `<!-- closeout-state:v2:${encodeState(items)} -->`);
   return lines.join('\n');
 }
 
-export function carriedState(body) {
-  const keys = JSON.parse(Buffer.from(body?.match(STATE_RE)?.[1] || 'W10=', 'base64').toString());
-  return { keys: new Set(keys.map(String)), prs: [...new Set(keys.map((k) => Number(String(k).split(':')[1] ?? k)).filter(Boolean))] };
+/** Merge re-evaluated PRs into the carried state; PRs not re-checked keep their items. */
+export function mergeState(prior, fresh, checkedPrs) {
+  const keep = prior.filter((i) => !checkedPrs.has(i.pr));
+  return [...keep, ...fresh].sort((a, b) => b.pr - a.pr || String(a.at).localeCompare(String(b.at)));
+}
+
+export function referencedPrs(text) {
+  const out = new Set();
+  for (const m of String(text || '').matchAll(/(?:^|[^\w/&])#(\d+)\b|\/pull\/(\d+)\b/g)) out.add(Number(m[1] || m[2]));
+  return out;
 }
 
 // ---------- GitHub I/O ----------
+
+let budget = Infinity;
 
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`https://api.github.com${path}`, {
@@ -199,102 +281,130 @@ async function api(path, { method = 'GET', body } = {}) {
   return res.status === 204 ? null : res.json();
 }
 
-const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){
- number title url state merged mergedAt closedAt
- commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{__typename
-  ... on CheckRun{name status conclusion startedAt detailsUrl checkSuite{app{slug}}}
-  ... on StatusContext{context state targetUrl createdAt}}}}}}}
- reviewThreads(first:100){nodes{isResolved comments(first:40){nodes{databaseId author{login} body createdAt url}}}}
- reviews(last:40){nodes{databaseId author{login} state body submittedAt url}}
- timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:60){nodes{... on CrossReferencedEvent{source{
-  ... on PullRequest{number url state merged createdAt body}}}}}}}}`;
-
-async function fetchPr(cfg, n) {
-  const res = await api('/graphql', { method: 'POST', body: { query: PR_QUERY, variables: { owner: cfg.owner, name: cfg.repo, n } } });
-  if (res.errors) throw new Error(`PR #${n}: ${JSON.stringify(res.errors).slice(0, 300)}`);
-  return res.data.repository.pullRequest;
+async function graphql(query, variables) {
+  const res = await api('/graphql', { method: 'POST', body: { query, variables } });
+  if (res.errors) throw new Error(JSON.stringify(res.errors).slice(0, 300));
+  if (res.data?.rateLimit) budget = res.data.rateLimit.remaining;
+  return res.data;
 }
 
-async function allRuns(cfg, sha) {
+const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
+ repository(owner:$owner,name:$name){pullRequest(number:$n){
+ number title body url state merged mergedAt closedAt headRefOid mergeCommit{oid}
+ reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{comments(first:100){pageInfo{hasNextPage}
+  nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId}}}}}
+ reviews(last:100){nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
+ comments(last:100){nodes{author{__typename login} authorAssociation body createdAt}}
+ timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{
+  ... on PullRequest{number url title state merged mergedAt body}}}}}}}}`;
+
+const COMMIT_FIELDS = `oid status{contexts{context state targetUrl createdAt}}
+ checkSuites(first:60){pageInfo{hasNextPage} nodes{app{slug} workflowRun{event workflow{name}}
+  checkRuns(first:40,filterBy:{checkType:ALL}){pageInfo{hasNextPage} nodes{name status conclusion startedAt detailsUrl}}}}`;
+const CHECKS_QUERY = `query($owner:String!,$name:String!,$head:GitObjectID!,$merge:GitObjectID!){rateLimit{remaining}
+ repository(owner:$owner,name:$name){head:object(oid:$head){... on Commit{${COMMIT_FIELDS}}}
+ merge:object(oid:$merge){... on Commit{${COMMIT_FIELDS}}}}}`;
+
+async function fetchPr(cfg, n, warn) {
+  let pr = null, after = null;
+  do {
+    const data = await graphql(PR_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
+    const page = data.repository.pullRequest;
+    if (!page) return null;
+    if (!pr) pr = page;
+    else pr.reviewThreads.nodes.push(...page.reviewThreads.nodes);
+    after = page.reviewThreads.pageInfo.hasNextPage ? page.reviewThreads.pageInfo.endCursor : null;
+  } while (after);
+  if (pr.reviewThreads.nodes.some((t) => t.comments.pageInfo.hasNextPage)) warn(`#${n}: a review thread has over 100 comments; later ones were not read`);
+  return pr;
+}
+
+async function fetchChecks(cfg, pr, warn) {
+  const data = await graphql(CHECKS_QUERY, { owner: cfg.owner, name: cfg.repo, head: pr.headRefOid, merge: pr.mergeCommit?.oid || pr.headRefOid });
+  const { head, merge } = data.repository;
+  for (const c of [head, merge]) {
+    if (c?.checkSuites?.pageInfo?.hasNextPage || c?.checkSuites?.nodes?.some((s) => s.checkRuns.pageInfo.hasNextPage)) {
+      warn(`#${pr.number}: over 60 check suites or 40 runs per suite on ${c.oid.slice(0, 7)}; later ones were not read`);
+    }
+  }
+  return { head, merge };
+}
+
+async function closedPrsSince(cfg, sinceIso) {
   const out = [];
-  for (let page = 1; page <= 5; page += 1) {
-    const res = await api(`/repos/${cfg.owner}/${cfg.repo}/commits/${sha}/check-runs?filter=all&per_page=100&page=${page}`);
-    out.push(...res.check_runs.map((c) => ({ __typename: 'CheckRun', name: c.name, status: c.status.toUpperCase(),
-      conclusion: String(c.conclusion || '').toUpperCase(), startedAt: c.started_at, detailsUrl: c.html_url,
-      checkSuite: { app: { slug: c.app?.slug } } })));
-    if (res.check_runs.length < 100) break;
+  for (let page = 1; page <= 50; page += 1) {
+    const prs = await api(`/repos/${cfg.owner}/${cfg.repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+    out.push(...prs.filter((p) => p.updated_at >= sinceIso));
+    if (prs.length < 100 || prs.at(-1).updated_at < sinceIso) break;
   }
   return out;
 }
 
-async function candidatePrs(cfg, carried) {
-  const set = new Set(carried);
-  if (cfg.prNumber) { set.add(cfg.prNumber); return [...set]; }
-  const cutoff = new Date(Date.now() - cfg.lookbackDays * 86400e3).toISOString();
-  for (let page = 1; page <= 30; page += 1) {
-    const prs = await api(`/repos/${cfg.owner}/${cfg.repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
-    for (const p of prs) if (p.updated_at >= cutoff) set.add(p.number);
-    if (prs.length < 100 || prs.at(-1).updated_at < cutoff) break;
-  }
-  return [...set];
-}
-
-async function mainRedChecks(cfg) {
-  const repo = await api(`/repos/${cfg.owner}/${cfg.repo}`);
-  const runs = await api(`/repos/${cfg.owner}/${cfg.repo}/commits/${repo.default_branch}/check-runs?filter=latest&per_page=100`);
-  const contexts = runs.check_runs.map((c) => ({ __typename: 'CheckRun', name: c.name, status: c.status.toUpperCase(),
-    conclusion: String(c.conclusion || '').toUpperCase(), startedAt: c.started_at, detailsUrl: c.html_url, checkSuite: { app: { slug: c.app?.slug } } }));
-  return redChecks(contexts, cfg.ignoredChecks).filter((c) => !['queued', 'in_progress', 'waiting', 'pending', 'requested'].includes(c.result));
-}
-
 async function findIssue(cfg) {
-  const issues = await api(`/repos/${cfg.owner}/${cfg.repo}/issues?labels=${LABEL}&state=all&per_page=10&sort=created&direction=desc`);
-  return issues.find((i) => !i.pull_request) || null;
+  const issues = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const batch = await api(`/repos/${cfg.owner}/${cfg.repo}/issues?labels=${LABEL}&state=all&per_page=100&page=${page}&sort=created&direction=asc`);
+    issues.push(...batch.filter((i) => !i.pull_request));
+    if (batch.length < 100) break;
+  }
+  return issues.find((i) => i.state === 'open') || issues.at(-1) || null;
 }
 
 async function main() {
   const cfg = config();
+  const problems = [];
+  const warn = (m) => { problems.push(m); console.log(`::warning::${m}`); };
   const issue = await findIssue(cfg);
-  const prior = carriedState(issue?.body);
-  const carried = prior.prs;
-  const numbers = await candidatePrs(cfg, carried);
-  console.log(`Auditing ${numbers.length} closed PR(s) (lookback ${cfg.lookbackDays}d, carried ${carried.length}).`);
+  const prior = decodeState(issue?.body);
 
-  const items = [];
-  for (const n of numbers) {
+  let queue;
+  if (cfg.prNumber) queue = [cfg.prNumber];
+  else {
+    const since = new Date(Date.now() - cfg.lookbackHours * 3600e3).toISOString();
+    const set = new Set((await closedPrsSince(cfg, since)).map((p) => p.number));
+    if (cfg.refreshCarried) for (const i of prior) set.add(i.pr);
+    queue = [...set];
+  }
+  const seen = new Set(queue);
+  const checkSince = new Date(Date.now() - Math.max(cfg.lookbackHours, 48) * 3600e3).toISOString();
+  console.log(`Auditing ${queue.length} closed PR(s); ${prior.length} carried item(s).`);
+
+  const checked = new Set();
+  const fresh = [];
+  for (let k = 0; k < queue.length; k += 1) {
+    const n = queue[k];
+    if (budget < BUDGET_FLOOR) { console.log(`::notice::GraphQL budget low (${budget}); ${queue.length - k} PR(s) left for the next run.`); break; }
     try {
-      const pr = await fetchPr(cfg, n);
-      if (!pr || pr.state === 'OPEN') continue;
-      if (pr.merged) {
-        const rollup = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes || [];
-        // The rollup is a cheap filter; confirm against every run with merge-time ordering.
-        if (redChecks(rollup, cfg.ignoredChecks).length) {
-          const statuses = rollup.filter((c) => c.__typename === 'StatusContext');
-          pr.allRuns = [...(await allRuns(cfg, pr.commits.nodes[0].commit.oid)), ...statuses];
-        }
+      const pr = await fetchPr(cfg, n, warn);
+      if (!pr || pr.state === 'OPEN') { checked.add(n); continue; }
+      // A single closed PR also re-checks the PRs it references (it may be their follow-up).
+      if (n === cfg.prNumber) {
+        for (const ref of referencedPrs(`${pr.title}\n${pr.body || ''}`)) if (!seen.has(ref)) { seen.add(ref); queue.push(ref); }
       }
-      items.push(...evaluatePr(pr, cfg));
+      const priorRed = prior.some((i) => i.pr === n && i.kind === 'red');
+      const wantChecks = pr.merged && (pr.mergedAt >= checkSince || priorRed || cfg.refreshCarried || n === cfg.prNumber);
+      const checks = wantChecks ? await fetchChecks(cfg, pr, warn) : null;
+      const items = evaluatePr(pr, cfg, checks);
+      // Without a check fetch, a carried red item for this PR stays as it was.
+      if (!checks) items.push(...prior.filter((i) => i.pr === n && i.kind === 'red'));
+      fresh.push(...items);
+      checked.add(n);
     } catch (err) {
-      console.log(`::warning::${err.message}`);
-      if (carried.includes(n)) items.push({ key: `err:${n}`, kind: 'unreadable', pr: n, url: `https://github.com/${cfg.owner}/${cfg.repo}/pull/${n}`, detail: 'could not re-check this run', at: new Date().toISOString(), followUp: { state: 'retrying', by: n } });
+      warn(`#${n}: ${err.message}`);
     }
   }
-  items.sort((a, b) => b.pr - a.pr || String(a.at).localeCompare(String(b.at)));
-  const mainRed = await mainRedChecks(cfg).catch((e) => { console.log(`::warning::${e.message}`); return []; });
 
-  const runUrl = process.env.GITHUB_RUN_ID
-    ? `${process.env.GITHUB_SERVER_URL}/${cfg.owner}/${cfg.repo}/actions/runs/${process.env.GITHUB_RUN_ID}` : '';
-  const body = renderIssue(items, mainRed, cfg, runUrl);
-  const overdue = items.filter((i) => i.overdue);
-  const fresh = overdue.filter((i) => !prior.keys.has(i.key));
-  for (const i of items) console.log(`${i.overdue ? '::error::' : ''}#${i.pr} ${i.kind}: ${i.detail} ${i.url} follow-up=${i.followUp ? `#${i.followUp.by} ${i.followUp.state}` : 'none'}`);
-  for (const c of mainRed) console.log(`::error::default branch head: ${c.name} ${c.result} ${c.url || ''}`);
+  const priorOverdue = new Set(prior.filter((i) => i.overdue).map((i) => i.key));
+  const items = markOverdue(mergeState(prior, fresh, checked), cfg);
+  const newlyOverdue = items.filter((i) => i.overdue && !priorOverdue.has(i.key));
+  const notes = problems.length ? [`Last run could not read everything (${problems.length} problem(s)); unread PRs keep their previous items.`] : [];
+  const body = renderIssue(items, cfg, notes);
 
-  const summary = process.env.GITHUB_STEP_SUMMARY;
-  if (summary) (await import('node:fs')).appendFileSync(summary, `${body}\n`);
+  for (const i of items) console.log(`${i.overdue ? '::error::' : ''}#${i.pr} ${i.kind}: ${i.detail} ${i.url || ''} follow-up=${i.followUp ? `#${i.followUp.by} ${i.followUp.state}` : 'none'}`);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body.replace(STATE_RE, '')}\n`);
 
   if (!cfg.dryRun) {
-    const dirty = items.length > 0 || mainRed.length > 0;
+    const dirty = items.length > 0;
     if (issue) {
       const state = dirty ? 'open' : 'closed';
       if (issue.body !== body || issue.state !== state) {
@@ -306,10 +416,8 @@ async function main() {
     }
   }
 
-  console.log(`Outstanding ${items.length}, overdue without follow-up ${overdue.length} (new this run ${fresh.length}), default-branch red ${mainRed.length}.`);
-  // Fail on newly overdue items or a red default branch; known items stay tracked in the issue
-  // without turning every scheduled run red.
-  if (!cfg.dryRun && (fresh.length || mainRed.length)) process.exitCode = 1;
+  console.log(`Outstanding ${items.length}; overdue ${items.filter((i) => i.overdue).length} (newly ${newlyOverdue.length}); read problems ${problems.length}.`);
+  if (!cfg.dryRun && (newlyOverdue.length || problems.length)) process.exitCode = 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

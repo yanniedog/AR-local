@@ -1,13 +1,14 @@
 name: pr-closeout-monitor
 
-# Audits merged and closed PRs for red or unfinished checks on the merged head
-# and for review feedback that arrived after the PR closed. Outstanding items
+# Audits merged and closed PRs for red or unfinished checks (merged head and
+# merge commit) and review feedback that arrived after close. Outstanding items
 # live in one issue labelled `pr-closeout-monitor` until a merged follow-up PR
-# links them (or a trusted in-thread disposition is recorded). The job fails
-# when an item becomes overdue with no follow-up, or the default branch head is red.
+# links them, the checks re-run green, or a trusted disposition is recorded.
+# The run fails when an item first becomes overdue or the audit is incomplete.
 #
-# Security: pull_request_target only checks out the default branch; PR code is
-# never fetched or run. pull_request runs the PR's copy read-only as a dry run.
+# Security: the privileged `monitor` job never runs PR code. It only runs on
+# schedule, dispatch and pull_request_target, and checks out the default
+# branch. PRs that change the monitor get a read-only `dry-run` job instead.
 on:
   pull_request_target:
     types: [closed]
@@ -17,30 +18,34 @@ on:
       - scripts/pr-closeout-monitor.test.mjs
       - .github/workflows/pr-closeout-monitor.yml
   schedule:
-    - cron: '13,43 * * * *'   # incremental: closed PRs updated in the last 2 days
-    - cron: '41 19 * * *'     # daily sweep (~06:41 Hobart): last 45 days
+    - cron: '13 * * * *'    # hourly: closed PRs with activity in the last 3 hours
+    - cron: '41 19 * * *'   # daily (~06:41 Hobart): 30-day window plus every tracked PR
   workflow_dispatch:
     inputs:
       lookback_days:
         type: string
-        description: Days of closed-PR activity to audit
-        default: '45'
+        description: Days of closed-PR activity to audit (also re-checks every tracked PR)
+        default: '30'
       pr_number:
         type: string
-        description: Audit one PR only (blank for lookback window)
+        description: Audit one closed PR and the PRs it references (blank for the window)
 
 permissions:
   contents: read
 
-concurrency:
-  group: pr-closeout-monitor-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
-  cancel-in-progress: false
+env:
+  # Advisory reviewers and bookkeeping jobs (workflow names, job names or "workflow/job"); never product or required gates.
+  IGNORE_CHECKS: 'Automated Gemini Code Review,pr-bot-spreadsheet,pr-bot-presence-gate,pr-coderabbit-rate-limit-retry,pr-review-events,pr-bot-feedback-check/discover'
 
 jobs:
   monitor:
     name: PR closeout monitor
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    concurrency:
+      group: pr-closeout-monitor
+      cancel-in-progress: false
     permissions:
       contents: read
       checks: read
@@ -50,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: scripts
       - name: Unit tests
@@ -58,12 +63,43 @@ jobs:
       - name: Audit closed PRs
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          LOOKBACK_DAYS: ${{ inputs.lookback_days || (github.event.schedule == '41 19 * * *' && '45') || '2' }}
-          PR_NUMBER: ${{ inputs.pr_number || (github.event_name == 'pull_request_target' && github.event.pull_request.number) || '' }}
-          DRY_RUN: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
-          GRACE_HOURS: '1'
-          # Advisory reviewers and bookkeeping jobs; never product or required gates.
-          IGNORE_CHECKS: 'sync-matrix,review,bot-presence-gate,discover'
+          SCHEDULE: ${{ github.event.schedule }}
+          LOOKBACK_DAYS: ${{ inputs.lookback_days }}
+          PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number }}
           IGNORE_CHECKS_EXTRA: ${{ vars.PR_CLOSEOUT_IGNORE_CHECKS }}
           TRUSTED_LOGINS: ${{ vars.PR_CLOSEOUT_TRUSTED_LOGINS }}
+        run: |
+          if [ "$SCHEDULE" = '41 19 * * *' ]; then export LOOKBACK_HOURS=720 REFRESH_CARRIED=true
+          elif [ -n "$LOOKBACK_DAYS" ] && [ -z "$PR_NUMBER" ]; then
+            case "$LOOKBACK_DAYS" in (*[!0-9]*|'') echo "::error::lookback_days must be a whole number"; exit 1;; esac
+            export LOOKBACK_HOURS=$((LOOKBACK_DAYS * 24)) REFRESH_CARRIED=true
+          fi
+          node scripts/pr-closeout-monitor.mjs
+
+  dry-run:
+    name: PR closeout monitor (dry run)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: pr-closeout-monitor-dry-run-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Unit tests
+        run: node --test scripts/pr-closeout-monitor.test.mjs
+      - name: Audit closed PRs (report only)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LOOKBACK_HOURS: '48'
+          DRY_RUN: 'true'
         run: node scripts/pr-closeout-monitor.mjs
