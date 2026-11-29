@@ -178,7 +178,9 @@ export function evaluatePr(pr, cfg, checks = null) {
   const refs = followUps(pr);
   const followUpFor = (needles, after) => {
     const hits = refs.filter((s) => needles.some((n) => mentions(`${s.title || ''}\n${s.body || ''}`, n)));
-    const merged = hits.find((s) => s.merged && s.mergedAt > after);
+    // A repair counts only once it reaches the audited PR's base or the default branch.
+    const lands = (s) => !s.baseRefName || [pr.baseRefName, s.repository?.defaultBranchRef?.name].includes(s.baseRefName);
+    const merged = hits.find((s) => s.merged && s.mergedAt > after && lands(s));
     if (merged) return { state: 'addressed', by: merged.number };
     const open = hits.find((s) => s.state === 'OPEN');
     return open ? { state: 'in-progress', by: open.number } : null;
@@ -354,19 +356,19 @@ async function graphql(query, variables) {
 
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
  repository(owner:$owner,name:$name){pullRequest(number:$n){
- number title body url state merged mergedAt closedAt headRefOid mergeCommit{oid}
+ number title body url state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
  reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:100){pageInfo{hasNextPage}
   nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId}}}}}
  reviews(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
  comments(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
  timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){pageInfo{hasPreviousPage startCursor} nodes{... on CrossReferencedEvent{source{
-  ... on PullRequest{number url title state merged mergedAt body repository{nameWithOwner}}}}}}}}}`;
+  ... on PullRequest{number url title state merged mergedAt body baseRefName repository{nameWithOwner defaultBranchRef{name}}}}}}}}}}`;
 
 // Older pages of the PR-level connections (each fetched only when a PR has over 100 entries).
 const PAGE_FIELDS = {
   reviews: 'databaseId author{__typename login} authorAssociation state body submittedAt url',
   comments: 'databaseId url author{__typename login} authorAssociation body createdAt',
-  timelineItems: '... on CrossReferencedEvent{source{... on PullRequest{number url title state merged mergedAt body repository{nameWithOwner}}}}',
+  timelineItems: '... on CrossReferencedEvent{source{... on PullRequest{number url title state merged mergedAt body baseRefName repository{nameWithOwner defaultBranchRef{name}}}}}',
 };
 const pageQuery = (conn) => `query($owner:String!,$name:String!,$n:Int!,$before:String){rateLimit{remaining}
  repository(owner:$owner,name:$name){pullRequest(number:$n){${conn}(last:100,before:$before${conn === 'timelineItems' ? ',itemTypes:[CROSS_REFERENCED_EVENT]' : ''}){

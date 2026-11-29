@@ -24,9 +24,9 @@ const basePr = (over = {}) => ({
 });
 const thread = (...comments) => ({ reviewThreads: { nodes: [{ isResolved: true, comments: { nodes: comments } }] } });
 const openThread = (...comments) => ({ reviewThreads: { nodes: [{ isResolved: false, comments: { nodes: comments } }] } });
-const followUp = (number, body, { merged = false, mergedAt = '2026-11-29T06:00:00Z', title = '', repo = 'owner/repo' } = {}) =>
+const followUp = (number, body, { merged = false, mergedAt = '2026-11-29T06:00:00Z', title = '', repo = 'owner/repo', base = 'main' } = {}) =>
   ({ source: { number, url: `https://github.com/${repo}/pull/${number}`, title, state: merged ? 'MERGED' : 'OPEN', merged,
-    mergedAt: merged ? mergedAt : null, body, repository: { nameWithOwner: repo } } });
+    mergedAt: merged ? mergedAt : null, body, baseRefName: base, repository: { nameWithOwner: repo, defaultBranchRef: { name: 'main' } } } });
 const greenChecks = { head: commit('h', suite('app-ci', [run('mobile-ci', 'SUCCESS')])), merge: commit('m', suite('app-ci', [run('mobile-ci', 'SUCCESS')], { event: 'push' })) };
 
 test('config validates manual inputs', () => {
@@ -132,6 +132,8 @@ test('late review: merged follow-up must link the comment and merge after it', (
   const fork = basePr({ ...thread(late), timelineItems: { nodes: [followUp(99, 'Fixes https://github.com/owner/repo/pull/7#discussion_r100', { merged: true, repo: 'someone/fork' })] } });
   const [forkItem] = evaluatePr(fork, cfg);
   assert.equal(forkItem.followUp, null, 'a PR merged in another repository or fork never addresses an item');
+  const topic = basePr({ ...thread(late), timelineItems: { nodes: [followUp(9, 'Fixes #discussion_r99', { merged: true, base: 'experiment' })] } });
+  assert.equal(evaluatePr(topic, cfg)[0].followUp, null, 'a follow-up merged into another branch does not address an item');
 });
 
 test('noise filtering is limited to short bot notices and acknowledgements', () => {
