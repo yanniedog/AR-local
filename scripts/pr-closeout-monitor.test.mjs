@@ -60,6 +60,10 @@ test('checks: queued rerun is the newest run; red labelled at or after merge; gr
   assert.deepEqual(judge(run('ci', 'FAILURE', '2026-11-29T01:50:00Z')), ['wf / ci:failure:at merge']);
   assert.deepEqual(judge(run('ci', 'FAILURE', '2026-11-29T01:50:00Z'), run('ci', 'SUCCESS', '2026-11-29T03:00:00Z')), []);
   assert.deepEqual(judge(run('ci', 'SUCCESS', '2026-11-29T01:30:00Z'), run('ci', 'CANCELLED', '2026-11-29T01:40:00Z')), ['wf / ci:cancelled:at merge']);
+  assert.deepEqual(judge({ ...run('ci', 'CANCELLED', null), databaseId: 1 }, { ...run('ci', 'SUCCESS', '2026-11-29T03:00:00Z'), databaseId: 2 }), [],
+    'a never-started cancelled run is older than its later green rerun');
+  assert.deepEqual(judge({ ...run('ci', 'SUCCESS', '2026-11-29T01:00:00Z'), databaseId: 1 }, { ...run('ci', null, null, 'QUEUED'), databaseId: 2 }),
+    ['wf / ci:queued:after merge']);
 });
 
 test('red merge commit: only push runs on the merge commit count', () => {
@@ -114,6 +118,12 @@ test('late review: merged follow-up must link the comment and merge after it', (
   assert.equal(evaluatePr(linked({ merged: false }), cfg)[0].followUp.state, 'in-progress', 'an already-open follow-up counts once it merges');
   assert.equal(evaluatePr(basePr({ ...thread(late), timelineItems: { nodes: [followUp(9, 'Follow-up to #7', { merged: true })] } }), cfg).length, 1,
     'a PR number alone does not address a specific comment');
+  const second = comment(105, 'chatgpt-codex-connector', '2026-11-29T03:10:00Z', 'Also: the retry path leaks the handle');
+  const partial = basePr({ ...thread(comment(99, user('owner'), '2026-11-29T01:00:00Z', 'context'), late, second),
+    timelineItems: { nodes: [followUp(9, 'Fixes #discussion_r100', { merged: true })] } });
+  assert.equal(evaluatePr(partial, cfg)[0].key, 'late:7:105', 'a follow-up linking one finding leaves the other outstanding');
+  const whole = { ...partial, timelineItems: { nodes: [followUp(9, 'Fixes #discussion_r99', { merged: true })] } };
+  assert.deepEqual(evaluatePr(whole, cfg), [], 'a follow-up linking the thread root covers the thread');
   const fork = basePr({ ...thread(late), timelineItems: { nodes: [followUp(99, 'Fixes https://github.com/owner/repo/pull/7#discussion_r100', { merged: true, repo: 'someone/fork' })] } });
   const [forkItem] = evaluatePr(fork, cfg);
   assert.equal(forkItem.followUp, null, 'a PR merged in another repository or fork never addresses an item');
@@ -153,6 +163,9 @@ test('late PR conversation comments: humans and Gemini workflow reviews are find
   assert.equal(evaluatePr(pr([pc(2, bot('github-actions'), '<!-- gemini-code-review -->\nThe cache key ignores the locale')]), cfg)[0].key, 'comment:7:2');
   assert.deepEqual(evaluatePr(pr([pc(3, bot('github-actions'), 'Deploy preview ready')]), cfg), []);
   assert.deepEqual(evaluatePr(pr([pc(4, bot('coderabbitai'), 'Walkthrough of the changes in this PR and a long summary')]), cfg), [], 'bot summaries are not findings');
+  for (const ack of ['Thanks!', 'LGTM 🎉', '👍', 'looks good to me.']) assert.deepEqual(evaluatePr(pr([pc(6, user('alice'), ack)]), cfg), [], ack);
+  assert.equal(evaluatePr(pr([pc(8, user('alice'), 'Thanks, but the Windows build is still broken')]), cfg)[0].key, 'comment:7:8',
+    'an acknowledgement prefix does not hide a substantive human finding');
   const disposed = [pc(1, user('alice'), 'This breaks the Windows build path handling'),
     { ...pc(5, user('owner'), 'Declined — issuecomment-1 Windows is unsupported', 'OWNER'), createdAt: '2026-11-29T04:00:00Z' }];
   assert.deepEqual(evaluatePr(pr(disposed), cfg), []);

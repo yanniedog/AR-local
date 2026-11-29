@@ -38,6 +38,8 @@ const DISPOSITION_RE = /^\s*(?:\*\*)?(implemented|fixed|addressed|resolved|decli
 // Bot service notices and acknowledgements; only applied to short bot comments.
 const NOISE_RE = /rate.?limit|quota|usage limit|review (?:was )?skipped|reviews? paused|out of credits|actionable comments posted: 0|no actionable comments|didn'?t find any (?:major )?issues|no issues found|looks? great|lgtm|useful\? react|^(?:thanks|thank you|ok|okay|done|noted|great|nice)\b|^[\p{Extended_Pictographic}\s!.]+$/iu;
 const NOISE_MAX = 400;
+// Acknowledgement-only replies from anyone, humans included.
+const ACK_RE = /^(?:thanks|thank you|thx|ty|lgtm|looks good(?: to me)?|nice|great|cool|ok|okay|done|noted|merged|\+1|[\p{Extended_Pictographic}])(?:[\s!.,]|[\p{Extended_Pictographic}])*$/iu;
 const BUILTIN_IGNORED = ['pr-closeout-monitor'];
 const BUDGET_FLOOR = 150;
 
@@ -80,6 +82,7 @@ const isDisposition = (node, cfg) => isTrusted(node, cfg) && DISPOSITION_RE.test
 export function isNoise(node) {
   const text = plain(node.body);
   if (!text) return true;
+  if (text.length <= 60 && ACK_RE.test(text)) return true;
   return isBot(node.author) && text.length <= NOISE_MAX && NOISE_RE.test(text);
 }
 
@@ -91,8 +94,10 @@ export function mentions(text, needle) {
 
 const okRun = (c) => c.status === 'COMPLETED' && OK_CONCLUSIONS.has(c.conclusion);
 const resultOf = (c) => (c.status !== 'COMPLETED' ? c.status : String(c.conclusion)).toLowerCase();
-// A queued rerun has no start time yet; it is the newest run of its check.
-const order = (c) => c.startedAt || '9999';
+// Newest run: check-run ids are monotonic, so a never-started run sorts correctly;
+// without ids, a run with no start time yet (queued) is treated as newest.
+const newer = (a, b) => (a.databaseId != null && b.databaseId != null ? a.databaseId - b.databaseId
+  : String(a.startedAt || '9999').localeCompare(String(b.startedAt || '9999')));
 
 /**
  * Flatten a commit's check suites and statuses into runs tagged with workflow
@@ -129,7 +134,7 @@ export function redChecks(runs, ignored, mergedAt = null) {
   }
   const red = [];
   for (const list of byKey.values()) {
-    list.sort((a, b) => order(a).localeCompare(order(b)));
+    list.sort(newer);
     const last = list.at(-1);
     if (okRun(last)) continue;
     const atMerge = mergedAt ? list.filter((r) => r.startedAt && r.startedAt <= mergedAt).at(-1) : null;
@@ -185,18 +190,21 @@ export function evaluatePr(pr, cfg, checks = null) {
     const lastDisposition = comments.filter((c) => isDisposition(c, cfg)).at(-1);
     const late = comments.filter((c) => c.createdAt > closedAt && isFinding(c, cfg));
     const open = late.filter((c) => !(lastDisposition && c.createdAt < lastDisposition.createdAt));
-    const first = open[0] || late[0];
-    if (!first) continue;
+    if (!late.length) continue;
     let f;
     if (!open.length) {
       // Disposed; the ship bar also requires the thread to be resolved.
       if (thread.isResolved) continue;
       f = { state: 'unresolved', by: pr.number };
     } else {
-      const needles = [...new Set([comments[0], ...open].map((c) => `discussion_r${c.databaseId}`))];
-      f = followUpFor(needles, open.at(-1).createdAt);
-      if (f?.state === 'addressed') continue;
+      // A follow-up linking the thread root covers the thread; otherwise each finding needs its own link.
+      const root = `discussion_r${comments[0].databaseId}`;
+      const pendingFindings = open.filter((c) => followUpFor([root, `discussion_r${c.databaseId}`], c.createdAt)?.state !== 'addressed');
+      if (!pendingFindings.length) continue;
+      open.splice(0, open.length, ...pendingFindings);
+      f = pendingFindings.map((c) => followUpFor([root, `discussion_r${c.databaseId}`], c.createdAt)).find(Boolean) || null;
     }
+    const first = open[0] || late[0];
     items.push({ key: `late:${pr.number}:${first.databaseId}`, kind: 'late', pr: pr.number, at: first.createdAt,
       author: login(first.author), url: first.url, detail: plain(first.body).slice(0, 120), count: open.length || late.length, followUp: f });
   }
@@ -348,7 +356,7 @@ const pageQuery = (conn) => `query($owner:String!,$name:String!,$n:Int!,$before:
 
 const COMMIT_FIELDS = `oid status{contexts{context state targetUrl createdAt}}
  checkSuites(first:60){pageInfo{hasNextPage} nodes{app{slug} workflowRun{event workflow{name}}
-  checkRuns(first:40,filterBy:{checkType:ALL}){pageInfo{hasNextPage} nodes{name status conclusion startedAt detailsUrl}}}}`;
+  checkRuns(first:40,filterBy:{checkType:ALL}){pageInfo{hasNextPage} nodes{databaseId name status conclusion startedAt detailsUrl}}}}`;
 const CHECKS_QUERY = `query($owner:String!,$name:String!,$head:GitObjectID!,$merge:GitObjectID!){rateLimit{remaining}
  repository(owner:$owner,name:$name){head:object(oid:$head){... on Commit{${COMMIT_FIELDS}}}
  merge:object(oid:$merge){... on Commit{${COMMIT_FIELDS}}}}}`;
@@ -433,7 +441,7 @@ async function main() {
   for (let k = 0; k < queue.length; k += 1) {
     const n = queue[k];
     if (budget < BUDGET_FLOOR) {
-      pending = queue.slice(k);
+      pending.push(...queue.slice(k));
       warn(`GraphQL budget low (${budget}); ${pending.length} PR(s) queued for the next run`);
       break;
     }
@@ -454,6 +462,7 @@ async function main() {
       checked.add(n);
     } catch (err) {
       warn(`#${n}: ${err.message}`);
+      pending.push(n); // retried first next run; its previous items are kept meanwhile
     }
   }
 
