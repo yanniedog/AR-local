@@ -464,15 +464,6 @@
     return 'savings';
   }
 
-  function normalizeDepositRateType(raw) {
-    var t = lower(raw);
-    if (t.includes('bonus')) return 'bonus';
-    if (t.includes('introductory') || t.includes('intro')) return 'introductory';
-    if (t.includes('bundle') || t.includes('bundled')) return 'bundle';
-    if (t.includes('total')) return 'total';
-    return 'base';
-  }
-
   function paymentTextForTerm(value, duration) {
     var text = lower(value).replace(/\s+/g, ' ');
     var parts = /^(.*?) interest paid (.+)$/.exec(text);
@@ -485,6 +476,15 @@
       return 'interest paid ' + parts[2];
     }
     return lower(value);
+  }
+
+  function normalizeDepositRateType(raw) {
+    var t = lower(raw);
+    if (t.includes('bonus')) return 'bonus';
+    if (t.includes('introductory') || t.includes('intro')) return 'introductory';
+    if (t.includes('bundle') || t.includes('bundled')) return 'bundle';
+    if (t.includes('total')) return 'total';
+    return 'base';
   }
 
   function normalizeInterestPayment(item, termMonths) {
