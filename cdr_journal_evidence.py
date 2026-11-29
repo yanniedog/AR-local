@@ -17,6 +17,9 @@ from cdr_ingest_support import (
     pick_text,
 )
 from cdr_product_accounting import validate_product_accounting
+from cdr_product_classification import (
+    DATASET_CATEGORY_ALIASES, extract_cdr_product_category, has_notice_saver_evidence,
+)
 from cdr_raw_attempt_journal import RawAttemptJournal
 from ar_local_restore_io import checkpoint, optional_read_bytes
 
@@ -59,12 +62,17 @@ def journal_product_evidence(
             dataset = DATASET_TO_FOLDER.get(
                 infer_cdr_dataset(detail, allow_name_fallback=True) or ""
             ) if detail is not None else None
+            notice_name = ""
+            if (detail is not None and pick_text(detail, ["productId", "id"]) == product_id
+                    and has_notice_saver_evidence(detail)):
+                notice_name = pick_text(detail, ["name", "productName"])
             evidence[(provider, product_id)].append(
                 {
                     "body_sha256": digest,
                     "canonical_digest": canonical_digest,
                     "dataset": dataset or "",
                     "phase": phase,
+                    "notice_detail": notice_name,
                 }
             )
         if phase != "products_index":
@@ -86,10 +94,38 @@ def journal_product_evidence(
                         "canonical_digest": canonical_digest,
                         "dataset": dataset or "",
                         "phase": phase,
+                        "term_index_name": pick_text(item, ["name", "productName"]) if
+                            extract_cdr_product_category(item) in DATASET_CATEGORY_ALIASES["term_deposits"] else "",
                     }
                 )
     checkpoint()
     return evidence
+
+
+def _product_dataset_matches(product, records):
+    classified = [item for item in records if item["dataset"]]
+    expected = product["dataset"]
+    if {item["dataset"] for item in classified} == {expected}:
+        return True
+    # An index can legitimately retain the bank's TD category while its full
+    # detail identifies a variable notice saver. Require both views to identify
+    # this same product and reject competing details or other index categories.
+    indexes = [r for r in records if r["phase"] == "products_index"]
+    details = [r for r in records if r["phase"] != "products_index"]
+    names = {r.get("term_index_name", "") for r in indexes}
+    if len(names) != 1 or "" in names or not details:
+        return False
+    if any(r["dataset"] != "TD" for r in indexes) or any(
+        r["dataset"] != "Savings" or r.get("notice_detail") not in names for r in details
+    ):
+        return False
+    # Bind either disposition to the matching raw record that proves it:
+    # the provider's TD index for an unchanged TD claim, or the notice-saver
+    # detail for the corrected Savings claim.
+    required = indexes if expected == "TD" else details if expected == "Savings" else []
+    return bool(required) and any(
+        r["body_sha256"] in product["evidence_ids"] for r in required
+    )
 
 
 def _provider_directories(
@@ -188,8 +224,7 @@ def validate_journal_evidence(
             raise ValueError(
                 "product evidence does not resolve to its verified journal attempts"
             )
-        classifications = {item["dataset"] for item in records if item["dataset"]}
-        if classifications != {product["dataset"]}:
+        if not _product_dataset_matches(product, records):
             raise ValueError(
                 "product dataset does not match its verified journal evidence"
             )

@@ -7,19 +7,20 @@ import json
 from pathlib import Path
 import sqlite3
 
-from cdr_product_classification import excluded_category_tokens, has_savings_term_deposit_evidence
+from cdr_product_classification import excluded_category_tokens, has_notice_saver_evidence, has_savings_term_deposit_evidence
 from cdr_public_api_shims import connect_readonly as _connect_readonly
 
 
 def register_bank_category_filter(connection: sqlite3.Connection) -> None:
-    def source_term_deposit(details_json):
+    def evaluate(details_json, predicate):
         try:
             detail = json.loads(details_json or "null")
-            return int(isinstance(detail, dict) and has_savings_term_deposit_evidence(detail))
+            return int(isinstance(detail, dict) and predicate(detail))
         except (ValueError, TypeError):
             return 0
 
-    connection.create_function("cdr_source_term_deposit", 1, source_term_deposit, deterministic=True)
+    connection.create_function("cdr_source_term_deposit", 1, lambda raw: evaluate(raw, has_savings_term_deposit_evidence), deterministic=True)
+    connection.create_function("cdr_notice_saver", 1, lambda raw: evaluate(raw, has_notice_saver_evidence), deterministic=True)
 
 
 @contextmanager
@@ -37,10 +38,12 @@ def bank_section_rate_filter(run_date: str | None, section: str) -> tuple[str, l
     columns = "product_key" if run_date else "run_date, product_key"
     date_clause = "run_date = ? AND " if run_date else ""
     category_params = [run_date, section, *excluded] if run_date else [section, *excluded]
+    exception = {"TD": " AND cdr_source_term_deposit(details_json) = 0",
+                 "Savings": " AND cdr_notice_saver(details_json) = 0"}.get(section, "")
     category_sql = (f" AND {identity} NOT IN (SELECT {columns} FROM bank_products WHERE "
                     + date_clause + "dataset = ? AND product_key IS NOT NULL AND run_date IS NOT NULL AND "
                     "UPPER(COALESCE(category, '')) IN (" + ",".join("?" for _ in excluded) + ")"
-                    + (" AND cdr_source_term_deposit(details_json) = 0" if section == "TD" else "") + ")")
+                    + exception + ")")
     if section == "Mortgage":
         return " AND rate_family = ? AND COALESCE(rate_type, '') != ?" + category_sql, ["lending", "DISCOUNT", *category_params]
     return " AND rate_family = ?" + category_sql, ["deposit", *category_params]

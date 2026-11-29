@@ -59,6 +59,8 @@ def category_excludes_section(
     if dataset == "savings" and section == "TD" and row is not None:
         if is_savings_term_deposit_row(row):
             return False
+    if dataset == "term_deposits" and section == "Savings" and row is not None and is_notice_saver_row(row):
+        return False
     return dataset is not None and DATASET_TO_FOLDER[dataset] != section
 
 
@@ -210,6 +212,33 @@ def is_savings_term_deposit_row(row: Mapping[str, Any]) -> bool:
     )
 
 
+_NOTICE_SAVER_NAME = re.compile(
+    r"([1-9][0-9]*) day Notice Saver(?: \(Business\)| \(Trust\)| \(SMSF\))?", re.IGNORECASE,
+)
+
+
+def has_notice_saver_evidence(product: Mapping[str, Any]) -> bool:
+    """A notice period is a withdrawal condition, not a contractual fixed term."""
+    if extract_cdr_product_category(product) not in DATASET_CATEGORY_ALIASES["term_deposits"]:
+        return False
+    name = _NOTICE_SAVER_NAME.fullmatch(pick_text(product, ["name", "productName"]))
+    rates = as_array(product.get("depositRates"))
+    if not name or not rates or as_array(product.get("lendingRates")):
+        return False
+    notice = f"{name[1]} days notice period"
+    return all(is_record(rate) and rate.get("depositRateType") == "VARIABLE"
+               and rate.get("applicationType") == "PERIODIC" and not rate.get("additionalValue")
+               and pick_text(rate, ["additionalInfo"]).casefold() == notice for rate in rates)
+
+
+def is_notice_saver_row(row: Mapping[str, Any]) -> bool:
+    """Recheck flat fields available after full-product evidence assigned Savings."""
+    return bool(normalize_cdr_product_category(row.get("category")) in DATASET_CATEGORY_ALIASES["term_deposits"]
+                and _NOTICE_SAVER_NAME.fullmatch(pick_text(row, ["product_name"]))
+                and row.get("rate_family") == "deposit" and row.get("rate_type") == "VARIABLE"
+                and row.get("application_type") == "PERIODIC" and not row.get("term"))
+
+
 def infer_dataset_from_structured_signals(product: Mapping[str, Any]) -> Optional[str]:
     if has_mortgage_structured_signals(product):
         return "home_loans"
@@ -245,6 +274,8 @@ def infer_cdr_dataset(
     cat_ds = dataset_from_cdr_category(category)
     if cat_ds == "savings" and has_savings_term_deposit_evidence(product):
         return "term_deposits"
+    if cat_ds == "term_deposits" and has_notice_saver_evidence(product):
+        return "savings"
     if cat_ds:
         return cat_ds
     structured = infer_dataset_from_structured_signals(product)
