@@ -307,3 +307,16 @@ def test_bcu_six_monthly_text_and_frequency_identify_income_option():
             terms.add(rate["additionalValue"])
     assert terms == {"P12M", "P24M", "P36M"}
 
+
+
+def test_income_plus_monthly_description_matches_payment_frequency():
+    product = json.loads((FIXTURES / "amb-income-plus-cdr-20261129.json").read_bytes())["data"]
+    flat = {"product_name": product["name"], "description": product["description"]}
+    terms = {}
+    for rate in product["depositRates"]:
+        row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
+        assert row["interest_payment"] == "monthly"
+        assert "MONTHLY" in row["taxonomy_path"].split(".")
+        if rate["applicationType"] == "MATURITY":
+            terms[rate["additionalValue"]] = rate["rate"]
+    assert terms == {"P6M": "0.056", "P9M": "0.0525"}

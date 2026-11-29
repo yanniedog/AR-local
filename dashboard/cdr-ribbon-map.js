@@ -473,7 +473,7 @@
     return 'base';
   }
 
-  function normalizeInterestPayment(item, termMonths) {
+  function normalizeInterestPayment(item, termMonths, productDescription) {
     var appType = lower(item.applicationType);
     var frequency = String(item.applicationFrequency || '').trim().toUpperCase();
     var cadence = TD_PAYMENT_FREQUENCIES[frequency];
@@ -505,6 +505,8 @@
         unreviewedPaymentProse = true;
       }
     });
+    if (lower(productDescription) === 'make a regular income on your savings with interest paid monthly.' &&
+        cadence === 'monthly' && (appType === 'maturity' || appType === 'at_maturity')) named.add('monthly');
     if (unreviewedPaymentProse || named.size > 1) return 'unknown';
     var label = named.values().next().value;
     if (reviewedOverride) return label || 'unknown';
@@ -579,7 +581,7 @@
 
     var bounds = parseTierBounds(item);
     var paymentText = [item.applicationFrequency, item.additionalInfo, item.applicationType].join(' ');
-    var interestPayment = normalizeInterestPayment(item, termMonths);
+    var interestPayment = normalizeInterestPayment(item, termMonths, rateRow.description);
     var depositRateType = String(item.depositRateType || item.rateType || rateRow.rate_type || '').trim();
     var rateStructureText = [depositRateType, item.name || ''].filter(Boolean).join(' ');
     var depositKind = normalizeDepositRateType(depositRateType);
