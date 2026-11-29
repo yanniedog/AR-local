@@ -124,9 +124,10 @@ def review(store, proposal_id, *, status, reviewer, reviewer_kind, evidence_sha2
                 or proof['previous_review_id'] != expected_previous_review_id
                 or proof['source_sha256'] != job['source']['content_sha256']):
             raise ValueError('Structured review evidence binding differs')
-        if status == 'accepted' and (proof['basis'] != 'human_source_review' or proof['passed'] is not True
-                                     or not CHECKS <= set(proof['checks']) or value['unresolved']):
-            raise ValueError('Accepted structure requires human source review and complete source checks')
+        if status == 'accepted' and proof['basis'] != 'human_source_review':
+            raise ValueError('Accepted structure requires human source review')
+        if status == 'accepted' and (proof['passed'] is not True or not CHECKS <= set(proof['checks']) or value['unresolved']):
+            raise ValueError('Structured source checks or unresolved associations incomplete')
         fields = (proposal_id, expected_previous_review_id, status, reviewer, reviewer_kind, evidence_sha256, timestamp(reviewed_at))
         identity = digest(fields)
         store.db.execute('INSERT INTO structured_reviews (review_id,proposal_id,previous_review_id,status,actor,reviewer_kind,evidence_sha256,created_at) VALUES (?,?,?,?,?,?,?,?)', (identity, *fields))

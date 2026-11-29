@@ -151,6 +151,7 @@ def test_schema_validation_failure_is_blocked_without_publication(setup, monkeyp
     result = invoke(setup)
     assert result['result'] == 'BLOCKED' and result['reason'] == 'invalid_staging_schema'
     assert latest(setup)['status'] == 'blocked'
+    assert result['detail']
 
 
 def test_source_superseded_inside_save_is_not_overwritten_with_blocked(setup, monkeypatch):

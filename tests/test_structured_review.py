@@ -141,7 +141,7 @@ def test_closed_structure_negatives(structured, fault):
         value['unresolved'] = ['Ambiguous qualifier']; pid = propose(f['store'], value, actor='author')
         proof = f['store'].put_blob(canonical_json({'proposal_id': pid, 'candidate_id': value['candidate_id'],
             'source_sha256': byte_digest(f['raw']), 'previous_review_id': None, 'passed': True,
-            'checks': sorted(CHECKS), 'basis': 'technical_fixture_only'}).encode())
+            'checks': sorted(CHECKS), 'basis': 'human_source_review'}).encode())
         with pytest.raises(ValueError, match='unresolved'):
             review(f['store'], pid, status='accepted', reviewer='technical-independent', reviewer_kind='human',
                    evidence_sha256=proof, reviewed_at=NOW, expected_previous_review_id=None)
@@ -212,7 +212,7 @@ def test_report_filters_superseded_and_unselected_structure_before_validation(st
     pid = propose(f['store'], f['proposal'], actor='replacement-structure-author')
     proof = f['store'].put_blob(canonical_json({'proposal_id': pid, 'candidate_id': f['proposal']['candidate_id'],
         'source_sha256': byte_digest(f['raw']), 'previous_review_id': None, 'passed': True,
-        'checks': sorted(CHECKS), 'basis': 'technical_fixture_only'}).encode())
+        'checks': sorted(CHECKS), 'basis': 'human_source_review'}).encode())
     replacement_review = review(f['store'], pid, status='accepted', reviewer='technical-independent', reviewer_kind='human',
         evidence_sha256=proof, reviewed_at=NOW, expected_previous_review_id=None)
     _, replacements = staged_reviewed({**f, 'pid': pid, 'decide': lambda: replacement_review})

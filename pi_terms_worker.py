@@ -303,9 +303,10 @@ def process_job(queue: TermsQueue, job: dict, repo: Path, root: Path, auth_home:
                         reason = 'transport'
                     result = defer(queue, job, root, state, reason, auth_sha,
                                    reset_at=transport.get('reset_at'), codex_called=transport.get('codex_called'))
-    except (ValidationError, StagingValidationError):
+    except (ValidationError, StagingValidationError) as error:
         result = {'result': transition_owned(queue, job, 'blocked', reason='invalid_staging_schema'),
-                  'reason': 'invalid_staging_schema', 'job_id': job['job_id'], 'publication': 'NOT_ATTEMPTED'}
+                  'reason': 'invalid_staging_schema', 'detail': (str(error).splitlines() or [''])[0][:200],
+                  'job_id': job['job_id'], 'publication': 'NOT_ATTEMPTED'}
     except (OSError, ValueError, KeyError, RuntimeError):
         result = defer(queue, job, root, state, 'transport', auth_sha)
     write_receipt(operation / 'controller-result.json', result)
