@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app_payload_secure_upload import decode_public_bytes, secure_upload
+from app_payload_secure_upload import LEGACY_CDR_ARTIFACTS, decode_public_bytes, secure_upload
 from release_transport import MAGIC, TransportError, encrypt_transport
 
 NAMES = (
@@ -80,3 +80,7 @@ def test_prepared_historical_archive_requires_authentication(tmp_path, configure
     with pytest.raises(TransportError):
         secure_upload(['gh', 'release', 'upload', 'historical', str(source)],
                       runner=lambda *a: pytest.fail('unauthenticated archive reached CLI'))
+
+
+def test_legacy_test_inventory_matches_production_allowlist():
+    assert set(NAMES) == LEGACY_CDR_ARTIFACTS
