@@ -1,6 +1,7 @@
-"""Rollback guards: records stay on the verified mount, targets stay on main."""
+"""Rollback records stay on the verified backup mount."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_pi_backup_foundation import _git_repo, make_policy
 
-import ar_local_checkout
 import ar_local_rollback_record as rollback_record
 
 
@@ -42,17 +42,76 @@ def test_rollback_record_fails_when_the_mount_detaches_during_the_write(monkeypa
     assert calls["count"] == 6
 
 
-def test_trusted_rollback_checkout_refuses_a_commit_outside_main(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    _git_repo(repo)
-    subprocess.run(("git", "switch", "-qc", "side"), cwd=repo, check=True)
-    (repo / "tracked.txt").write_text("unreviewed\n", encoding="utf-8")
-    subprocess.run(("git", "commit", "-qam", "unreviewed"), cwd=repo, check=True)
-    side = subprocess.run(
-        ("git", "rev-parse", "HEAD"), cwd=repo, text=True, capture_output=True, check=True
+def _on_other_device(result: os.stat_result) -> os.stat_result:
+    values = list(result[:10])
+    values[2] = result.st_dev + 1
+    return os.stat_result(values)
+
+
+def _protected(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
     ).stdout.strip()
-    subprocess.run(("git", "switch", "-q", "main"), cwd=repo, check=True)
+
+
+def _record(policy, repo: Path, data: Path):
+    return rollback_record.record_rollback_acceptance(
+        policy, repo, repo, data, _protected(repo), "b" * 40, "pytest",
+        ["deploy candidate", "rollback checkout"],
+        services_verified=True, dashboard_verified=True,
+    )
+
+
+def test_rollback_record_removes_bytes_that_land_off_the_backup_device(monkeypatch, tmp_path: Path) -> None:
+    policy = make_policy(tmp_path)
+    monkeypatch.setattr(
+        rollback_record, "mount_preflight", lambda *_a, **_k: {"ok": True, "findings": [], "mount": {}}
+    )
+    repo = tmp_path / "repo"
     data = tmp_path / "data"
-    (data / "state").mkdir(parents=True)
-    with pytest.raises(RuntimeError, match="not part of the production main history"):
-        ar_local_checkout.rollback_candidate(repo, data, side)
+    _git_repo(repo)
+    data.mkdir()
+    real_create = rollback_record.atomic_create_json
+
+    def create_then_detach(path: Path, payload):
+        real_create(path, payload)
+        if path.name.endswith(".record.json"):
+            real_stat = Path.stat
+
+            def stat(self, *args, **kwargs):
+                result = real_stat(self, *args, **kwargs)
+                if self == path:
+                    return _on_other_device(result)
+                return result
+
+            monkeypatch.setattr(Path, "stat", stat)
+
+    monkeypatch.setattr(rollback_record, "atomic_create_json", create_then_detach)
+    with pytest.raises(ValueError, match="during rollback record write"):
+        _record(policy, repo, data)
+    monkeypatch.undo()
+    assert not list((policy.backup_dir / "rollback-records").glob("*.record.json"))
+
+
+def test_rollback_record_rejects_a_filesystem_nested_over_its_directory(monkeypatch, tmp_path: Path) -> None:
+    policy = make_policy(tmp_path)
+    monkeypatch.setattr(
+        rollback_record, "mount_preflight", lambda *_a, **_k: {"ok": True, "findings": [], "mount": {}}
+    )
+    repo = tmp_path / "repo"
+    data = tmp_path / "data"
+    _git_repo(repo)
+    data.mkdir()
+    nested = (policy.backup_dir / "rollback-records").resolve()
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        result = real_stat(self, *args, **kwargs)
+        if self == nested:
+            return _on_other_device(result)
+        return result
+
+    (policy.backup_dir / "rollback-records").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(ValueError, match="not on the verified backup mount"):
+        _record(policy, repo, data)

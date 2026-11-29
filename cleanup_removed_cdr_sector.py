@@ -179,6 +179,25 @@ def audit_log_path(data_root_path: Path) -> Path:
     return data_root_path / "state" / AUDIT_LOG_NAME
 
 
+def _migrate_root_audit_log(data_root_path: Path, log_path: Path) -> None:
+    """Move a log written by older releases at the data root into ``state/``.
+
+    The earlier entries come first, so the combined log stays in append order.
+    """
+    legacy = data_root_path / AUDIT_LOG_NAME
+    if legacy.is_symlink() or not legacy.is_file():
+        return
+    if not log_path.exists():
+        os.replace(legacy, log_path)
+        return
+    staged = log_path.with_name(log_path.name + ".migrating")
+    staged.write_bytes(legacy.read_bytes() + log_path.read_bytes())
+    with staged.open("rb") as handle:
+        os.fsync(handle.fileno())
+    os.replace(staged, log_path)
+    legacy.unlink()
+
+
 def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, success: bool = True) -> Path:
     """Append an audit record (one JSON line) for a destructive run.
 
@@ -199,6 +218,7 @@ def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, suc
         "actions": actions,
     }
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    _migrate_root_audit_log(data_root_path, log_path)
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return log_path

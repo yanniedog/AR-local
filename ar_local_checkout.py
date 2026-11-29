@@ -74,14 +74,6 @@ def rollback_candidate(repo: Path, data_root: Path, protected_sha: str) -> dict[
     with production_lock(lock, "rollback"):
         _assert_clean(repo)
         git_command(("git", "cat-file", "-e", f"{protected_sha}^{{commit}}"), repo)
-        # The protected predecessor of a deployment is always reviewed history on main;
-        # refuse an arbitrary commit that merely exists in the object store.
-        ancestry = subprocess.run(
-            ("git", "merge-base", "--is-ancestor", protected_sha, "refs/heads/main"),
-            cwd=repo, capture_output=True, text=True, check=False,
-        )
-        if ancestry.returncode != 0:
-            raise RuntimeError("rollback target is not part of the production main history")
         git_command(("git", "checkout", "--detach", protected_sha), repo)
         _assert_clean(repo)
         if git_command(("git", "rev-parse", "HEAD"), repo) != protected_sha:

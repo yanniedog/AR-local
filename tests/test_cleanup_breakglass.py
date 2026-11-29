@@ -108,3 +108,18 @@ def test_audit_log_stays_inside_the_backed_up_state_directory(tmp_path):
     assert log.parent == tmp_path / "state"
     scope = build_data_scope(tmp_path)
     assert tmp_path / "state" in scope.included
+
+
+def test_audit_log_migrates_a_root_level_log_from_older_releases(tmp_path):
+    legacy = tmp_path / cc.AUDIT_LOG_NAME
+    legacy.write_text('{"phase": "old"}\n', encoding="utf-8")
+    log = cc.write_audit_log(tmp_path, ["delete y"], phase="planned")
+    assert not legacy.exists()
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == '{"phase": "old"}' and '"planned"' in lines[1]
+
+    legacy.write_text('{"phase": "older"}\n', encoding="utf-8")
+    cc.write_audit_log(tmp_path, ["delete z"], phase="applied")
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert not legacy.exists()
+    assert lines[0] == '{"phase": "older"}' and len(lines) == 4
