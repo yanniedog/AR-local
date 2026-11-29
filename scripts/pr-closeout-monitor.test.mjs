@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { config, evaluatePr, redChecks, renderIssue } from './pr-closeout-monitor.mjs';
+import { carriedState, config, evaluatePr, mentions, redChecks, renderIssue } from './pr-closeout-monitor.mjs';
 
 const cfg = { ...config({ GITHUB_REPOSITORY: 'owner/repo', GRACE_HOURS: '1', IGNORE_CHECKS: 'resolve' }) };
 const now = new Date('2026-11-29T12:00:00Z');
@@ -31,6 +31,26 @@ test('latest run per check decides; vendor apps and ignored names do not count',
   assert.deepEqual(red.map((c) => `${c.name}:${c.result}`), ['nativeRelease:failure', 'explore:in_progress']);
 });
 
+test('merge-time ordering: post-merge-only runs never make a merge red; later green re-runs clear', () => {
+  const merged = '2026-11-29T02:00:00Z';
+  const judge = (...runs) => redChecks(runs, cfg.ignoredChecks, merged).map((c) => `${c.name}:${c.result}`);
+  assert.deepEqual(judge(run('bot-feedback-gate', 'SUCCESS', '2026-11-29T01:50:00Z'),
+    run('bot-feedback-gate', 'FAILURE', '2026-11-29T02:10:00Z')), [], 'late gate re-evaluation is a late-review signal, not a red merge');
+  assert.deepEqual(judge(run('release', 'FAILURE', '2026-11-29T02:05:00Z')), [], 'post-merge-only job');
+  assert.deepEqual(judge(run('mobile-ci', 'FAILURE', '2026-11-29T01:50:00Z')), ['mobile-ci:failure']);
+  assert.deepEqual(judge(run('mobile-ci', 'FAILURE', '2026-11-29T01:50:00Z'), run('mobile-ci', 'SUCCESS', '2026-11-29T03:00:00Z')), [],
+    'a green re-run of the merged head clears it');
+  assert.deepEqual(judge(run('mobile-ci', 'CANCELLED', '2026-11-29T01:40:00Z'), run('mobile-ci', 'SUCCESS', '2026-11-29T01:30:00Z')),
+    ['mobile-ci:cancelled'], 'an older success does not clear a newer failure');
+});
+
+test('mentions matches whole tokens only', () => {
+  assert.equal(mentions('see #7.', '#7'), true);
+  assert.equal(mentions('see #70', '#7'), false);
+  assert.equal(mentions('x/pull/7#discussion_r12', 'discussion_r1'), false);
+  assert.equal(mentions('x/pull/7#discussion_r12', 'discussion_r12'), true);
+});
+
 test('red merge is outstanding until a later merged PR references it', () => {
   const pr = basePr(withChecks(run('nativeRelease', 'FAILURE')));
   const [item] = evaluatePr(pr, cfg, now);
@@ -51,7 +71,12 @@ test('late review needs a merged follow-up linking the comment or a trusted disp
   assert.equal(evaluatePr(pr, cfg, now)[0].kind, 'late-review');
   assert.deepEqual(evaluatePr(basePr(thread([comment(1, 'sourcery-ai[bot]', '2026-11-29T01:00:00Z')])), cfg, now), [],
     'pre-merge feedback is the merge gate\'s job');
-  assert.deepEqual(evaluatePr(basePr(thread([late, comment(101, 'owner', '2026-11-29T04:00:00Z', 'declined — not reachable')])), cfg, now), []);
+  for (const reply of ['declined — not reachable', 'Declined as an introduced regression. Base blob 921f0',
+    'Deferred to separately qualified follow-up #1162, commit d9881e5', 'Implemented in 1a2b3c4d', '**Fixed** in abcdef1 with a test']) {
+    assert.deepEqual(evaluatePr(basePr(thread([late, comment(101, 'owner', '2026-11-29T04:00:00Z', reply)])), cfg, now), [], reply);
+  }
+  assert.equal(evaluatePr(basePr(thread([late, comment(101, 'owner', '2026-11-29T04:00:00Z', 'System.Collections.Hashtable.body')])), cfg, now).length, 1,
+    'broken automation output is not a disposition');
   assert.equal(evaluatePr(basePr(thread([late, comment(101, 'owner', '2026-11-29T04:00:00Z', 'thanks')])), cfg, now).length, 1);
   assert.equal(evaluatePr(basePr(thread([late, comment(101, 'random', '2026-11-29T04:00:00Z', 'declined — no')])), cfg, now).length, 1,
     'only trusted logins can dispose');
@@ -83,7 +108,9 @@ test('issue body round-trips carried PR numbers and escapes table cells', () => 
   const items = evaluatePr(basePr(withChecks(run('a|b', 'FAILURE'))), cfg, now);
   const body = renderIssue(items, [], cfg, 'run');
   assert.match(body, /a\\\|b/);
-  const state = JSON.parse(Buffer.from(body.match(/closeout-state:([A-Za-z0-9+/=]*)/)[1], 'base64').toString());
-  assert.deepEqual(state, [7]);
+  const state = carriedState(body);
+  assert.deepEqual([...state.keys], ['red:7']);
+  assert.deepEqual(state.prs, [7]);
+  assert.deepEqual(carriedState(undefined).prs, []);
   assert.match(renderIssue([], [], cfg, 'run'), /All merged and closed PRs in scope are clear/);
 });

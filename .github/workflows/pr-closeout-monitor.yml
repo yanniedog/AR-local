@@ -4,7 +4,7 @@ name: pr-closeout-monitor
 # and for review feedback that arrived after the PR closed. Outstanding items
 # live in one issue labelled `pr-closeout-monitor` until a merged follow-up PR
 # links them (or a trusted in-thread disposition is recorded). The job fails
-# while any item is overdue with no follow-up, or the default branch head is red.
+# when an item becomes overdue with no follow-up, or the default branch head is red.
 #
 # Security: pull_request_target only checks out the default branch; PR code is
 # never fetched or run. pull_request runs the PR's copy read-only as a dry run.
@@ -62,6 +62,8 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number || (github.event_name == 'pull_request_target' && github.event.pull_request.number) || '' }}
           DRY_RUN: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
           GRACE_HOURS: '1'
-          IGNORE_CHECKS: ${{ vars.PR_CLOSEOUT_IGNORE_CHECKS }}
+          # Advisory reviewers and bookkeeping jobs; never product or required gates.
+          IGNORE_CHECKS: 'sync-matrix,review,bot-presence-gate,discover'
+          IGNORE_CHECKS_EXTRA: ${{ vars.PR_CLOSEOUT_IGNORE_CHECKS }}
           TRUSTED_LOGINS: ${{ vars.PR_CLOSEOUT_TRUSTED_LOGINS }}
         run: node scripts/pr-closeout-monitor.mjs
