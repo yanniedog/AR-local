@@ -100,6 +100,21 @@ def parse_term_months(duration: Any) -> Optional[float]:
     number = _positive_number(t)
     return _valid_months(number) if number is not None else None
 
+def _payment_text(value: str, duration: Any) -> str:
+    """Strip a term prefix only when it names this rate's exact duration."""
+    text = " ".join(value.lower().split())
+    prefix, separator, disclosure = text.partition(" interest paid ")
+    if not separator:
+        return _lower(value)
+    years = re.fullmatch(r"(\d+) years?", prefix)
+    days = re.fullmatch(r"(\d+) - (\d+) days", prefix)
+    term = str(duration or "").strip().upper()
+    if ((years and term == f"P{years[1]}Y")
+            or (days and term == f"P{days[1]}D - P{days[2]}D")):
+        return f"interest paid {disclosure}"
+    return _lower(value)
+
+
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
     app_type = _lower(item.get("applicationType"))
     frequency = str(item.get("applicationFrequency") or "").strip().upper()
@@ -116,7 +131,7 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             continue
         lowered = _lower(value)
         exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered)
-        match = _PAYMENT_STATEMENT.fullmatch(lowered)
+        match = _PAYMENT_STATEMENT.fullmatch(_payment_text(value, item.get("additionalValue")))
         if (lowered in {"interest paid monthly", "12 months, interest paid monthly"}
                 and frequency == "P6M" and term_months == 12
                 and app_type in {"maturity", "periodic"}):
