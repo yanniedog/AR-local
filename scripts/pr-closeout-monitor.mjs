@@ -49,21 +49,20 @@ const okRun = (c) => c.status === 'COMPLETED' && OK_CONCLUSIONS.has(c.conclusion
 const resultOf = (c) => (c.status !== 'COMPLETED' ? c.status : String(c.conclusion)).toLowerCase();
 
 /**
- * Red checks on a head. Only GitHub Actions check runs and commit statuses count
- * (vendor review apps are advisory). With `mergedAt`, a check is judged by its
- * latest run started at or before the merge: runs that only exist after merge
- * (late gate re-evaluations, release jobs) never make a merge red, and any later
- * successful re-run clears an earlier failure.
+ * Red checks on a head: the latest run per name is not green and no newer run
+ * of that name succeeded. Only GitHub Actions check runs and commit statuses
+ * count (vendor review apps are advisory). With `mergedAt`, each red check is
+ * labelled `at merge` (its latest run started by the merge was red) or `after
+ * merge` (it went red in a run that started later, e.g. a post-merge job).
  */
 export function redChecks(contexts, ignored, mergedAt = null) {
   const byName = new Map();
   for (const raw of contexts) {
     let c = raw;
     if (raw.__typename === 'StatusContext') {
-      c = { name: raw.context, status: 'COMPLETED', conclusion: raw.state, startedAt: raw.createdAt || '', detailsUrl: raw.targetUrl, app: 'status' };
+      c = { name: raw.context, status: 'COMPLETED', conclusion: raw.state, startedAt: raw.createdAt || '', detailsUrl: raw.targetUrl };
     } else if (raw.__typename === 'CheckRun') {
-      c = { ...raw, app: raw.checkSuite?.app?.slug || '' };
-      if (c.app !== 'github-actions') continue;
+      if ((raw.checkSuite?.app?.slug || '') !== 'github-actions') continue;
     } else continue;
     if (ignored.has(c.name)) continue;
     if (!byName.has(c.name)) byName.set(c.name, []);
@@ -71,11 +70,12 @@ export function redChecks(contexts, ignored, mergedAt = null) {
   }
   const red = [];
   for (const [name, runs] of byName) {
-    runs.sort((a, b) => String(a.startedAt || '').localeCompare(String(b.startedAt || '')));
-    const judged = mergedAt ? runs.filter((r) => !r.startedAt || r.startedAt <= mergedAt).at(-1) : runs.at(-1);
-    if (!judged || okRun(judged)) continue;
-    if (runs.some((r) => okRun(r) && String(r.startedAt || '') >= String(judged.startedAt || ''))) continue;
-    red.push({ name, result: resultOf(judged), url: judged.detailsUrl });
+    runs.sort((x, y) => String(x.startedAt || '').localeCompare(String(y.startedAt || '')));
+    const last = runs.at(-1);
+    if (okRun(last)) continue;
+    const atMerge = mergedAt ? runs.filter((r) => !r.startedAt || r.startedAt <= mergedAt).at(-1) : null;
+    const phase = !mergedAt ? null : atMerge && !okRun(atMerge) ? 'at merge' : 'after merge';
+    red.push({ name, result: resultOf(last), url: last.detailsUrl, phase });
   }
   return red;
 }
@@ -107,7 +107,7 @@ export function evaluatePr(pr, cfg, now = new Date()) {
     if (red.length) {
       const f = followUpFor([`#${pr.number}`, pr.url], pr.mergedAt);
       items.push({ key: `red:${pr.number}`, kind: 'red-merge', pr: pr.number, url: pr.url, at: pr.mergedAt,
-        detail: red.map((c) => `${c.name} (${c.result})`).join(', '), followUp: f });
+        detail: red.map((c) => `${c.name} (${c.result}${c.phase ? `, ${c.phase}` : ''})`).join(', '), followUp: f });
     }
   }
 

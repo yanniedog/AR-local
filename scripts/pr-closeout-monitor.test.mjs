@@ -31,17 +31,18 @@ test('latest run per check decides; vendor apps and ignored names do not count',
   assert.deepEqual(red.map((c) => `${c.name}:${c.result}`), ['nativeRelease:failure', 'explore:in_progress']);
 });
 
-test('merge-time ordering: post-merge-only runs never make a merge red; later green re-runs clear', () => {
+test('red is the final state per check, labelled at or after merge; later green re-runs clear', () => {
   const merged = '2026-11-29T02:00:00Z';
-  const judge = (...runs) => redChecks(runs, cfg.ignoredChecks, merged).map((c) => `${c.name}:${c.result}`);
+  const judge = (...runs) => redChecks(runs, cfg.ignoredChecks, merged).map((c) => `${c.name}:${c.result}:${c.phase}`);
+  assert.deepEqual(judge(run('rate-evidence', 'FAILURE', '2026-11-29T02:15:00Z')), ['rate-evidence:failure:after merge'],
+    'a post-merge job on the merged head that fails is still red');
   assert.deepEqual(judge(run('bot-feedback-gate', 'SUCCESS', '2026-11-29T01:50:00Z'),
-    run('bot-feedback-gate', 'FAILURE', '2026-11-29T02:10:00Z')), [], 'late gate re-evaluation is a late-review signal, not a red merge');
-  assert.deepEqual(judge(run('release', 'FAILURE', '2026-11-29T02:05:00Z')), [], 'post-merge-only job');
-  assert.deepEqual(judge(run('mobile-ci', 'FAILURE', '2026-11-29T01:50:00Z')), ['mobile-ci:failure']);
+    run('bot-feedback-gate', 'FAILURE', '2026-11-29T02:10:00Z')), ['bot-feedback-gate:failure:after merge']);
+  assert.deepEqual(judge(run('mobile-ci', 'FAILURE', '2026-11-29T01:50:00Z')), ['mobile-ci:failure:at merge']);
   assert.deepEqual(judge(run('mobile-ci', 'FAILURE', '2026-11-29T01:50:00Z'), run('mobile-ci', 'SUCCESS', '2026-11-29T03:00:00Z')), [],
     'a green re-run of the merged head clears it');
-  assert.deepEqual(judge(run('mobile-ci', 'CANCELLED', '2026-11-29T01:40:00Z'), run('mobile-ci', 'SUCCESS', '2026-11-29T01:30:00Z')),
-    ['mobile-ci:cancelled'], 'an older success does not clear a newer failure');
+  assert.deepEqual(judge(run('mobile-ci', 'SUCCESS', '2026-11-29T01:30:00Z'), run('mobile-ci', 'CANCELLED', '2026-11-29T01:40:00Z')),
+    ['mobile-ci:cancelled:at merge'], 'an older success does not clear a newer failure');
 });
 
 test('mentions matches whole tokens only', () => {
