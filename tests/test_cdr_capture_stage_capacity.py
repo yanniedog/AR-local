@@ -57,3 +57,18 @@ def test_capacity_probe_error_uses_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(stage.os, "statvfs", unavailable, raising=False)
     runs = tmp_path / "data" / "runs"
     assert stage.select_capture_stage(tmp_path / "ram", runs, "2026-10-11") == runs.parent / "runs-archive" / ".daily-raw-stage"
+
+
+def test_capture_stage_accepts_string_paths_and_warns_on_stderr(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        stage.os,
+        "statvfs",
+        lambda _: (_ for _ in ()).throw(OSError("unknown")),
+        raising=False,
+    )
+    runs = tmp_path / "data" / "runs"
+    chosen = stage.select_capture_stage(str(tmp_path / "ram"), str(runs), "2026-10-11")
+    assert chosen == runs.parent / "runs-archive" / ".daily-raw-stage"
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "RAM capacity insufficient or unknown" in captured.err
