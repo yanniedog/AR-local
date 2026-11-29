@@ -92,6 +92,17 @@ def _write_record(
     with production_lock(records / ".record.lock", "rollback-record-chain"):
         if not mount_preflight(policy, mount_roots, perform_probe=False)["ok"]:
             raise ValueError("backup mount changed before rollback evidence write")
+        records_device = records.stat().st_dev
+        evidence_device = evidence_root.stat().st_dev
+
+        def require_on_verified_mount(path: Path, device: int, label: str) -> None:
+            # A detach between the preflight and the write lets a lexical path land on
+            # the production filesystem; only report success for bytes on the mount.
+            if path.stat().st_dev != device or not mount_preflight(
+                policy, mount_roots, perform_probe=False
+            )["ok"]:
+                raise ValueError(f"backup mount changed during rollback {label} write")
+
         record_id = (
             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-")
             + uuid.uuid4().hex
@@ -117,6 +128,7 @@ def _write_record(
                 "result": "ROLLED_BACK",
             },
         )
+        require_on_verified_mount(evidence_path, evidence_device, "evidence")
         record: dict[str, object] = {
             "schema_version": 1,
             **policy.plan_identity(),
@@ -143,4 +155,5 @@ def _write_record(
             raise ValueError("backup mount changed before rollback record write")
         record_path = records / f"{record_id}.record.json"
         atomic_create_json(record_path, record)
+        require_on_verified_mount(record_path, records_device, "record")
     return record, record_path

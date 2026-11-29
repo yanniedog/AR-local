@@ -21,7 +21,7 @@ export function resolveAnchorIso(anchorIso, fallbackIso) {
 }
 
 const COMMENTS_QUERY =
-  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){createdAt comments(last:100){nodes{author{login}body createdAt}}reviews(last:30){nodes{author{login}body submittedAt}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}body createdAt}}}}}}}';
+  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){createdAt reactions(last:100){nodes{user{login}content createdAt}}comments(last:100){nodes{author{login}body createdAt reactions(last:100){nodes{user{login}content createdAt}}}}reviews(last:30){nodes{author{login}body submittedAt}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}body createdAt}}}}}}}';
 
 const GEMINI_ACTION_MARKER = '<!-- gemini-code-review -->';
 
@@ -65,11 +65,22 @@ function ghGraphql(owner, name, prNumber) {
 export function collectBotEvents(prPayload, knownBots, anchorIso, fallbackIso) {
   const anchorMs = new Date(resolveAnchorIso(anchorIso, fallbackIso)).getTime();
   const events = [];
+  // A thumbs-up is how some bots report a review with no findings; wait_for_bots.mjs
+  // already accepts it, so the shared presence gate must count it too.
+  const pushReactions = (reactions) => {
+    for (const r of reactions?.nodes || []) {
+      if (r.content === 'THUMBS_UP' && r.user?.login && r.createdAt) {
+        events.push({ login: normalizeBotEventLogin(r.user.login, ''), at: r.createdAt });
+      }
+    }
+  };
   for (const c of prPayload.comments?.nodes || []) {
     if (c.author?.login && c.createdAt) {
       events.push({ login: normalizeBotEventLogin(c.author.login, c.body), at: c.createdAt });
     }
+    pushReactions(c.reactions);
   }
+  pushReactions(prPayload.reactions);
   for (const rev of prPayload.reviews?.nodes || []) {
     if (rev.author?.login && rev.submittedAt) {
       events.push({ login: normalizeBotEventLogin(rev.author.login, rev.body), at: rev.submittedAt });

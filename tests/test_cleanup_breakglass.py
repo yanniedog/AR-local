@@ -34,7 +34,7 @@ def test_main_refuses_apply_without_breakglass(tmp_path, monkeypatch):
     (tmp_path / "runs").mkdir()
     rc = cc.main(["--apply", "--data-root", str(tmp_path)])
     assert rc == 2
-    assert not (tmp_path / cc.AUDIT_LOG_NAME).exists()
+    assert not cc.audit_log_path(tmp_path).exists()
 
 
 def test_main_refuses_apply_with_env_but_no_breakglass(tmp_path, monkeypatch):
@@ -43,7 +43,7 @@ def test_main_refuses_apply_with_env_but_no_breakglass(tmp_path, monkeypatch):
     (tmp_path / "runs").mkdir()
     rc = cc.main(["--apply", "--data-root", str(tmp_path)])
     assert rc == 2
-    assert not (tmp_path / cc.AUDIT_LOG_NAME).exists()
+    assert not cc.audit_log_path(tmp_path).exists()
 
 
 def test_main_refuses_apply_with_flag_but_no_env(tmp_path, monkeypatch):
@@ -63,7 +63,7 @@ def test_main_apply_authorized_ok(tmp_path, monkeypatch):
     (tmp_path / "runs").mkdir()
     # No retired-sector artifacts present -> 0 actions, exit 0, no audit log.
     assert cc.main(["--apply", "--break-glass", "--data-root", str(tmp_path)]) == 0
-    assert not (tmp_path / cc.AUDIT_LOG_NAME).exists()
+    assert not cc.audit_log_path(tmp_path).exists()
 
 
 def test_main_apply_writes_audit_log_end_to_end(tmp_path, monkeypatch):
@@ -78,7 +78,7 @@ def test_main_apply_writes_audit_log_end_to_end(tmp_path, monkeypatch):
     assert not energy_dir.exists()  # destructive action actually applied
     entries = [
         json.loads(line)
-        for line in (tmp_path / cc.AUDIT_LOG_NAME).read_text(encoding="utf-8").strip().splitlines()
+        for line in cc.audit_log_path(tmp_path).read_text(encoding="utf-8").strip().splitlines()
     ]
     phases = [e["phase"] for e in entries]
     assert "planned" in phases  # preflight intent recorded before mutation
@@ -97,3 +97,14 @@ def test_write_audit_log_appends_json_line(tmp_path):
     assert first["tool"] == "cleanup_removed_cdr_sector"
     assert first["phase"] == "applied" and first["success"] is True
     assert json.loads(lines[1])["success"] is False
+
+
+def test_audit_log_stays_inside_the_backed_up_state_directory(tmp_path):
+    from ar_local_backup_scope import build_data_scope
+
+    for name in ("runs", "state"):
+        (tmp_path / name).mkdir()
+    log = cc.write_audit_log(tmp_path, ["delete x"], phase="planned")
+    assert log.parent == tmp_path / "state"
+    scope = build_data_scope(tmp_path)
+    assert tmp_path / "state" in scope.included

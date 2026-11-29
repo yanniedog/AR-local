@@ -169,6 +169,16 @@ def breakglass_authorized(apply: bool, break_glass: bool, env_value: Optional[st
     return True, "break-glass authorized"
 
 
+def audit_log_path(data_root_path: Path) -> Path:
+    """The audit log lives in ``state/`` so preservation snapshots back it up.
+
+    A file directly under the data root is an unclassified path to the fail-closed
+    backup scope (``ar_local_backup_scope.build_data_scope``) and would block every
+    later snapshot; ``state/`` is a required, always-copied directory.
+    """
+    return data_root_path / "state" / AUDIT_LOG_NAME
+
+
 def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, success: bool = True) -> Path:
     """Append an audit record (one JSON line) for a destructive run.
 
@@ -177,7 +187,7 @@ def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, suc
     completed without raising. The timestamp is timezone-aware (local offset) so
     entries are unambiguous across hosts.
     """
-    log_path = data_root_path / AUDIT_LOG_NAME
+    log_path = audit_log_path(data_root_path)
     entry = {
         "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
         "tool": "cleanup_removed_cdr_sector",
@@ -188,7 +198,7 @@ def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, suc
         "action_count": len(actions),
         "actions": actions,
     }
-    data_root_path.mkdir(parents=True, exist_ok=True)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return log_path
