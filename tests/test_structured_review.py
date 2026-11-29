@@ -75,6 +75,10 @@ def test_connected_structure_staging_review_publication_and_revocation(structure
     prepare_job(store, claim, (tmp_path / 'worker').resolve())
     worker = json.loads((tmp_path / 'worker/input.json').read_text())
     assert worker['reviewed_structure']['links'][0]['relation'] == 'exception'
+    for key, clause in association(store, extraction)[1]['clauses'].items():
+        locator = worker['reviewed_structure']['clauses'][key]['locator']
+        assert worker['reviewed_structure']['clauses'][key] == {'locator': clause['locator']}
+        assert worker['source_text'][locator['start']:locator['end']] == clause['text']
     queue.save_staging(jid, output, lease_id=claim['lease_id'], now=NOW)
     term = stage_term(store, **args)
     proof = store.put_blob(canonical_json({'term_revision_id': term, 'passed': True, 'checks': sorted(REVIEW_CHECKS)}).encode())
@@ -104,7 +108,7 @@ def test_closed_structure_negatives(structured, fault):
     f = structured; value = copy.deepcopy(f['proposal'])
     if fault == 'orphan': value['links'][0]['note'] = 'absent'
     if fault == 'overlap': value['tables'][0]['cells'].append(copy.deepcopy(value['tables'][0]['cells'][0]))
-    if fault == 'unit': value['tables'][0]['cells'][0]['units'] = []
+    if fault == 'unit': value['tables'][0]['cells'][0]['units'] = ['header']
     if fault == 'page': value['regions'][0]['page'] = 2
     if fault == 'unknown': value['schema_version'] = 2
     if fault == 'unresolved':
@@ -117,6 +121,38 @@ def test_closed_structure_negatives(structured, fault):
                    evidence_sha256=proof, reviewed_at=NOW, expected_previous_review_id=None)
         return
     with pytest.raises(ValueError): propose(f['store'], value, actor='author')
+
+
+def test_contract_amendment_preserves_original_unit_and_link_rules(structured):
+    from cdr_terms import structured_contract as contract
+    from cdr_terms.structured_admission import _dependencies
+
+    proposal = copy.deepcopy(structured['proposal'])
+    table = proposal['tables'][0]
+    proposal['links'][0]['targets'] = table['units'].copy()
+    contract.proposal(proposal, [1])
+    assert {'marker', 'note'} <= _dependencies(proposal, {'name'})
+    with pytest.raises(ValueError, match='target orphan'):
+        contract.proposal(proposal, [1], schema=contract.LEGACY_SCHEMA)
+
+    proposal['links'][0]['targets'] = [table['cells'][0]['region']]
+    table['cells'][0]['units'] = []
+    table['units'] = []
+    contract.proposal(proposal, [1])
+    with pytest.raises(ValueError, match='schema invalid'):
+        contract.proposal(proposal, [1], schema=contract.LEGACY_SCHEMA)
+
+
+def test_structured_job_budget_is_checked_before_queue_write(structured, monkeypatch):
+    from cdr_terms import worker_input
+    store = structured['store']
+    rid = structured['decide']()
+    extraction, extension = materialize(store, structured['pid'], rid, observed_at=NOW)
+    context = {**registry_context(), 'product_keys': ['technical'], **extension}
+    monkeypatch.setattr(worker_input, 'MAX_INPUT_BYTES', len(TEXT.encode()))
+    with pytest.raises(ValueError, match='complete_document_chunking_required'):
+        TermsQueue(store).enqueue(extraction, context, now=NOW)
+    assert store.db.execute('SELECT count(*) FROM analysis_jobs').fetchone()[0] == 0
 
 
 def test_review_actor_and_predecessor_guards(structured):
@@ -191,6 +227,10 @@ def test_report_filters_superseded_and_unselected_structure_before_validation(st
     record_change(f['store'], product_key='technical', before_revision_id=terms[0], after_revision_id=replacements[0],
         kind='extraction_corrected', observed_at=LATER, evidence_sha256=proof)
     f['decide']('revoked', rid)
+    with pytest.raises(ValueError, match='no longer accepted'):
+        record_change(f['store'], product_key='technical', before_revision_id=terms[0],
+                      after_revision_id=replacements[0], kind='extraction_corrected',
+                      observed_at=NOW, evidence_sha256=proof)
     assert _revisions(f['store'], observation, set()) == ([], [])
     assert [r['term_revision_id'] for r in build_product_asset(f['store'], 'technical')['revisions']] == replacements
 
@@ -213,6 +253,8 @@ def test_stale_source_refuses_positive_but_preserves_negative_review(structured)
     f = structured; first = f['decide']()
     f['store'].record_check(document_id=f['document'], check_id='technical-successor', checked_at=LATER,
         status='fetched', body=protocol_pdf(['Changed technical source']), media_type='application/pdf')
+    materialize(f['store'], f['pid'], first, observed_at=LATER)
+    bind_manual_check(f['store'], f['observation'], 'technical-successor')
     with pytest.raises(ValueError, match='no longer current'):
         materialize(f['store'], f['pid'], first, observed_at=LATER)
     assert f['decide']('revoked', first) != first

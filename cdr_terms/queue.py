@@ -89,24 +89,28 @@ class TermsQueue:
         with self.store.db:
             if not self.store.db.in_transaction:
                 self.store.db.execute('BEGIN IMMEDIATE')
-            validate_context(self.store, extraction_id, context)
+            structure = validate_context(self.store, extraction_id, context)
             if completion_guard:
                 # Context blob I/O is outside the transaction. An orphan blob
                 # is retained evidence, not authority to admit an analysis job.
                 completion_guard()
-            self._insert_job(identity, extraction_id, context_sha, body_sha, priority, observed)
+            self._insert_job(identity, extraction_id, context_sha, body_sha, priority, observed, context, structure)
             if completion_guard:
                 # Wall-clock lease expiry can occur while SQLite is writing.
                 # Refusal rolls back all job/event/priority writes together.
                 completion_guard()
         return identity
 
-    def _insert_job(self, identity, extraction_id, context_sha, body_sha, priority, observed):
+    def _insert_job(self, identity, extraction_id, context_sha, body_sha, priority, observed, context=None, structure=None):
         extraction = self.store.db.execute('SELECT text_sha256 FROM extractions WHERE extraction_id=?',
                                            (extraction_id,)).fetchone()
         if not extraction:
             raise ValueError('Analysis job has no retained extraction')
         require_analysis_text(self.store, extraction['text_sha256'])
+        if structure is not None:
+            from .worker_input import worker_input
+            worker_input(extraction_id, context_sha, context,
+                         self.store.read_blob(extraction['text_sha256']).decode('utf-8'), structure)
         self.store.db.execute("INSERT OR IGNORE INTO analysis_jobs VALUES (?,?,?,?,?,?)",
                               (identity, extraction_id, context_sha, body_sha, priority, observed))
         if not self.store.db.execute("SELECT 1 FROM job_events WHERE job_id=?", (identity,)).fetchone():
@@ -120,14 +124,14 @@ class TermsQueue:
             raise ValueError("Incorporated enqueue requires a live guarded current transaction")
         completion_guard()
         from .structured_admission import validate_context
-        validate_context(self.store, extraction_id, context)
+        structure = validate_context(self.store, extraction_id, context)
         validate_target(self.store, extraction_id, context)
         exact_value(context)
         context_sha = digest(context)
         identity = digest([extraction_id, context_sha])
         body_sha = self.store.put_blob(canonical_json(context).encode('utf-8'))
         completion_guard()
-        self._insert_job(identity, extraction_id, context_sha, body_sha, priority, timestamp(utc_now()))
+        self._insert_job(identity, extraction_id, context_sha, body_sha, priority, timestamp(utc_now()), context, structure)
         completion_guard()
         return identity
 

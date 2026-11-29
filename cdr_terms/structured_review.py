@@ -1,5 +1,6 @@
 """Private candidate and human structure decisions; no OCR execution authority."""
 from . import structured_contract as contract
+from .observation_checks import current_observation, selected_check
 from .identity import canonical_json, digest, timestamp, byte_digest
 from .pdf_layout_contract import RetainedExtraction, Budget, LayoutLimits
 from .structured_store import present, write_transaction
@@ -20,12 +21,24 @@ def source(store, extraction_id, *, current=True):
                                  extraction_id, row['extractor_version'], text, row['text_sha256'], row['status'], coverage)
     retained.verify(raw, Budget(LayoutLimits()))
     if current:
-        latest = store.db.execute("SELECT * FROM acquisition_checks WHERE document_id=? "
-                                  "AND status IN ('fetched','unchanged') ORDER BY checked_at DESC,sequence DESC LIMIT 1",
-                                  (row['document_id'],)).fetchone()
-        if not latest or latest['document_version_id'] != row['document_version_id']:
+        # Proposals bind documents before they are assigned to specific products.
+        # At least one currently applicable observation must admit this version.
+        products = store.db.execute('SELECT DISTINCT o.product_key FROM applicability a '
+                                    'JOIN observations o USING(observation_id) WHERE a.document_id=?',
+                                    (row['document_id'],))
+        if not any(version_current_for_product(store, key, row['document_id'], row['document_version_id'])
+                   for key, in products):
             raise ValueError('Structured source is no longer current')
     return dict(row), coverage
+
+
+def version_current_for_product(store, key, document_id, version_id):
+    try:
+        observation = current_observation(store, key)
+    except ValueError:
+        return False
+    check = selected_check(store, observation, document_id, successful_only=True)
+    return check is not None and check['document_version_id'] == version_id
 
 
 def job_record(store, identity, *, current=True):
@@ -33,8 +46,9 @@ def job_record(store, identity, *, current=True):
     if not row: raise ValueError('Structured job missing')
     value = contract.load(store, row['blob_sha256'])
     contract.keys(value, 'schema_version contract schema_sha256 source parent_coverage_sha256 pages tool_status actor created_at')
-    if value['schema_version'] != 1 or value['contract'] != contract.CONTRACT or value['schema_sha256'] != contract.schema_sha() or value['tool_status'] != 'tool_unavailable':
+    if value['schema_version'] != 1 or value['contract'] != contract.CONTRACT or value['tool_status'] != 'tool_unavailable':
         raise ValueError('Structured job contract differs')
+    contract.schema_for_digest(value['schema_sha256'])
     if digest(value) != identity: raise ValueError('Structured job identity differs')
     parent, coverage = source(store, row['parent_extraction_id'], current=current)
     expected = {key: parent[key] for key in ('document_id', 'document_version_id', 'extraction_id', 'content_sha256', 'text_sha256')}
@@ -84,7 +98,7 @@ def candidate_record(store, identity, *, current=True):
 def propose(store, value, *, actor):
     contract.actor(actor)
     _, _, job = candidate_record(store, value['candidate_id'])
-    contract.proposal(value, job['pages'])
+    contract.proposal(value, job['pages'], schema=contract.schema_for_digest(job['schema_sha256']))
     identity = digest([value, actor]); sha = store.put_blob(contract.bounded(value))
     with write_transaction(store):
         candidate_record(store, value['candidate_id'])
@@ -99,7 +113,7 @@ def proposal_record(store, identity, *, current=True):
     candidate, _, job = candidate_record(store, row['candidate_id'], current=current)
     if digest([value, row['actor']]) != identity or value['candidate_id'] != row['candidate_id']:
         raise ValueError('Structured proposal identity differs')
-    regions = contract.proposal(value, job['pages'])
+    regions = contract.proposal(value, job['pages'], schema=contract.schema_for_digest(job['schema_sha256']))
     return dict(row), value, job, regions, candidate
 
 

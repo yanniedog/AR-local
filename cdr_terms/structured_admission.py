@@ -5,7 +5,7 @@ from . import structured_contract as contract
 from .identity import byte_digest, canonical_json, digest, timestamp
 from .store import validate_clause_locator
 from .structured_store import present, write_transaction
-from .structured_review import accepted
+from .structured_review import accepted, version_current_for_product
 
 SEPARATOR = '\n\f\n'
 
@@ -50,7 +50,7 @@ def materialize(store, proposal_id, review_id, *, observed_at):
         for rid, c in clauses.items():
             store.db.execute('INSERT OR IGNORE INTO clauses VALUES (?,?,?,?)', (c['clause_id'], extraction, canonical_json(c['locator']), c['text']))
             store.db.execute('INSERT OR IGNORE INTO structured_clauses VALUES (?,?,?)', (c['clause_id'], extraction, rid))
-    return extraction, {'structure_review': {'contract': contract.CONTRACT, 'schema_sha256': contract.schema_sha(),
+    return extraction, {'structure_review': {'contract': contract.CONTRACT, 'schema_sha256': job['schema_sha256'],
         'extraction_id': extraction, 'proposal_id': proposal_id, 'review_id': review_id, 'association_sha256': sha}}
 
 
@@ -63,7 +63,7 @@ def association(store, extraction_id, *, current=True):
         raise ValueError('Structured extraction binding missing or unsupported')
     _, value, job, regions = accepted(store, row['proposal_id'], row['review_id'], current=current)
     a = contract.load(store, row['association_sha256'])
-    expected = {'contract': contract.CONTRACT, 'schema_sha256': contract.schema_sha(), 'extraction_id': extraction_id,
+    expected = {'contract': contract.CONTRACT, 'schema_sha256': job['schema_sha256'], 'extraction_id': extraction_id,
                 'proposal_id': row['proposal_id'], 'review_id': row['review_id'], 'association_sha256': row['association_sha256']}
     contract.keys(a, 'contract extraction_id proposal_id review_id clauses regions tables links')
     if (a['contract'] != contract.CONTRACT or a['extraction_id'] != extraction_id or a['proposal_id'] != row['proposal_id']
@@ -99,6 +99,12 @@ def validate_context(store, extraction_id, context):
         return None
     contract.validate('context', supplied)
     if supplied != checked[0]: raise ValueError('Structured context association missing or stale')
+    if context.get('product_keys'):
+        source = store.db.execute('SELECT v.document_id,v.document_version_id FROM extractions x '
+                                  'JOIN document_versions v USING(document_version_id) WHERE x.extraction_id=?',
+                                  (extraction_id,)).fetchone()
+        if not all(version_current_for_product(store, key, *source) for key in context['product_keys']):
+            raise ValueError('Structured source is no longer current for the selected products')
     return checked[1]
 
 
@@ -137,6 +143,13 @@ def validate_term(store, term_revision_id, *, current=True):
     for extraction_id in {r['extraction_id'] for r in rows}:
         checked = association(store, extraction_id, current=current)
         if checked is None: continue
+        if current:
+            source = store.db.execute('SELECT o.product_key,v.document_id,v.document_version_id FROM term_revisions t '
+                                      'JOIN observations o USING(observation_id) JOIN extractions x ON x.extraction_id=? '
+                                      'JOIN document_versions v USING(document_version_id) WHERE t.term_revision_id=?',
+                                      (extraction_id, term_revision_id)).fetchone()
+            if not version_current_for_product(store, *source):
+                raise ValueError('Structured source is no longer current for this product')
         a = checked[1]; ids = {r['clause_id'] for r in rows if r['extraction_id'] == extraction_id}
         selected = {rid for rid, c in a['clauses'].items() if c['clause_id'] in ids}
         if len(selected) != len(ids) or not _dependencies(a, selected) <= selected:
