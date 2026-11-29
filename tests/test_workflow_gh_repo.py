@@ -2,37 +2,40 @@
 import re
 from pathlib import Path
 
-import yaml
-
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 GH_PR = re.compile(r"\bgh pr (view|comment|edit|list|checks|merge|diff|review|close)\b")
+JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 
 
-def _has_repo_env(*envs) -> bool:
-    return any(isinstance(env, dict) and "GH_REPO" in env for env in envs)
+def split_jobs(text: str) -> tuple[str, dict[str, str]]:
+    """Return the text before ``jobs:`` and each job's block (no YAML dependency)."""
+    head, sep, body = text.partition("\njobs:\n")
+    if not sep:
+        return text, {}
+    jobs: dict[str, list[str]] = {}
+    current = None
+    for line in body.splitlines():
+        match = JOB.match(line)
+        if match:
+            current = match.group(1)
+            jobs[current] = []
+        elif current is not None:
+            jobs[current].append(line)
+    return head, {name: "\n".join(lines) for name, lines in jobs.items()}
 
 
-def _job_offends(workflow: dict, job: dict) -> bool:
-    steps = job.get("steps") or []
-    if any("actions/checkout" in str(step.get("uses", "")) for step in steps):
+def job_offends(head: str, job: str) -> bool:
+    lines = [line for line in job.splitlines() if GH_PR.search(line)]
+    if not lines or "actions/checkout" in job or "GH_REPO:" in job or "GH_REPO:" in head:
         return False
-    for step in steps:
-        run = str(step.get("run", ""))
-        lines = [line for line in run.splitlines() if GH_PR.search(line)]
-        if not lines or _has_repo_env(workflow.get("env"), job.get("env"), step.get("env")):
-            continue
-        if not all("--repo" in line or " -R " in line for line in lines):
-            return True
-    return False
+    return not all("--repo" in line or " -R " in line for line in lines)
 
 
 def offenders() -> list[str]:
     found = []
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        for name, job in (workflow.get("jobs") or {}).items():
-            if isinstance(job, dict) and _job_offends(workflow, job):
-                found.append(f"{path.name}:{name}")
+        head, jobs = split_jobs(path.read_text(encoding="utf-8"))
+        found += [f"{path.name}:{name}" for name, job in jobs.items() if job_offends(head, job)]
     return found
 
 
@@ -41,10 +44,23 @@ def test_gh_pr_commands_name_their_repository_in_every_job():
 
 
 def test_guard_checks_each_job_separately():
-    workflow = {"jobs": {
-        "with-checkout": {"steps": [{"uses": "actions/checkout@v4"}, {"run": "gh pr view 1"}]},
-        "bare": {"steps": [{"run": "gh pr view 1"}]},
-        "named": {"steps": [{"run": "gh pr view 1 --repo o/r"}]},
-        "env": {"env": {"GH_REPO": "o/r"}, "steps": [{"run": "gh pr comment 1"}]},
-    }}
-    assert [n for n, j in workflow["jobs"].items() if _job_offends(workflow, j)] == ["bare"]
+    text = """on: push
+jobs:
+  with-checkout:
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh pr view 1
+  bare:
+    steps:
+      - run: gh pr view 1
+  named:
+    steps:
+      - run: gh pr view 1 --repo o/r
+  env:
+    env:
+      GH_REPO: o/r
+    steps:
+      - run: gh pr comment 1
+"""
+    head, jobs = split_jobs(text)
+    assert [name for name, job in jobs.items() if job_offends(head, job)] == ["bare"]
