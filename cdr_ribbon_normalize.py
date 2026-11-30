@@ -581,6 +581,10 @@ def parse_lvr_bounds_from_constraints(constraints: List[Mapping[str, Any]]) -> O
         additional = parse_numeric(c.get("additionalValue"))
         min_value = parse_numeric(c.get("minValue"))
         max_value = parse_numeric(c.get("maxValue"))
+        # Direction comes from constraintType, or from the name when the type is generic
+        # (e.g. name "Minimum LVR" with constraintType OTHER).
+        if "min" not in ctype and "max" not in ctype:
+            ctype = _lower(c.get("name") or "")
         if "min" in ctype:
             candidate = additional if additional is not None else min_value
             min_lo, _ = intersect_bounds((min_lo, None), (candidate, None))

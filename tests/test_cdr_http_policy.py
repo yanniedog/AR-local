@@ -299,3 +299,10 @@ def test_compound_credential_query_names_are_redacted():
     for secret in ("s1", "t1", "k1", "g1"):
         assert secret not in text
     assert "page=2" in text and "product-category=X" in text
+
+
+def test_camel_case_credential_query_names_are_redacted():
+    from cdr_http_policy import sanitize_url
+
+    text = sanitize_url("https://bank.example/x?clientKey=c1&accessKey=a1&pageSize=25")
+    assert "c1" not in text and "a1" not in text and "pageSize=25" in text

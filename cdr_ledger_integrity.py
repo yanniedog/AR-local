@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
@@ -74,7 +75,8 @@ def iter_ledger_dates(epoch: str, today: str) -> Iterable[str]:
 
 def _write_json_atomic(path: Path, data: dict) -> None:
     """Write JSON via a temp file + rename so an interrupt can't leave half a file."""
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    # Unique temp name: concurrent writers of the same manifest must not share one.
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(6).hex()}.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
@@ -298,9 +300,11 @@ def _relink_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
     """Re-link manifests after ``date`` when an older day is (re)written.
 
     Re-running an older ``--date`` after newer manifests exist changes that day's
-    chain sha, which would orphan its successor's ``prev_sha``. Rewrite each later
-    manifest in order so the chain stays contiguous; the daily head case has no
-    successors and does no extra work.
+    chain sha, which would orphan its successor's ``prev_sha``. Only the link is
+    updated: each successor keeps its recorded file hashes and row count, so drift
+    in a later partition is still reported by ``verify_chain`` rather than being
+    re-baselined. A missing or unreadable successor manifest fails closed. An
+    interrupted relink is repaired by re-running the same append (it is idempotent).
     """
     if not state_dir.is_dir():
         return
@@ -311,8 +315,16 @@ def _relink_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
     )
     prev_sha = head_sha
     for day in later:
-        successor = compute_record(runs_root, day, prev_sha, gaps)
-        _write_json_atomic(manifest_path(state_dir, day), successor)
+        path = manifest_path(state_dir, day)
+        try:
+            successor = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"cannot relink unreadable integrity manifest for {day}") from exc
+        if not isinstance(successor, dict) or successor.get("date") != day:
+            raise ValueError(f"cannot relink malformed integrity manifest for {day}")
+        if successor.get("prev_sha") != prev_sha:
+            successor = {**successor, "prev_sha": prev_sha}
+            _write_json_atomic(path, successor)
         prev_sha = chain_sha(successor)
 
 

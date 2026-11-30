@@ -126,3 +126,11 @@ def test_verify_flags_a_fabricated_gap_partition(tmp_path):
     v = rep.verify_replica(runs, state, dest, epoch=EPOCH, today=TODAY)
     assert ("2026-05-14", "GAP_FABRICATED") in {(f["date"], f["issue"]) for f in v["findings"]}
     assert v["ok"] is False
+
+
+def test_an_empty_gap_directory_is_not_fabricated_data(tmp_path):
+    runs, state = _seed(tmp_path)
+    dest = tmp_path / "backup"
+    rep.replicate(runs, state, dest, epoch=EPOCH, today=TODAY)
+    (dest / "2026-05-14" / "_exports").mkdir(parents=True)
+    assert rep.verify_replica(runs, state, dest, epoch=EPOCH, today=TODAY)["ok"] is True

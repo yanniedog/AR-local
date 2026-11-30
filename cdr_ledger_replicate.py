@@ -159,7 +159,7 @@ def verify_replica(
         if manifest.get("gap"):
             # A gap day has no source partition, so any replica copy is fabricated
             # (cdr_ledger_integrity.verify_chain reports the same as GAP_FABRICATED).
-            if dst.exists():
+            if dst.is_dir() and any(path.is_file() for path in dst.rglob("*")):
                 findings.append({"date": date, "issue": "GAP_FABRICATED"})
             continue
         if not dst.is_dir():

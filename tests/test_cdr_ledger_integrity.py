@@ -256,3 +256,24 @@ def test_rewriting_an_older_day_relinks_its_successors(tmp_path):
     make_partition(runs, "2026-05-15", sqlite_bytes=b"healed-db-bytes")
     li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
     assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
+
+
+def test_relinking_keeps_successor_baselines_so_later_drift_is_still_reported(tmp_path):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-16", sqlite_bytes=b"tampered")
+    li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
+    report = li.verify_chain(runs, state, EPOCH, TODAY, GAPS)
+    assert report["ok"] is False
+    assert any(f.get("date") == "2026-05-16" and f.get("issue") == "CHANGED" for f in report["findings"])
+
+
+def test_relinking_fails_closed_on_an_unreadable_successor(tmp_path):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    li.manifest_path(state, "2026-05-16").write_text("{broken", encoding="utf-8")
+    with pytest.raises(ValueError, match="unreadable integrity manifest for 2026-05-16"):
+        li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
+    assert li.manifest_path(state, "2026-05-16").read_text(encoding="utf-8") == "{broken"

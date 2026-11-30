@@ -137,7 +137,9 @@ def _sensitive_query_name(name: str) -> bool:
     lowered = name.lower()
     if lowered in _SENSITIVE_QUERY_NAMES or any(part in lowered for part in _SENSITIVE_QUERY_PARTS):
         return True
-    return any(segment in _SENSITIVE_QUERY_SEGMENTS for segment in re.split(r"[-_.]", lowered))
+    # Split on separators and camel-case boundaries (clientKey, accessKey, urlSig).
+    segments = re.split(r"[-_.]|(?<=[a-z0-9])(?=[A-Z])", name)
+    return any(segment.lower() in _SENSITIVE_QUERY_SEGMENTS for segment in segments)
 
 
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
