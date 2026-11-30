@@ -1,6 +1,8 @@
 """Runtime contract validation and cohort metadata for optional app payloads."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from typing import Any, Mapping
 
 MAX_V2_MANIFEST_BYTES = 64 * 1024
@@ -50,8 +52,21 @@ def validate_coverage(value: Any) -> None:
     if len(value.get("failures") or []) > MAX_COVERAGE_FAILURE_GROUPS:
         raise ValueError("coverage.failures exceeds the contract limit")
     for field in ("providers_attempted", "providers_succeeded"):
-        if field in value and (not isinstance(value[field], int) or value[field] < 0):
+        # bool is an int subclass in Python, but the JSON Schema integer rejects it.
+        if field in value and (isinstance(value[field], bool) or not isinstance(value[field], int) or value[field] < 0):
             raise ValueError(f"coverage.{field} must be a non-negative integer")
+    if "observed_at" in value and not _is_date_time(value["observed_at"]):
+        raise ValueError("coverage.observed_at must be an RFC 3339 date-time")
+
+
+def _is_date_time(value: Any) -> bool:
+    if not isinstance(value, str) or "T" not in value.upper():
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None
 
 
 def validate_product_history(value: Any) -> None:

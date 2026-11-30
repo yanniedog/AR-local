@@ -318,3 +318,27 @@ def test_rejects_empty_selection_before_writing(tmp_path: Path) -> None:
         build_app_sample(source, output)
 
     assert not output.exists()
+
+
+def test_rejects_a_sample_with_one_empty_section(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    output = tmp_path / "sample"
+    source.mkdir()
+    _write_source(source)
+    manifest = json.loads((source / "manifest.json").read_text())
+    core_path = source / manifest["files"]["core"]["name"]
+    core = json.loads(gzip.decompress(core_path.read_bytes()))
+    assert len(core["sections"]) > 1
+    first = sorted(core["sections"])[0]
+    core["sections"][first]["rates"] = []
+    compressed = gzip.compress(json.dumps(core).encode())
+    core_path.write_bytes(compressed)
+    manifest["files"]["core"].update(
+        bytes=len(compressed), sha256=hashlib.sha256(compressed).hexdigest()
+    )
+    (source / "manifest.json").write_text(json.dumps(manifest))
+
+    with pytest.raises(ValueError, match=f"empty sections: {first}"):
+        build_app_sample(source, output)
+
+    assert not output.exists()

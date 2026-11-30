@@ -241,3 +241,13 @@ def test_duplicate_semantic_identity_conflict_still_holds_gap(tmp_path, days, fi
     history = build(tmp_path, days)
     assert history['products'][KEY][2] is None
     assert history['classification_projection']['held_product_days'] == 1
+
+
+def test_history_publishes_only_the_latest_contract_window(tmp_path, days, monkeypatch):
+    import app_payload_v2
+
+    monkeypatch.setattr(app_payload_v2, "MAX_HISTORY_DATES", 3)
+    payload = build(tmp_path, days)
+    coverage = payload["coverage"]
+    assert coverage["date_count"] == 3
+    assert (coverage["first_date"], coverage["last_date"]) == (sorted(days)[-3], max(days))

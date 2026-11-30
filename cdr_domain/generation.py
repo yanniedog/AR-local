@@ -318,6 +318,12 @@ def build_generation_candidate(
             PricingStatus.UNKNOWN,
         }:
             raise ValueError("visible rates contradict the product pricing status")
+        # evidence._pricing_status only reports complete/partial when a rate exists.
+        if not product.rates and product.evidence.pricing_status in {
+            PricingStatus.COMPLETE,
+            PricingStatus.PARTIAL,
+        }:
+            raise ValueError("a priced status requires at least one visible rate")
         if parse_rfc3339(product.evidence.observed_at) > observed_at:
             raise ValueError("product evidence cannot postdate its generation")
     validate_contract(

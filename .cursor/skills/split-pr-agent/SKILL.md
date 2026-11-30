@@ -36,10 +36,10 @@ If partitioned WIP mentions Pi deploy or parity URLs, reference **`docs/UNIVERSA
 - **Recoverable snapshot** before moving hunks:
 
 ```bash
-# Git Bash / Linux / macOS — not Windows cmd
-SHA=$(git stash create "pre-split")
-if [ -n "$SHA" ]; then
-  git update-ref "refs/backup/pre-split-$(date +%s)" "$SHA"
+# Git Bash / Linux / macOS (not Windows cmd). `git stash create` ignores untracked
+# files, so push a stash that includes them, re-apply it to keep working, and pin it.
+if git stash push --include-untracked -m "pre-split" >/dev/null && git stash apply --index -q; then
+  git update-ref "refs/backup/pre-split-$(date +%s)" "$(git rev-parse stash@{0})"
 fi
 ```
 

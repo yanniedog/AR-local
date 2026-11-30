@@ -176,6 +176,16 @@ def _failure_rollup(failures: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any
     ]
 
 
+def _valid_date_time(value: Any) -> bool:
+    if not isinstance(value, str) or "T" not in value.upper():
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None
+
+
 def app_coverage_aliases(coverage: Mapping[str, Any]) -> Dict[str, Any]:
     """Add the legacy app-facing names without replacing the canonical contract."""
     result = dict(coverage)
@@ -199,9 +209,16 @@ def app_coverage_aliases(coverage: Mapping[str, Any]) -> Dict[str, Any]:
             .isoformat()
             .replace("+00:00", "Z")
         )
-    result.setdefault("observed_at", observed_at)
-    result.setdefault("providers_succeeded", succeeded)
-    result.setdefault("providers_attempted", attempted)
+    # Keep an existing alias only when it already meets the published schema; a legacy
+    # null/boolean/malformed value is replaced by the derived one (or dropped).
+    if not _valid_date_time(result.get("observed_at")):
+        result.pop("observed_at", None)
+        if observed_at:
+            result["observed_at"] = observed_at
+    for field, derived in (("providers_succeeded", succeeded), ("providers_attempted", attempted)):
+        current = result.get(field)
+        if isinstance(current, bool) or not isinstance(current, int) or current < 0:
+            result[field] = derived
     result.setdefault("failures", list(provider_failures))
     return result
 
@@ -506,6 +523,13 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
             current_register(run_root, status, run_root.name, allow_filtered=True, ingest_root=True)
         names = {row['provider_dir'] for row in unavailable}
         dataset['holder_attempts'] = [name for name in dataset['holder_attempts'] if name not in names]
+        # A resume or rerun can leave holder directories from an earlier invocation.
+        # When this ingest's status lists its providers, count only those it attempted;
+        # providers with rows or failures are still counted by coverage_summary.
+        states = [row for row in status.get('provider_states', []) if row.get('provider_dir')]
+        if states:
+            attempted_dirs = {row['provider_dir'] for row in states if row.get('state') != 'not_attempted'}
+            dataset['holder_attempts'] = [name for name in dataset['holder_attempts'] if name in attempted_dirs]
         dataset['prd_unavailable'] = [
             {key: row[key] for key in ('provider_uid', 'provider_dir', 'brand_name', 'population_known', 'prd_availability')}
             for row in unavailable]

@@ -364,3 +364,34 @@ def test_sub_one_percent_deposit_rates_are_normalized_before_export():
     divisor = cdr_clean_export.rate_divisor(rows, "deposit")
     assert divisor == 100
     assert cdr_clean_export.normalized_rate_text("0.85", divisor, "deposit") == "0.0085"
+
+
+def test_parse_banks_run_ignores_holder_dirs_left_by_an_earlier_invocation(tmp_path):
+    run_root = tmp_path / "2026-08-04"
+    banks_root = run_root / "banks"
+    for name in ("Current Bank", "Stale Bank"):
+        (banks_root / "_holders" / name).mkdir(parents=True)
+    (banks_root / "ingest-status.json").write_text(json.dumps({
+        "provider_states": [{"provider_dir": "Current Bank", "state": "succeeded"}],
+    }), encoding="utf-8")
+
+    banks = cdr_clean_export.parse_banks_run(run_root)
+
+    assert banks["holder_attempts"] == ["Current Bank"]
+
+
+def test_coverage_aliases_replace_schema_invalid_legacy_values():
+    from app_payload_contracts import validate_coverage
+
+    legacy = {
+        "schema_version": 1, "observed_on": "2026-08-04", "counts": {"providers_succeeded": 3, "providers_attempted": 4},
+        "sections": {}, "provider_failures": [], "observed_at": None,
+        "providers_succeeded": True, "providers_attempted": False,
+    }
+    coverage = cdr_clean_export.app_coverage_aliases(legacy)
+    assert coverage["observed_at"].endswith("Z")
+    assert (coverage["providers_succeeded"], coverage["providers_attempted"]) == (3, 4)
+    validate_coverage(coverage)
+    for bad in ({"providers_attempted": True}, {"observed_at": "yesterday"}):
+        with pytest.raises(ValueError):
+            validate_coverage({**coverage, **bad})

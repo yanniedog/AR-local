@@ -35,6 +35,7 @@ from app_payload_common import (
     utc_now_iso,
 )
 from app_payload_contracts import (
+    MAX_HISTORY_DATES,
     MAX_V2_ASSET_BYTES,
     MAX_V2_ASSET_UNCOMPRESSED_BYTES,
     MAX_V2_MANIFEST_BYTES,
@@ -157,7 +158,9 @@ def _aggregate(values: Iterable[float]) -> Optional[Dict[str, Any]]:
 
 def build_product_history(exports_dir: Path, *, run_date: str) -> Dict[str, Any]:
     """Build standard-only per-product best-rate history; never interpolate gaps."""
-    dates = app_payload_mobile._history_dates(exports_dir, run_date)
+    # Runs are retained indefinitely; publish the latest window the contract allows so
+    # the build keeps working once the archive passes MAX_HISTORY_DATES days.
+    dates = app_payload_mobile._history_dates(exports_dir, run_date)[-MAX_HISTORY_DATES:]
     identities: Dict[str, List[Optional[float]]] = {}
     aliases_by_identity: Dict[str, set[str]] = {}
     alias_dates: Dict[str, set[str]] = {}
