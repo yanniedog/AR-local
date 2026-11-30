@@ -279,3 +279,23 @@ def test_dns_resolution_is_bounded_by_the_request_deadline():
         )
     assert caught.value.code == "deadline_exceeded"
     assert time.monotonic() - started < 0.25
+
+
+def test_multicast_dns_answers_are_rejected():
+    import pytest
+    from cdr_http_policy import HttpPolicyError, _public_address
+
+    for value in ("224.0.0.1", "ff0e::1"):
+        with pytest.raises(HttpPolicyError):
+            _public_address(value)
+
+
+def test_compound_credential_query_names_are_redacted():
+    from cdr_http_policy import sanitize_url
+
+    url = ("https://bank.example/cds-au/v1/banking/products?client_secret=s1&refresh_token=t1"
+           "&x-api-key=k1&X-Amz-Signature=g1&page=2&product-category=X")
+    text = sanitize_url(url)
+    for secret in ("s1", "t1", "k1", "g1"):
+        assert secret not in text
+    assert "page=2" in text and "product-category=X" in text

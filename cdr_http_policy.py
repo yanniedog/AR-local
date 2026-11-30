@@ -127,6 +127,19 @@ _SENSITIVE_QUERY_NAMES = frozenset(
         "token",
     }
 )
+# Compound names (client_secret, refresh_token, x-api-key, x-amz-signature) carry the
+# same credentials as the exact names above, so redact by name segment too.
+_SENSITIVE_QUERY_PARTS = ("token", "secret", "password", "signature", "credential", "apikey", "api_key", "api-key")
+_SENSITIVE_QUERY_SEGMENTS = frozenset({"key", "sig"})
+
+
+def _sensitive_query_name(name: str) -> bool:
+    lowered = name.lower()
+    if lowered in _SENSITIVE_QUERY_NAMES or any(part in lowered for part in _SENSITIVE_QUERY_PARTS):
+        return True
+    return any(segment in _SENSITIVE_QUERY_SEGMENTS for segment in re.split(r"[-_.]", lowered))
+
+
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _SINGLETON_RESPONSE_HEADERS = frozenset(
     {"content-encoding", "content-length", "location", "retry-after"}
@@ -204,7 +217,9 @@ def _public_address(value: str) -> str:
         raise HttpPolicyError("dns_invalid_address", "DNS returned an invalid address") from error
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    if not address.is_global:
+    # is_global is true for global multicast (224.0.0.0/4 ranges, ff0e::/16), which is
+    # not a unicast server; reject it explicitly.
+    if not address.is_global or address.is_multicast:
         raise HttpPolicyError("ssrf_address_forbidden", "DNS returned a non-public address")
     return address.compressed
 
@@ -261,7 +276,7 @@ def sanitize_url(url: str) -> str:
             return "<invalid-url>"
         query = []
         for name, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True):
-            safe_value = "[REDACTED]" if name.lower() in _SENSITIVE_QUERY_NAMES else value[:256]
+            safe_value = "[REDACTED]" if _sensitive_query_name(name) else value[:256]
             query.append((name[:128], safe_value))
         authority = host
         if parsed.port and parsed.port != 443:

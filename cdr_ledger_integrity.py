@@ -289,7 +289,31 @@ def append_day_manifest(
             prev_sha = chain_sha(filler)
     record = compute_record(runs_root, date, prev_sha, gaps)
     _write_json_atomic(manifest_path(state_dir, date), record)
+    _relink_successors(runs_root, state_dir, epoch, date, chain_sha(record), gaps)
     return record
+
+
+def _relink_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
+                       head_sha: str, gaps: set) -> None:
+    """Re-link manifests after ``date`` when an older day is (re)written.
+
+    Re-running an older ``--date`` after newer manifests exist changes that day's
+    chain sha, which would orphan its successor's ``prev_sha``. Rewrite each later
+    manifest in order so the chain stays contiguous; the daily head case has no
+    successors and does no extra work.
+    """
+    if not state_dir.is_dir():
+        return
+    later = sorted(
+        day
+        for path in state_dir.glob(f"*{_MANIFEST_SUFFIX}")
+        if _DATE_RE.match(day := path.name[: -len(_MANIFEST_SUFFIX)]) and epoch <= day and day > date
+    )
+    prev_sha = head_sha
+    for day in later:
+        successor = compute_record(runs_root, day, prev_sha, gaps)
+        _write_json_atomic(manifest_path(state_dir, day), successor)
+        prev_sha = chain_sha(successor)
 
 
 def verify_chain(

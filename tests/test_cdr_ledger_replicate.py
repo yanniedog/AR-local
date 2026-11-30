@@ -116,3 +116,13 @@ def test_unreadable_source_manifest_is_surfaced_not_skipped(tmp_path):
     issues = {(f["date"], f["issue"]) for f in v["findings"]}
     assert ("2026-05-15", "UNREADABLE_MANIFEST") in issues
     assert v["ok"] is False
+
+
+def test_verify_flags_a_fabricated_gap_partition(tmp_path):
+    runs, state = _seed(tmp_path)
+    dest = tmp_path / "backup"
+    rep.replicate(runs, state, dest, epoch=EPOCH, today=TODAY)
+    _make_partition(dest, "2026-05-14")  # a copy for an explicit gap day
+    v = rep.verify_replica(runs, state, dest, epoch=EPOCH, today=TODAY)
+    assert ("2026-05-14", "GAP_FABRICATED") in {(f["date"], f["issue"]) for f in v["findings"]}
+    assert v["ok"] is False

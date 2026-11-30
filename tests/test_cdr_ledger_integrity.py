@@ -245,3 +245,14 @@ def test_append_day_manifest_first_day_prev_sha_none(tmp_path):
     rec = li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
     assert rec["prev_sha"] is None  # no prior manifest exists
     assert li.manifest_path(state, "2026-05-13").is_file()
+
+
+def test_rewriting_an_older_day_relinks_its_successors(tmp_path):
+    # Re-running an older --date after newer manifests exist (e.g. self-healing a
+    # day whose partition changed) must keep the chain contiguous.
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-15", sqlite_bytes=b"healed-db-bytes")
+    li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
