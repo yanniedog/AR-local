@@ -47,14 +47,14 @@ def _payment_text(value: str, duration: Any) -> str:
     text = " ".join(value.lower().split())
     prefix, separator, disclosure = text.partition(" interest paid ")
     if not separator:
-        return _lower(value)
+        return text
     years = re.fullmatch(r"(\d+) years?", prefix)
     days = re.fullmatch(r"(\d+) - (\d+) days", prefix)
     term = str(duration or "").strip().upper()
     if ((years and term == f"P{years[1]}Y")
             or (days and term == f"P{days[1]}D - P{days[2]}D")):
         return f"interest paid {disclosure}"
-    return _lower(value)
+    return text
 
 
 def _valid_months(value: float) -> Optional[float]:

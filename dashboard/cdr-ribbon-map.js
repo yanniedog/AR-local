@@ -467,7 +467,7 @@
   function paymentTextForTerm(value, duration) {
     var text = lower(value).replace(/\s+/g, ' ');
     var parts = /^(.*?) interest paid (.+)$/.exec(text);
-    if (!parts) return lower(value);
+    if (!parts) return text;
     var years = /^(\d+) years?$/.exec(parts[1]);
     var days = /^(\d+) - (\d+) days$/.exec(parts[1]);
     var term = String(duration || '').trim().toUpperCase();
@@ -475,7 +475,7 @@
         (days && term === 'P' + days[1] + 'D - P' + days[2] + 'D')) {
       return 'interest paid ' + parts[2];
     }
-    return lower(value);
+    return text;
   }
 
   function normalizeDepositRateType(raw) {

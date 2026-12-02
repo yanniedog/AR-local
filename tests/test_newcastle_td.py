@@ -20,7 +20,9 @@ def test_newcastle_durations_and_payment_schedules():
     for rate in product["depositRates"]:
         flat = {"rate_family": "deposit", "term": rate["additionalValue"], "product_name": product["name"]}
         row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
-        disclosure = rate["additionalInfo"].split("Interest paid ")[1]
+        wording = " ".join(rate["additionalInfo"].lower().split())
+        prefix, separator, disclosure = wording.partition(" interest paid ")
+        assert prefix and separator
         expected = {"monthly": "monthly", "quarterly": "quarterly", "half-yearly": "semi_annually",
                     "annually": "annually", "at maturity": "at_maturity"}[disclosure]
         assert _payment_text(rate["additionalInfo"], flat["term"]) == f"interest paid {disclosure}"
@@ -32,6 +34,16 @@ def test_newcastle_durations_and_payment_schedules():
         rows.append([int(row["term_months"]) if row["term_months"] else None, expected])
         schedules.append(expected)
         browser_inputs.append({**flat, "details_json": json.dumps(rate)})
+    # Banks can supply the payment statement on its own in the disclosure field.
+    spaced = "  Interest   paid   half-yearly  "
+    rate = next(rate for rate in product["depositRates"] if "half-yearly" in rate["additionalInfo"])
+    rate = {**rate, "additionalInfo": spaced}
+    flat = {"rate_family": "deposit", "term": rate["additionalValue"], "product_name": product["name"]}
+    assert _payment_text(spaced, flat["term"]) == "interest paid half-yearly"
+    row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
+    assert row["interest_payment"] == "semi_annually"
+    browser_inputs.append({**flat, "details_json": json.dumps(rate)})
+    rows.append([int(row["term_months"]) if row["term_months"] else None, "semi_annually"])
     assert ranged == 22
     assert Counter(schedules) == {"monthly": 14, "quarterly": 5, "semi_annually": 5,
                                   "annually": 4, "at_maturity": 12}
