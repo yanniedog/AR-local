@@ -325,6 +325,10 @@ def test_income_plus_monthly_description_matches_payment_frequency():
 
 def dashboard_payments(flat, rates):
     dashboard_rows = [dict(flat, details_json=json.dumps(rate)) for rate in rates]
+    return dashboard_row_payments(dashboard_rows)
+
+
+def dashboard_row_payments(dashboard_rows):
     program = """
         global.window = {};
         require('./dashboard/cdr-ribbon-map.js');
@@ -354,3 +358,26 @@ def test_investment_plus_payment_depends_on_term_and_annual_frequency():
     exported = [ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate) for rate in cases]
     assert [row["interest_payment"] for row in exported] == expected
     assert dashboard_payments(flat, cases) == expected
+
+
+def test_dashboard_legacy_amb_rows_use_only_the_matching_dates_retained_disclosure():
+    from cdr_clean_export import detail_json
+    from cdr_dashboard_bank_sql import restore_legacy_td_payments
+
+    with sqlite3.connect(":memory:") as con:
+        con.execute("CREATE TABLE bank_products (run_date, dataset, product_key, details_json)")
+        for day, filename in [("2026-11-29", "amb-income-plus-cdr-20261129.json"),
+                              ("2026-12-02", "amb-investment-plus-cdr-20261202.json")]:
+            product = json.loads((FIXTURES / filename).read_bytes())["data"]
+            key = "|".join(["Australian Military Bank", product["productId"], product["productCategory"], product["name"]])
+            con.execute("INSERT INTO bank_products VALUES (?, 'TD', ?, ?)", (day, key, detail_json(product)))
+            rows = [{"provider": "Australian Military Bank", "product_id": product["productId"], "product_key": key,
+                     "product_name": product["name"], "rate_type": rate["depositRateType"], "rate": rate["rate"],
+                     "term": rate["additionalValue"], "application_frequency": rate["applicationFrequency"],
+                     "application_type": rate["applicationType"]} for rate in product["depositRates"]]
+            restore_legacy_td_payments(con, day, rows)
+            expected = ["monthly" if product["name"] == "Income Plus" else
+                        "annually" if parse_term_months(row["term"]) > 12 else "at_maturity" for row in rows]
+            assert dashboard_row_payments(rows) == expected
+            restore_legacy_td_payments(con, "unavailable", rows)
+            assert set(dashboard_row_payments(rows)) == {"unknown"}

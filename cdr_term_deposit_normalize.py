@@ -104,6 +104,18 @@ def parse_term_months(duration: Any) -> Optional[float]:
     number = _positive_number(t)
     return _valid_months(number) if number is not None else None
 
+def _product_payment_disclosure(description, app_type, cadence, term_months, rate_term):
+    if app_type not in {"maturity", "at_maturity"}:
+        return None
+    description = _lower(description)
+    if description == _INCOME_PLUS_MONTHLY_DISCLOSURE and cadence == "monthly":
+        return "monthly"
+    if (description == _INVESTMENT_PLUS_DISCLOSURE and cadence == "annually"
+            and term_months in range(13, 37) and _lower(rate_term) == f"p{int(term_months)}m"):
+        return "annually"
+    return None
+
+
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float], *,
                                product_description: str = "") -> str:
     app_type = _lower(item.get("applicationType"))
@@ -133,18 +145,9 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             explicit.add(_PAYMENT_LABELS[match[1]])
         elif _PAYMENT_PROSE.search(lowered):
             unreviewed_payment_prose = True
-    # This product disclosure is unqualified and was checked against the bank's
-    # published payment table. Use it only with corroborating row frequency.
-    description = _lower(product_description)
-    if (description == _INCOME_PLUS_MONTHLY_DISCLOSURE
-            and cadence == "monthly" and app_type in {"maturity", "at_maturity"}):
-        explicit.add("monthly")
-    # The Investment Plus retail table identifies 13–36 month offers as annual.
-    # Require the individual rate's term and schedule to agree with that column.
-    if (description == _INVESTMENT_PLUS_DISCLOSURE and cadence == "annually"
-            and app_type in {"maturity", "at_maturity"} and term_months in range(13, 37)
-            and _lower(item.get("additionalValue")) == f"p{int(term_months)}m"):
-        explicit.add("annually")
+    disclosure = _product_payment_disclosure(product_description, app_type, cadence, term_months, item.get("additionalValue"))
+    if disclosure:
+        explicit.add(disclosure)
     if unreviewed_payment_prose or len(explicit) > 1:
         return "unknown"
     named = next(iter(explicit), None)
