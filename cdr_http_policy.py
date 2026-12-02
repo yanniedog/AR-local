@@ -23,6 +23,8 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 
+from cdr_tls_context import verified_cdr_tls_context
+
 
 @dataclass(frozen=True)
 class HttpPolicy:
@@ -447,7 +449,7 @@ def _exchange_once(
     timeout: float,
     policy: HttpPolicy,
 ) -> WireResponse:
-    connection = _PinnedHTTPSConnection(target, timeout=timeout, context=ssl.create_default_context())
+    connection = _PinnedHTTPSConnection(target, timeout=timeout, context=verified_cdr_tls_context(target.host))
     timeout_guard = threading.Timer(timeout, connection.close)
     timeout_guard.daemon = True
     timeout_guard.start()

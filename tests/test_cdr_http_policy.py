@@ -20,6 +20,7 @@ from cdr_http_policy import (
     request_https,
     resolve_public_https_url,
 )
+from cdr_tls_context import verified_cdr_tls_context
 
 
 def resolver_for(*addresses: str):
@@ -48,6 +49,30 @@ def response(status=200, *, headers=None, body=b"{}", peer_ip="8.8.8.8"):
         wire_sha256=hashlib.sha256(body).hexdigest(),
         peer_ip=peer_ip,
     )
+
+
+@pytest.mark.parametrize("host,bank_australia", [
+    ("public.cdr.bankaust.com.au", True),
+    ("other.cdr.bankaust.com.au", False),
+    ("public.cdr.bankaust.com.au.example", False),
+])
+def test_certificate_chain_material_is_exact_host_only_and_cannot_anchor(monkeypatch, host, bank_australia):
+    default = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    default.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    flags = default.verify_flags
+    monkeypatch.setattr(ssl, "create_default_context", lambda: default)
+
+    context = verified_cdr_tls_context(host)
+
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    fingerprints = {hashlib.sha256(der).hexdigest() for der in context.get_ca_certs(binary_form=True)}
+    if bank_australia:
+        assert context.verify_flags == flags & ~ssl.VERIFY_X509_PARTIAL_CHAIN
+        assert fingerprints == {"c6270a150691fbe190d831f5139bdfeecf7b298b4fa0ca17306a69d7e91e7ba2"}
+    else:
+        assert context.verify_flags == flags
+        assert fingerprints == set()
 
 
 @pytest.mark.parametrize(
