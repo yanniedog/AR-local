@@ -14,9 +14,13 @@ acceptance. D003/T008 still need actual pinned-tool, corpus and runtime evidence
 2. `structured_review.create_job` binds a retained PDF version, parent extraction,
    original/text/coverage hashes, selected pages, actor and time. No acquisition
    occurs. Candidate admission retains untrusted supplied page text and unknowns.
-3. `propose` validates the closed `structured-review-v1.json` contract. Reviewed
-   text has distinct page-relative regions; each cell names its headers and units.
-   Every qualifier names its marker, note, targets and relationship explicitly.
+3. `propose` validates the schema digest bound to the job. Existing callers of
+   `create_job` produce `structured-review-v1.json` jobs while workers are being
+   upgraded. Upgrade every eligible worker to a release that reads both digests
+   before passing `schema_version='1.1'` to the controller. The amended
+   `structured-review-v1.1.json` requires explicit cell headers and permits an
+   empty list of associated units. A qualifier can target a unit as well as a
+   cell, clause or header. Each qualifier binds its marker, note and relationship.
    Unknowns remain explicit and prevent positive review.
 4. A separate human structure reviewer supplies exact proposal/candidate/source
    evidence, all required checks and the observed previous review identity.
@@ -41,6 +45,10 @@ without changing prior receipts. Reporting first excludes superseded and unrelat
 source versions; a revoked old candidate cannot block a valid admitted replacement.
 Historical monetary validation also checks structural decisions; partial structure
 does not bypass its existing complete-extraction requirement.
+Historical queue admission and preparation verify the pinned observations,
+document version, extraction and latest accepted structural review. Current jobs
+also require the reviewed document version to remain current for every selected
+product.
 
 Reads work with the existing read-only publisher connection. An operation may reuse
 bounded immutable blob bytes (512 cached identities, 32 MiB cache capacity, with

@@ -162,12 +162,16 @@ def record_change(store: EvidenceStore, *, product_key: str, before_revision_id:
 
 def _validate_change_sources(store, product_key, revisions, before_revision_id, after_revision_id,
                              kind, evidence, observed):
+    from .structured_admission import validate_term
     for identity in revisions:
         term = store.db.execute("SELECT o.product_key,r.status FROM term_revisions t JOIN observations o USING(observation_id) "
                                 "JOIN reviews r ON r.sequence=(SELECT MAX(sequence) FROM reviews WHERE term_revision_id=t.term_revision_id) "
                                 "WHERE t.term_revision_id=?", (identity,)).fetchone()
         if not term or term["product_key"] != product_key or term["status"] != "validated":
             raise ValueError("Changes require validated revisions belonging to this product")
+        # The predecessor may have been superseded by genuinely changed source
+        # bytes. Its independent structure review must still be accepted.
+        validate_term(store, identity, current=identity == after_revision_id)
     if kind == "removed":
         from .removal_admission import require_replacement
         require_replacement(store, product_key, before_revision_id, evidence, observed)
