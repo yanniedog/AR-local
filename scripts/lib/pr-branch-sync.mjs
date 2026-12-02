@@ -125,8 +125,8 @@ export function updatePrBranch(prNumber, { dryRun = false, force = false } = {})
   };
 }
 
-export function closeoutSquashMerge(prNumber, { dryRun = false } = {}) {
-  const result = mergePullRequest(prNumber, { dryRun });
+export function closeoutSquashMerge(prNumber, { dryRun = false, expectedHead } = {}) {
+  const result = mergePullRequest(prNumber, { dryRun, expectedHead });
   if (!result.ok) {
     return {
       ok: false,
@@ -143,7 +143,7 @@ export function closeoutSquashMerge(prNumber, { dryRun = false } = {}) {
   };
 }
 
-export function progressPullRequest(prNumber, { dryRun = false, syncBranch = true, closeout = true,
+export function progressPullRequest(prNumber, { dryRun = false, syncBranch = true, closeout = true, expectedHead,
   fetchMeta = fetchPrMergeMeta, updateBranch = updatePrBranch, merge = closeoutSquashMerge, disarm = disarmNativeAutoMerge } = {}) {
   const meta = fetchMeta(prNumber);
   if (meta.autoMergeRequest && !dryRun) disarm(prNumber);
@@ -180,7 +180,7 @@ export function progressPullRequest(prNumber, { dryRun = false, syncBranch = tru
     out.sync = { ok: true, action: 'skipped', detail: state.detail, exitCode: 0 };
   }
   if (closeout) {
-    out.merge = merge(prNumber, { dryRun });
+    out.merge = merge(prNumber, { dryRun, expectedHead });
     if (!out.merge.ok) out.ok = false;
   }
   return out;

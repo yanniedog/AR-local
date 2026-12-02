@@ -80,7 +80,7 @@ export function disarmNativeAutoMerge(prNumber, { read = ghJson, run = spawnSync
   if (pr.autoMergeRequest) runGh(run, ['pr', 'merge', String(prNumber), '--disable-auto']);
 }
 
-export function mergePullRequest(prNumber, { dryRun = false, readCi = readMergeCi, reviewWindow = readReviewWindow,
+export function mergePullRequest(prNumber, { dryRun = false, expectedHead, readCi = readMergeCi, reviewWindow = readReviewWindow,
   disarm = disarmNativeAutoMerge, run = spawnSync } = {}) {
   const blocked = (stderr, exitCode = 2) => ({ ok: false, stdout: '', stderr, exitCode });
   if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return blocked('Invalid PR number', 1);
@@ -95,6 +95,9 @@ export function mergePullRequest(prNumber, { dryRun = false, readCi = readMergeC
     const detail = ci.error || (ci.failed ? `CI failed: ${(ci.failedNames || []).join(', ')}` :
       `CI pending: ${(ci.pendingNames || []).join(', ') || 'verified current head unavailable'}`);
     return blocked(detail, ci.ok && !ci.failed && ci.pending ? 2 : 1);
+  }
+  if (expectedHead !== undefined && ci.headSha !== expectedHead) {
+    return blocked(`Reviewed checkout ${expectedHead} differs from PR head ${ci.headSha}; review the current head before merging.`);
   }
   try {
     if (!reviewWindow(prNumber, ci)) return blocked('Review window open. Retry guarded closeout after ten minutes.');

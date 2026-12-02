@@ -322,7 +322,7 @@ const closeoutSteps = [];
 const closeoutOptions = { readCi: () => { closeoutSteps.push('CI'); return ciGreen; },
   disarm: () => closeoutSteps.push('disarm'),
   reviewWindow: () => { closeoutSteps.push('review'); return true; } };
-assert.equal(mergePullRequest(42, { ...closeoutOptions, run: (_, args) => {
+assert.equal(mergePullRequest(42, { ...closeoutOptions, expectedHead: head, run: (_, args) => {
   closeoutSteps.push('merge');
   assert.deepEqual(args, ['api', '--method', 'PUT', `repos/${repository}/pulls/42/merge`,
     '-f', 'merge_method=squash', '-f', `sha=${head}`]);
@@ -331,6 +331,10 @@ assert.equal(mergePullRequest(42, { ...closeoutOptions, run: (_, args) => {
 assert.deepEqual(closeoutSteps, ['disarm', 'CI', 'review', 'merge']);
 closeoutSteps.length = 0;
 const doNotMerge = () => { throw new Error('must not merge'); };
+assert.match(mergePullRequest(42, { ...closeoutOptions, expectedHead: 'f'.repeat(40),
+  reviewWindow: doNotMerge, run: doNotMerge }).stderr, /differs from PR head/);
+assert.deepEqual(closeoutSteps, ['disarm', 'CI']);
+closeoutSteps.length = 0;
 assert.equal(mergePullRequest(42, { ...closeoutOptions, reviewWindow: () => false, run: doNotMerge }).exitCode, 2);
 assert.deepEqual(closeoutSteps, ['disarm', 'CI']);
 assert.equal(mergePullRequest(42, { ...closeoutOptions, dryRun: true, disarm: doNotMerge, run: doNotMerge }).ok, true);
