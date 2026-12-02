@@ -158,7 +158,7 @@ def test_frequency_map_is_pinned_to_browser_mirror():
 
 def test_submonth_td_projection_includes_maturity_endpoint():
     program = r"""
-        const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8');
+        const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8').replace(/\r\n/g, '\n');
         const start = source.indexOf('  function simulateTd(opts) {');
         const bodyStart = source.indexOf('{', start) + 1;
         const end = source.indexOf('\n  }\n\n  // ---------------------------------------------------------------------------\n  // Inputs', bodyStart);
@@ -320,3 +320,15 @@ def test_income_plus_monthly_description_matches_payment_frequency():
         if rate["applicationType"] == "MATURITY":
             terms[rate["additionalValue"]] = rate["rate"]
     assert terms == {"P6M": "0.056", "P9M": "0.0525"}
+
+    dashboard_rows = [dict(flat, details_json=json.dumps(rate)) for rate in product["depositRates"]]
+    program = """
+        global.window = {};
+        require('./dashboard/cdr-ribbon-map.js');
+        const rows = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const offers = window.LocalCdrRibbonMap.toRibbonProducts(rows, 'TD');
+        process.stdout.write(JSON.stringify(offers.map(offer => offer.row.interest_payment)));
+    """
+    result = subprocess.run(["node", "-e", program], input=json.dumps(dashboard_rows),
+                            text=True, capture_output=True, check=True, cwd=FIXTURES.parents[2])
+    assert json.loads(result.stdout) == ["monthly"] * len(dashboard_rows)
