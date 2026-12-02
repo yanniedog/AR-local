@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import urlsplit
 
+from app_payload_contracts import is_date_time
+from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION, is_withdrawal_penalty_disclosure
 from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns_for_bank_rate_row
 from cdr_product_facts import clean_fact_rows
 from cdr_replay_rows import ReplayRows
@@ -16,9 +18,6 @@ from cdr_rate_normalize import normalized_rate_value, rate_divisor
 from cdr_product_classification import has_notice_saver_evidence, has_savings_term_deposit_evidence
 from cdr_terms.discovery import discover_references
 from cdr_rate_conditions import encoded as encode_rate_conditions, extract_rate_conditions
-from app_payload_contracts import is_date_time
-
-
 NOISE_KEYS = {
     "links",
     "meta",
@@ -385,7 +384,11 @@ def append_bank_details(
                 "details_json": "{}",
             }
             from cdr_public_rates_legacy import legacy_disposition
-            rate_row['public_rate_disposition'] = legacy_disposition(item, family, rate_row['rate'])
+            if family == "deposit" and is_withdrawal_penalty_disclosure(rec, item):
+                rate_row["rate"] = ""
+                rate_row["public_rate_disposition"] = WITHDRAWAL_PENALTY_DISPOSITION
+            else:
+                rate_row["public_rate_disposition"] = legacy_disposition(item, family, rate_row["rate"])
             ribbons = ribbon_columns_for_bank_rate_row(
                 base.get("dataset") or "",
                 family,

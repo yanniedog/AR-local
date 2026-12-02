@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
+from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_domain.identity import product_uid, provider_uid, rate_semantics
 from cdr_domain.public_pricing import canonical_bytes, decimal_value, semantic_id
 from cdr_domain.public_pricing_validation import validate_programme, validate_wire
@@ -350,6 +351,8 @@ def compile_record(record: Mapping[str, Any], *, provider_name: str, section: st
     for index, rate in enumerate(record.get(rates_key) or []):
         if isinstance(rate, Mapping):
             legacy_ordinals[index] = len(legacy_ordinals) + 1
+            if family == "deposit" and is_withdrawal_penalty_disclosure(record, rate):
+                continue
             semantics = _offer_semantics(rate, family)
             group = groups[canonical_bytes(semantics)]
             group[0].append(rate)
