@@ -55,11 +55,12 @@ def validate_coverage(value: Any) -> None:
         # bool is an int subclass in Python, but the JSON Schema integer rejects it.
         if field in value and (isinstance(value[field], bool) or not isinstance(value[field], int) or value[field] < 0):
             raise ValueError(f"coverage.{field} must be a non-negative integer")
-    if "observed_at" in value and not _is_date_time(value["observed_at"]):
+    if "observed_at" in value and not is_date_time(value["observed_at"]):
         raise ValueError("coverage.observed_at must be an RFC 3339 date-time")
 
 
-def _is_date_time(value: Any) -> bool:
+def is_date_time(value: Any) -> bool:
+    """True for an RFC 3339 date-time with an explicit offset (shared with cdr_clean_export)."""
     if not isinstance(value, str) or "T" not in value.upper():
         return False
     try:

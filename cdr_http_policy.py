@@ -131,14 +131,15 @@ _SENSITIVE_QUERY_NAMES = frozenset(
 # same credentials as the exact names above, so redact by name segment too.
 _SENSITIVE_QUERY_PARTS = ("token", "secret", "password", "signature", "credential", "apikey", "api_key", "api-key")
 _SENSITIVE_QUERY_SEGMENTS = frozenset({"key", "sig"})
+# Separators and camel-case boundaries (clientKey, accessKey, urlSig).
+_QUERY_NAME_SPLIT_RE = re.compile(r"[-_.]|(?<=[a-z0-9])(?=[A-Z])")
 
 
 def _sensitive_query_name(name: str) -> bool:
     lowered = name.lower()
     if lowered in _SENSITIVE_QUERY_NAMES or any(part in lowered for part in _SENSITIVE_QUERY_PARTS):
         return True
-    # Split on separators and camel-case boundaries (clientKey, accessKey, urlSig).
-    segments = re.split(r"[-_.]|(?<=[a-z0-9])(?=[A-Z])", name)
+    segments = _QUERY_NAME_SPLIT_RE.split(name)
     return any(segment.lower() in _SENSITIVE_QUERY_SEGMENTS for segment in segments)
 
 

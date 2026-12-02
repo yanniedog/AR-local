@@ -274,9 +274,14 @@ def test_relinking_fails_closed_on_an_unreadable_successor(tmp_path):
     for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
         li.append_day_manifest(runs, state, date, EPOCH, GAPS)
     li.manifest_path(state, "2026-05-16").write_text("{broken", encoding="utf-8")
+    rewritten = li.manifest_path(state, "2026-05-15")
+    before = rewritten.read_bytes()
+    make_partition(runs, "2026-05-15", sqlite_bytes=b"healed-db-bytes")
     with pytest.raises(ValueError, match="unreadable integrity manifest for 2026-05-16"):
         li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
     assert li.manifest_path(state, "2026-05-16").read_text(encoding="utf-8") == "{broken"
+    # The failed append writes nothing: the rewritten day keeps its old manifest.
+    assert rewritten.read_bytes() == before
 
 
 @pytest.mark.parametrize("missing", ["2026-05-14", "2026-05-15"])

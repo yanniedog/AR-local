@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import urlsplit
 
+from app_payload_contracts import is_date_time
 from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns_for_bank_rate_row
 from cdr_product_facts import clean_fact_rows
 from cdr_replay_rows import ReplayRows
@@ -176,16 +177,6 @@ def _failure_rollup(failures: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any
     ]
 
 
-def _valid_date_time(value: Any) -> bool:
-    if not isinstance(value, str) or "T" not in value.upper():
-        return False
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
-    except ValueError:
-        return False
-    return parsed.tzinfo is not None
-
-
 def app_coverage_aliases(coverage: Mapping[str, Any]) -> Dict[str, Any]:
     """Add the legacy app-facing names without replacing the canonical contract."""
     result = dict(coverage)
@@ -211,7 +202,7 @@ def app_coverage_aliases(coverage: Mapping[str, Any]) -> Dict[str, Any]:
         )
     # Keep an existing alias only when it already meets the published schema; a legacy
     # null/boolean/malformed value is replaced by the derived one (or dropped).
-    if not _valid_date_time(result.get("observed_at")):
+    if not is_date_time(result.get("observed_at")):
         result.pop("observed_at", None)
         if observed_at:
             result["observed_at"] = observed_at

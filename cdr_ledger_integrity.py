@@ -280,6 +280,9 @@ def append_day_manifest(
     state_dir.mkdir(parents=True, exist_ok=True)
     gaps = set(known_gaps)
     prev_date, prev_sha = _latest_manifest_before(state_dir, epoch, date)
+    # Build every record and check every successor before writing anything, so a
+    # successor that cannot be relinked fails the append with no partial writes.
+    pending: list[tuple[Path, dict]] = []
     # By construction no manifests exist strictly between prev_date and date, so any
     # finalized day in that span is a hole to backfill (in order) before `date`.
     for day in iter_ledger_dates(prev_date or epoch, date):
@@ -287,34 +290,37 @@ def append_day_manifest(
             continue
         if _is_finalized_day(runs_root, state_dir, day, gaps):
             filler = compute_record(runs_root, day, prev_sha, gaps)
-            _write_json_atomic(manifest_path(state_dir, day), filler)
+            pending.append((manifest_path(state_dir, day), filler))
             prev_sha = chain_sha(filler)
     record = compute_record(runs_root, date, prev_sha, gaps)
-    _write_json_atomic(manifest_path(state_dir, date), record)
-    _relink_successors(runs_root, state_dir, epoch, date, chain_sha(record), gaps)
+    pending.append((manifest_path(state_dir, date), record))
+    successors = _load_successors(runs_root, state_dir, epoch, date, gaps)
+    for path, value in pending:
+        _write_json_atomic(path, value)
+    _relink(successors, chain_sha(record))
     return record
 
 
-def _relink_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
-                       head_sha: str, gaps: set) -> None:
-    """Re-link manifests after ``date`` when an older day is (re)written.
+def _load_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
+                     gaps: set) -> list[tuple[Path, dict]]:
+    """Read and check the manifests after ``date`` that a rewrite must relink.
 
     Re-running an older ``--date`` after newer manifests exist changes that day's
     chain sha, which would orphan its successor's ``prev_sha``. Only the link is
-    updated: each successor keeps its recorded file hashes and row count, so drift
-    in a later partition is still reported by ``verify_chain`` rather than being
-    re-baselined. A missing or unreadable successor manifest fails closed. An
-    interrupted relink is repaired by re-running the same append (it is idempotent).
+    later updated: each successor keeps its recorded file hashes and row count, so
+    drift in a later partition is still reported by ``verify_chain`` rather than
+    being re-baselined. A missing, unreadable or malformed successor fails closed
+    here, before the caller writes anything.
     """
     if not state_dir.is_dir():
-        return
+        return []
     later = {
         day
         for path in state_dir.glob(f"*{_MANIFEST_SUFFIX}")
         if _DATE_RE.match(day := path.name[: -len(_MANIFEST_SUFFIX)]) and epoch <= day and day > date
     }
     if not later:
-        return
+        return []
     # A missing baseline has no filename to enumerate. Check known gaps and
     # finalized dates inside the existing chain before rewriting later links.
     last = max(later)
@@ -322,7 +328,7 @@ def _relink_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
     for day in sorted(candidates - later):
         if date < day < last and _DATE_RE.fullmatch(day) and _is_finalized_day(runs_root, state_dir, day, gaps):
             raise ValueError(f"cannot relink missing integrity manifest for {day}")
-    prev_sha = head_sha
+    successors: list[tuple[Path, dict]] = []
     for day in sorted(later):
         path = manifest_path(state_dir, day)
         try:
@@ -331,6 +337,14 @@ def _relink_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
             raise ValueError(f"cannot relink unreadable integrity manifest for {day}") from exc
         if not isinstance(successor, dict) or successor.get("date") != day:
             raise ValueError(f"cannot relink malformed integrity manifest for {day}")
+        successors.append((path, successor))
+    return successors
+
+
+def _relink(successors: list[tuple[Path, dict]], head_sha: str) -> None:
+    """Point each checked successor at its new predecessor (idempotent)."""
+    prev_sha = head_sha
+    for path, successor in successors:
         if successor.get("prev_sha") != prev_sha:
             successor = {**successor, "prev_sha": prev_sha}
             _write_json_atomic(path, successor)

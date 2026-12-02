@@ -33,5 +33,7 @@ def test_snapshot_with_an_empty_operator_is_not_published(
     monkeypatch.setattr(backup, "verify_plan_document", lambda *_args: {"ok": True, "findings": []})
     with pytest.raises(ValueError, match="violates its schema"):
         backup.create_snapshot(policy, repo, site, data, macro, "", config_path=isolated_snapshot_host)
-    assert not list((policy.backup_dir / "snapshots").glob("*")) if (policy.backup_dir / "snapshots").exists() else True
+    snapshots_dir = policy.backup_dir / "snapshots"
+    published = list(snapshots_dir.glob("*")) if snapshots_dir.exists() else []
+    assert published == []
     assert not list(policy.backup_dir.glob(".partial-*"))
