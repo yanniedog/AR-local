@@ -70,6 +70,7 @@
   }
 
   var INCOME_PLUS_MONTHLY_DISCLOSURE = 'make a regular income on your savings with interest paid monthly.';
+  var INVESTMENT_PLUS_DISCLOSURE = 'make a solid return on your investment with interest paid on maturity or annually if your term is greater than 12 months.';
   var TD_PAYMENT_FREQUENCIES = Object.freeze({
     P14D: 'fortnightly', P2W: 'fortnightly',
     P28D: 'four_weekly', P4W: 'four_weekly',
@@ -506,8 +507,12 @@
         unreviewedPaymentProse = true;
       }
     });
-    if (lower(productDescription) === INCOME_PLUS_MONTHLY_DISCLOSURE &&
+    var description = lower(productDescription);
+    if (description === INCOME_PLUS_MONTHLY_DISCLOSURE &&
         cadence === 'monthly' && (appType === 'maturity' || appType === 'at_maturity')) named.add('monthly');
+    if (description === INVESTMENT_PLUS_DISCLOSURE && cadence === 'annually' &&
+        (appType === 'maturity' || appType === 'at_maturity') && Number.isInteger(termMonths) &&
+        termMonths > 12 && termMonths <= 36 && lower(item.additionalValue) === 'p' + termMonths + 'm') named.add('annually');
     if (unreviewedPaymentProse || named.size > 1) return 'unknown';
     var label = named.values().next().value;
     if (reviewedOverride) return label || 'unknown';

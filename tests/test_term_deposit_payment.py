@@ -320,7 +320,11 @@ def test_income_plus_monthly_description_matches_payment_frequency():
             terms[rate["additionalValue"]] = rate["rate"]
     assert terms == {"P6M": "0.056", "P9M": "0.0525"}
 
-    dashboard_rows = [dict(flat, details_json=json.dumps(rate)) for rate in product["depositRates"]]
+    assert dashboard_payments(flat, product["depositRates"]) == ["monthly"] * 10
+
+
+def dashboard_payments(flat, rates):
+    dashboard_rows = [dict(flat, details_json=json.dumps(rate)) for rate in rates]
     program = """
         global.window = {};
         require('./dashboard/cdr-ribbon-map.js');
@@ -330,4 +334,23 @@ def test_income_plus_monthly_description_matches_payment_frequency():
     """
     result = subprocess.run(["node", "-e", program], input=json.dumps(dashboard_rows),
                             text=True, capture_output=True, check=True, cwd=FIXTURES.parents[2])
-    assert json.loads(result.stdout) == ["monthly"] * len(dashboard_rows)
+    return json.loads(result.stdout)
+
+
+def test_investment_plus_payment_depends_on_term_and_annual_frequency():
+    product = json.loads((FIXTURES / "amb-investment-plus-cdr-20261202.json").read_bytes())["data"]
+    flat = {"product_name": product["name"], "description": product["description"]}
+    rates = product["depositRates"]
+    months = [int(rate["additionalValue"][1:-1]) for rate in rates]
+    assert sorted(months) == list(range(3, 37))
+    expected = ["annually" if term > 12 else "at_maturity" for term in months]
+    # Keep a second rate for the same term distinct, and leave conflicting or
+    # unreviewed payment prose unresolved.
+    annual = rates[months.index(24)]
+    cases = rates + [dict(annual, applicationFrequency="P24M"),
+                     dict(annual, additionalInfo="Interest paid at maturity"),
+                     dict(annual, additionalInfo="Interest paid annually or at maturity as nominated")]
+    expected += ["at_maturity", "unknown", "unknown"]
+    exported = [ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate) for rate in cases]
+    assert [row["interest_payment"] for row in exported] == expected
+    assert dashboard_payments(flat, cases) == expected

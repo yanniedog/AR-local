@@ -33,6 +33,9 @@ _PAYMENT_PROSE = re.compile(
     r"|(?:paid|payable)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|at maturity))\b"
 )
 _INCOME_PLUS_MONTHLY_DISCLOSURE = "make a regular income on your savings with interest paid monthly."
+_INVESTMENT_PLUS_DISCLOSURE = (
+    "make a solid return on your investment with interest paid on maturity or annually if your term is greater than 12 months."
+)
 _EXACT_PAYMENT_DISCLOSURES = {
     "12 months - interest paid fortnightly (every 14 days)": "fortnightly",
     "interest paid - fortnightly or monthly as nominated and balance on maturity": "fortnightly_or_monthly",
@@ -132,9 +135,16 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             unreviewed_payment_prose = True
     # This product disclosure is unqualified and was checked against the bank's
     # published payment table. Use it only with corroborating row frequency.
-    if (_lower(product_description) == _INCOME_PLUS_MONTHLY_DISCLOSURE
+    description = _lower(product_description)
+    if (description == _INCOME_PLUS_MONTHLY_DISCLOSURE
             and cadence == "monthly" and app_type in {"maturity", "at_maturity"}):
         explicit.add("monthly")
+    # The Investment Plus retail table identifies 13–36 month offers as annual.
+    # Require the individual rate's term and schedule to agree with that column.
+    if (description == _INVESTMENT_PLUS_DISCLOSURE and cadence == "annually"
+            and app_type in {"maturity", "at_maturity"} and term_months in range(13, 37)
+            and _lower(item.get("additionalValue")) == f"p{int(term_months)}m"):
+        explicit.add("annually")
     if unreviewed_payment_prose or len(explicit) > 1:
         return "unknown"
     named = next(iter(explicit), None)
