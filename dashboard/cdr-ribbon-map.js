@@ -112,6 +112,36 @@
     return validTermMonths(Number(t));
   }
 
+  var tdRateBasis = ' interest rates expressed as annual percentage rates. the interest rates shown are for an amount of ' +
+    '$500 to $3,000,000 for personal customers. for commercial customers the interest rates shown are ' +
+    'for an amount of $500 to $1,000,000.';
+
+  function confirmedPayment(value, item, appType, frequency) {
+    var text = lower(value).replace(/\s+/g, ' ');
+    var term = /^P([1-9]\d{0,3})([MY])$/.exec(String(item.additionalValue || '').toUpperCase());
+    if (!term) return null;
+    var months = Number(term[1]) * (term[2] === 'Y' ? 12 : 1);
+    var balance = /^balance \$[\d,]+ (?:or more|to \$[\d,]+) - i\d+ interest paid (every month|monthly|every 6 months|at maturity)$/.exec(text);
+    var period = /^(\d{1,4})(?: to less than (\d{1,4}))? months?(?: special)? - interest paid (on maturity|annually|6 monthly and on maturity)$/.exec(text);
+    var phrase;
+    if (balance) {
+      phrase = balance[1];
+    } else if (period && Number(period[1]) === months && (!period[2] || months < Number(period[2]))) {
+      phrase = period[3];
+    } else if (text.endsWith(tdRateBasis)) {
+      var clause = /^(?:(\d{1,4}) months )?interest paid (monthly|annually|at maturity)\.$/.exec(text.slice(0, -tdRateBasis.length));
+      if (!clause || (clause[1] && Number(clause[1]) !== months)) return null;
+      phrase = clause[2];
+    } else {
+      return null;
+    }
+    var labels = { 'every month': 'monthly', monthly: 'monthly', 'every 6 months': 'semi_annually',
+      '6 monthly and on maturity': 'semi_annually', annually: 'annually', 'on maturity': 'at_maturity', 'at maturity': 'at_maturity' };
+    var label = labels[phrase];
+    if (label === 'at_maturity') return appType === 'maturity' && (!frequency || frequency === term[0]) ? label : null;
+    return appType === 'periodic' && TD_PAYMENT_FREQUENCIES[frequency] === label ? label : null;
+  }
+
   function normalizeRepaymentType(text) {
     var t = lower(text);
     if (
@@ -473,36 +503,6 @@
     return 'base';
   }
 
-  var tdRateBasis = ' interest rates expressed as annual percentage rates. the interest rates shown are for an amount of ' +
-    '$500 to $3,000,000 for personal customers. for commercial customers the interest rates shown are ' +
-    'for an amount of $500 to $1,000,000.';
-
-  function confirmedPayment(value, item, appType, frequency) {
-    var text = lower(value).replace(/\s+/g, ' ');
-    var term = /^P([1-9]\d{0,3})([MY])$/.exec(String(item.additionalValue || '').toUpperCase());
-    if (!term) return null;
-    var months = Number(term[1]) * (term[2] === 'Y' ? 12 : 1);
-    var balance = /^balance \$[\d,]+ (?:or more|to \$[\d,]+) - i\d+ interest paid (every month|monthly|every 6 months|at maturity)$/.exec(text);
-    var period = /^(\d{1,4})(?: to less than (\d{1,4}))? months?(?: special)? - interest paid (on maturity|annually|6 monthly and on maturity)$/.exec(text);
-    var phrase;
-    if (balance) {
-      phrase = balance[1];
-    } else if (period && Number(period[1]) === months && (!period[2] || months < Number(period[2]))) {
-      phrase = period[3];
-    } else if (text.endsWith(tdRateBasis)) {
-      var clause = /^(?:(\d{1,4}) months )?interest paid (monthly|annually|at maturity)\.$/.exec(text.slice(0, -tdRateBasis.length));
-      if (!clause || (clause[1] && Number(clause[1]) !== months)) return null;
-      phrase = clause[2];
-    } else {
-      return null;
-    }
-    var labels = { 'every month': 'monthly', monthly: 'monthly', 'every 6 months': 'semi_annually',
-      '6 monthly and on maturity': 'semi_annually', annually: 'annually', 'on maturity': 'at_maturity', 'at maturity': 'at_maturity' };
-    var label = labels[phrase];
-    if (label === 'at_maturity') return appType === 'maturity' && (!frequency || frequency === term[0]) ? label : null;
-    return appType === 'periodic' && TD_PAYMENT_FREQUENCIES[frequency] === label ? label : null;
-  }
-
   function normalizeInterestPayment(item, termMonths) {
     var appType = lower(item.applicationType);
     var frequency = String(item.applicationFrequency || '').trim().toUpperCase();
@@ -516,11 +516,16 @@
     var unreviewedPaymentProse = false;
     texts.forEach(function (value) {
       if (typeof value !== 'string') return;
+      var confirmed = confirmedPayment(value, item, appType, frequency);
+      if (confirmed) {
+        named.add(confirmed);
+        return;
+      }
       var text = lower(value);
       var exactDisclosure = {
         '12 months - interest paid fortnightly (every 14 days)': 'fortnightly',
         'interest paid - fortnightly or monthly as nominated and balance on maturity': 'fortnightly_or_monthly',
-      }[text] || confirmedPayment(value, item, appType, frequency);
+      }[text];
       if (exactDisclosure) {
         named.add(exactDisclosure);
         return;

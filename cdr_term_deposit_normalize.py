@@ -100,6 +100,57 @@ def parse_term_months(duration: Any) -> Optional[float]:
     number = _positive_number(t)
     return _valid_months(number) if number is not None else None
 
+def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
+    app_type = _lower(item.get("applicationType"))
+    frequency = str(item.get("applicationFrequency") or "").strip().upper()
+    cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
+    text = [item.get("additionalInfo")]
+    tiers = item.get("tiers")
+    if isinstance(tiers, list):
+        text.extend(tier.get("additionalInfo") for tier in tiers if isinstance(tier, Mapping))
+    explicit = set()
+    reviewed_override = False
+    unreviewed_payment_prose = False
+    for value in text:
+        if not isinstance(value, str):
+            continue
+        confirmed = _confirmed_payment(value, item, app_type, frequency)
+        if confirmed:
+            explicit.add(confirmed)
+            continue
+        lowered = _lower(value)
+        exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered)
+        match = _PAYMENT_STATEMENT.fullmatch(lowered)
+        if (lowered in {"interest paid monthly", "12 months, interest paid monthly"}
+                and frequency == "P6M" and term_months == 12
+                and app_type in {"maturity", "periodic"}):
+            explicit.add("monthly")
+            reviewed_override = True
+        elif exact:
+            explicit.add(exact)
+        elif match:
+            explicit.add(_PAYMENT_LABELS[match[1]])
+        elif _PAYMENT_PROSE.search(lowered):
+            unreviewed_payment_prose = True
+    if unreviewed_payment_prose or len(explicit) > 1:
+        return "unknown"
+    named = next(iter(explicit), None)
+    if reviewed_override:
+        return named or "unknown"
+    if named == "fortnightly_or_monthly":
+        return named if app_type == "periodic" and cadence in {"fortnightly", "monthly"} else "unknown"
+    if app_type in {"maturity", "at_maturity"}:
+        if named and named != "at_maturity":
+            return named if named == cadence else "unknown"
+        return "at_maturity"
+    if named:
+        if app_type == "periodic" and cadence and named != cadence:
+            if named != "at_maturity" or not term_months or parse_term_months(frequency) != term_months:
+                return "unknown"
+        return named
+    return cadence or "unknown"
+
+
 _BALANCE_STATEMENT = re.compile(
     r"balance \$[\d,]+ (?:or more|to \$[\d,]+) - i\d+ interest paid (every month|monthly|every 6 months|at maturity)"
 )
@@ -144,50 +195,3 @@ def _confirmed_payment(value: str, item: Mapping[str, Any], app_type: str, frequ
     if label == "at_maturity":
         return label if app_type == "maturity" and (not frequency or frequency == term[0]) else None
     return label if app_type == "periodic" and PAYMENT_FREQUENCY_CADENCES.get(frequency) == label else None
-
-
-def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
-    app_type = _lower(item.get("applicationType"))
-    frequency = str(item.get("applicationFrequency") or "").strip().upper()
-    cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
-    text = [item.get("additionalInfo")]
-    tiers = item.get("tiers")
-    if isinstance(tiers, list):
-        text.extend(tier.get("additionalInfo") for tier in tiers if isinstance(tier, Mapping))
-    explicit = set()
-    reviewed_override = False
-    unreviewed_payment_prose = False
-    for value in text:
-        if not isinstance(value, str):
-            continue
-        lowered = _lower(value)
-        exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered) or _confirmed_payment(value, item, app_type, frequency)
-        match = _PAYMENT_STATEMENT.fullmatch(lowered)
-        if (lowered in {"interest paid monthly", "12 months, interest paid monthly"}
-                and frequency == "P6M" and term_months == 12
-                and app_type in {"maturity", "periodic"}):
-            explicit.add("monthly")
-            reviewed_override = True
-        elif exact:
-            explicit.add(exact)
-        elif match:
-            explicit.add(_PAYMENT_LABELS[match[1]])
-        elif _PAYMENT_PROSE.search(lowered):
-            unreviewed_payment_prose = True
-    if unreviewed_payment_prose or len(explicit) > 1:
-        return "unknown"
-    named = next(iter(explicit), None)
-    if reviewed_override:
-        return named or "unknown"
-    if named == "fortnightly_or_monthly":
-        return named if app_type == "periodic" and cadence in {"fortnightly", "monthly"} else "unknown"
-    if app_type in {"maturity", "at_maturity"}:
-        if named and named != "at_maturity":
-            return named if named == cadence else "unknown"
-        return "at_maturity"
-    if named:
-        if app_type == "periodic" and cadence and named != cadence:
-            if named != "at_maturity" or not term_months or parse_term_months(frequency) != term_months:
-                return "unknown"
-        return named
-    return cadence or "unknown"
