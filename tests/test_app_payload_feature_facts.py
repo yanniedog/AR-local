@@ -42,6 +42,25 @@ def test_named_debit_card_and_bpay_keep_structured_declarations_and_reject_extra
     assert not supports(result({'features': [*features, {'featureType': 'BILL_PAYMENT', 'additionalInfo': 'Fee applies'}]}), 'BILL_PAYMENT')
 
 
+@pytest.mark.parametrize(('label', 'method'), [
+    ('Visa Debit with payWave', 'Visa Debit'),
+    ('Visa Debit with payWave', 'payWave'),
+    ('Debit Mastercard', 'Debit Mastercard'),
+])
+def test_card_method_named_in_qualifying_prose_stays_unknown_in_both_projections(label, method):
+    from app_payload_product_criteria import scoped_feature_facts
+
+    record = json.loads(detail_json({
+        'description': f'{method} is only available to customers aged 16 or over.',
+        'features': [{'featureType': 'CARD_ACCESS', 'additionalValue': label},
+                     {'featureType': 'BILL_PAYMENT', 'additionalValue': 'BPAY'}],
+    }))
+    primary = build_details([{'product_key': 'p', 'details_json': record}])['p']['facts']
+    for facts in (primary, scoped_feature_facts(record, 'p')):
+        assert not supports(facts, 'CARD_ACCESS')
+        assert supports(facts, 'BILL_PAYMENT')
+
+
 @pytest.mark.parametrize('record', [
     {}, {'features': None}, {'features': {}}, {'features': [None, 'OFFSET', {}]},
     {'features': [{'featureType': 'offset'}]},

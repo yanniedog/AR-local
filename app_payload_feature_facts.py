@@ -23,7 +23,7 @@ _NARRATIVE_NAMES = {
     "CASHBACK_OFFER": r"\bcash[\s_-]?back\b",
     "UNLIMITED_TXNS": r"\bunlimited[\s_-]+(?:transactions?|txns?)\b",
     "FREE_TXNS": r"\bfree[\s_-]+(?:transactions?|txns?)\b",
-    "CARD_ACCESS": r"\b(?:cards?|atms?)\b",
+    "CARD_ACCESS": r"\b(?:cards?|atms?|visa[\s_-]+debit|debit[\s_-]+mastercard|paywave)\b",
     "BILL_PAYMENT": r"\b(?:bpay|bill[\s_-]+payments?)\b",
     "DIGITAL_BANKING": r"\b(?:(?:digital|online|internet|mobile)[\s_-]+banking|banking[\s_-]+app)\b",
     "NOTIFICATIONS": r"\b(?:notifications?|alerts?)\b",
