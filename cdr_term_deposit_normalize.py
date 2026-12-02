@@ -32,6 +32,10 @@ _PAYMENT_PROSE = re.compile(
     r"\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)"
     r"|(?:paid|payable)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|at maturity))\b"
 )
+_INCOME_PLUS_MONTHLY_DISCLOSURE = "make a regular income on your savings with interest paid monthly."
+_INVESTMENT_PLUS_DISCLOSURE = (
+    "make a solid return on your investment with interest paid on maturity or annually if your term is greater than 12 months."
+)
 _EXACT_PAYMENT_DISCLOSURES = {
     "12 months - interest paid fortnightly (every 14 days)": "fortnightly",
     "interest paid - fortnightly or monthly as nominated and balance on maturity": "fortnightly_or_monthly",
@@ -115,7 +119,20 @@ def parse_term_months(duration: Any) -> Optional[float]:
     number = _positive_number(t)
     return _valid_months(number) if number is not None else None
 
-def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float]) -> str:
+def _product_payment_disclosure(description, app_type, cadence, term_months, rate_term):
+    if app_type not in {"maturity", "at_maturity"}:
+        return None
+    description = _lower(description)
+    if description == _INCOME_PLUS_MONTHLY_DISCLOSURE and cadence == "monthly":
+        return "monthly"
+    if (description == _INVESTMENT_PLUS_DISCLOSURE and cadence == "annually"
+            and term_months in range(13, 37) and _lower(rate_term) == f"p{int(term_months)}m"):
+        return "annually"
+    return None
+
+
+def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float], *,
+                               product_description: str = "") -> str:
     app_type = _lower(item.get("applicationType"))
     frequency = str(item.get("applicationFrequency") or "").strip().upper()
     cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
@@ -143,6 +160,9 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             explicit.add(_PAYMENT_LABELS[match[1]])
         elif _PAYMENT_PROSE.search(lowered):
             unreviewed_payment_prose = True
+    disclosure = _product_payment_disclosure(product_description, app_type, cadence, term_months, item.get("additionalValue"))
+    if disclosure:
+        explicit.add(disclosure)
     if unreviewed_payment_prose or len(explicit) > 1:
         return "unknown"
     named = next(iter(explicit), None)

@@ -72,6 +72,47 @@ def bank_rate_select_list(available: set[str], columns: tuple[str, ...]) -> str:
     return ", ".join(column if column in available else f"'' AS {column}" for column in columns)
 
 
+def restore_legacy_td_payments(con, run_date, rows):
+    """Recover the reviewed AMB offers' cadence from the same day's stored product details."""
+    from cdr_term_deposit_normalize import normalize_interest_payment, parse_term_months
+
+    by_product = {}
+    for row in rows:
+        if (row.get("ribbon_normalized") not in (True, "1") and row.get("product_key")
+                and row.get("product_name") in {"Income Plus", "Investment Plus"}
+                and row.get("provider") == "Australian Military Bank"):
+            by_product.setdefault(row["product_key"], []).append(row)
+    for key, legacy in by_product.items():
+        records = con.execute(
+            "SELECT details_json FROM bank_products WHERE run_date = ? AND dataset = 'TD' AND product_key = ?",
+            (run_date, key),
+        ).fetchmany(2)
+        product = {}
+        if len(records) == 1:
+            try:
+                product = json.loads(records[0][0])
+            except (TypeError, ValueError):
+                pass
+        payments = {}
+        if (isinstance(product, dict) and product.get("productId") == legacy[0].get("product_id")
+                and isinstance(product.get("description"), str) and product["description"].strip()
+                and isinstance(product.get("depositRates"), list)):
+            for rate in product["depositRates"]:
+                if not isinstance(rate, dict):
+                    continue
+                identity = tuple(rate.get(field) for field in
+                                 ("depositRateType", "additionalValue", "applicationType", "applicationFrequency"))
+                if not all(isinstance(v, str) and v for v in identity):
+                    continue
+                cadence = normalize_interest_payment(rate, parse_term_months(identity[1]),
+                                                     product_description=product.get("description") or "")
+                payments.setdefault(identity, set()).add(cadence)
+        for row in legacy:
+            identity = tuple(row.get(field) for field in ("rate_type", "term", "application_type", "application_frequency"))
+            labels = payments.get(identity, set())
+            row["legacy_source_payment"] = next(iter(labels)) if len(labels) == 1 else "unknown"
+
+
 def select_bank_history_rows(
     con: sqlite3.Connection, max_run_date: str, section: str, columns: tuple[str, ...],
     *, rate_filter=bank_section_rate_filter,
