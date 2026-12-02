@@ -45,6 +45,7 @@ from cdr_ingest_support import (
     sanitize_path_component,
     summarize_failures,
 )
+from cdr_product_classification import OUT_OF_SCOPE_CATEGORIES, extract_cdr_product_category
 from cdr_raw_attempt_journal import RawAttemptJournal, new_session_id
 
 # ─── Per-holder version cache ─────────────────────────────────────────────────
@@ -252,7 +253,7 @@ def classify_product_for_ingest(
     ds = infer_cdr_dataset(product, allow_name_fallback=True)
     if ds in DATASET_TO_FOLDER:
         return ds, None
-    if not fetch_unknown_detail:
+    if not fetch_unknown_detail or extract_cdr_product_category(product) in OUT_OF_SCOPE_CATEGORIES:
         return None, None
 
     pid = pick_text(product, ["productId", "id"])
