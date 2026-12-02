@@ -72,7 +72,7 @@ from pi_deploy_queue_claim import (
     inherited_queue_admission,
     wrap_shared_queue,
 )
-from pi_deploy_service_snapshot import pi_ingest_service_fences_ok, remote_snapshot
+from pi_deploy_service_snapshot import pi_ingest_service_fences_ok, pi_manager_watchdogs_off, remote_snapshot
 
 from ar_local_pi_runtime import (
     PI_DATA_ROOT,
@@ -573,7 +573,7 @@ def verify_sync(
 
     if _snap_has_dirty_repos(snap):
         return EXIT_VERIFY_FAIL
-    if not pi_service_paths_ok(snap):
+    if not pi_service_paths_ok(snap) or not pi_manager_watchdogs_off(snap):
         return EXIT_VERIFY_FAIL
     if allow_unarmed_ingest_timers:
         print(
@@ -605,7 +605,8 @@ def verify_sync(
             if fresh is None or native_binding(fresh) != binding or origin_main_sha_local() != local_main:
                 raise ValueError("checkout or remote main changed during documentation proof")
             timers_ok = pi_ingest_timers_allow_unarmed if allow_unarmed_ingest_timers else pi_ingest_timers_ok
-            if not pi_service_paths_ok(fresh) or not timers_ok(fresh) or not pi_ingest_service_fences_ok(fresh):
+            if (not pi_service_paths_ok(fresh) or not pi_manager_watchdogs_off(fresh)
+                    or not timers_ok(fresh) or not pi_ingest_service_fences_ok(fresh)):
                 raise ValueError("service evidence changed during documentation proof")
             snap = fresh
             print(f"pi_deploy_verify: documentation_ahead deployed={head_ar} main={local_main} paths={paths}")
@@ -945,7 +946,7 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         return EXIT_SSH
     if _snap_has_dirty_repos(snap, context="— resolve before deploy"):
         return EXIT_VERIFY_FAIL
-    if not pi_service_paths_ok(snap):
+    if not pi_service_paths_ok(snap) or not pi_manager_watchdogs_off(snap):
         return EXIT_VERIFY_FAIL
     if snap["AR_ORIGIN"] != expected_commit:
         print(

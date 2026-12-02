@@ -532,6 +532,8 @@ def _verified_sync_snapshot(ar_commit: str) -> dict[str, str]:
     site_commit = "c" * 40
     return {
         **_service_snapshot(),
+        "RuntimeWatchdogUSec": "0",
+        "RebootWatchdogUSec": "0",
         "AR_HEAD": ar_commit,
         "AR_ORIGIN": ar_commit,
         "SITE_HEAD": site_commit,
