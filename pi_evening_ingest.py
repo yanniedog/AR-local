@@ -4,7 +4,7 @@ import os
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,12 +23,15 @@ def claim(state, now, invocation):
     if (local.hour, local.minute) != (23, 0):
         return None, "outside_2300_minute"
     path = state / local.date().isoformat() / "claim.json"
+    receipt = {"day": local.date().isoformat(), "started": now.isoformat(), "invocation": invocation}
     try:
-        created = atomic_write_json(path, {"day": local.date().isoformat(),
-                                    "started": now.isoformat(), "invocation": invocation}, create_once=True)
+        created = atomic_write_json(path, receipt, create_once=True)
     except ImmutablePathError:
         created = False
-    return (path.parent, "claimed") if created else (None, "already_attempted")
+    if not created:
+        return None, "already_attempted"
+    atomic_write_json(state / 'active-claim.json', receipt)
+    return path.parent, 'claimed'
 
 
 def configure_local_archive(day):
@@ -94,9 +97,12 @@ def main(argv):
                             "--max-runtime", str(RUNTIME), "--", sys.executable, "-B",
                             str(Path(__file__).resolve()), "--work", root.name])
     if argv == ["--finish"]:
-        root = STATE / local.date().isoformat()
-        claim_path = root / "claim.json"
-        if claim_path.exists() and json.loads(claim_path.read_bytes())["invocation"] == invocation:
+        active = STATE / 'active-claim.json'
+        receipt = json.loads(active.read_bytes()) if active.is_file() else {}
+        if receipt.get('invocation') == invocation:
+            root = STATE / date.fromisoformat(receipt['day']).isoformat()
+            if json.loads((root / 'claim.json').read_bytes()) != receipt:
+                raise RuntimeError('evening stop invocation differs from scheduled claim')
             atomic_write_json(root / "finished.json", {"systemd_result": os.environ["SERVICE_RESULT"]},
                               create_once=True)
             if (root / "capture.json").is_file():

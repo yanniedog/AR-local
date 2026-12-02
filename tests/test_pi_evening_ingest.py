@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from itertools import count
 import json
+from pathlib import Path
 
 import pytest
 
@@ -35,6 +36,34 @@ def test_permanent_hobart_claim(tmp_path, stamp, allowed):
         results = list(pool.map(lambda n: evening.claim(tmp_path, now, str(n)), range(4)))
     assert sum(root is not None for root, _ in results) == int(allowed)
     assert evening.claim(tmp_path, now, "restart")[0] is None
+
+
+def test_finish_after_midnight_restores_only_the_claiming_invocation(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    class AfterMidnight(EveningDatetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 9, 8, 0, 1, tzinfo=evening.HOBART).astimezone(tz)
+
+    root, _ = evening.claim(tmp_path, EveningDatetime.now(evening.HOBART), 'first')
+    atomic_write_json(root / 'capture.json', {'generation': 'first-generation'})
+    restore = Mock(return_value=0)
+    original_read = Path.read_text
+    monkeypatch.setattr(Path, 'read_text', lambda p, *a, **k: ('0::/system.slice/' + evening.UNIT
+                        if p.as_posix() == '/proc/self/cgroup' else original_read(p, *a, **k)))
+    monkeypatch.setattr(evening, 'STATE', tmp_path)
+    monkeypatch.setattr(evening, 'datetime', AfterMidnight)
+    monkeypatch.setattr(evening, 'shared_queue', restore)
+    monkeypatch.setenv('SERVICE_RESULT', 'timeout')
+    monkeypatch.setenv('INVOCATION_ID', 'another')
+    assert evening.main(['--finish']) == 0
+    restore.assert_not_called()
+    assert not (root / 'finished.json').exists()
+    monkeypatch.setenv('INVOCATION_ID', 'first')
+    assert evening.main(['--finish']) == 0
+    restore.assert_called_once_with(evening.UNIT, ['--restore-dashboard'])
+    assert json.loads((root / 'finished.json').read_bytes()) == {'systemd_result': 'timeout'}
 
 
 def test_scopes_intersect_original_and_selected_provider_product_identities():
