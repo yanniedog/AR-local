@@ -484,27 +484,37 @@ def _verify_restored_manifest_files(
     return verify_restored_manifest_files(manifest, destination)
 
 
-def _require_trusted_scratch_parents(scratch_root: Path) -> None:
-    """Every existing ancestor must be unswappable by another account."""
+def _create_restore_directory(scratch_root: Path, destination_name: str) -> Path:
+    """Create the destination relative to validated, no-follow directory handles."""
     owner = os.geteuid()
-    for parent in scratch_root.parents:
-        try:
-            info = os.lstat(parent)
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(info.st_mode) or info.st_uid not in {0, owner}:
-            raise ValueError("scratch restore parent is not trusted")
-        # A sticky world-writable parent (such as /tmp) cannot have our entry renamed.
-        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
-            raise ValueError("scratch restore parent is writable by another account")
-
-
-def _require_private_scratch(scratch_root: Path) -> None:
-    """Refuse a scratch root another account could read, swap or write."""
-    info = os.lstat(scratch_root)
-    if stat.S_ISLNK(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise ValueError("scratch restore root must be owned by and private to this account")
-    _require_trusted_scratch_parents(scratch_root)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(scratch_root.anchor, flags)
+    try:
+        for part in scratch_root.parts[1:]:
+            checkpoint()
+            parent = os.fstat(directory)
+            if parent.st_uid not in {0, owner}:
+                raise ValueError("scratch restore parent is not trusted")
+            # Sticky parents (such as /tmp) protect entries owned by this account or root.
+            if parent.st_mode & 0o022 and not parent.st_mode & stat.S_ISVTX:
+                raise ValueError("scratch restore parent is writable by another account")
+            try:
+                child = os.open(part, flags, dir_fd=directory)
+            except FileNotFoundError:
+                try:
+                    os.mkdir(part, mode=0o700, dir_fd=directory)
+                except FileExistsError:
+                    pass  # A concurrent creator won. Open and validate its directory.
+                child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        info = os.fstat(directory)
+        if info.st_uid != owner or info.st_mode & 0o077:
+            raise ValueError("scratch restore root must be owned by and private to this account")
+        os.mkdir(destination_name, mode=0o700, dir_fd=directory)
+        return scratch_root / destination_name
+    finally:
+        os.close(directory)
 
 
 def _prepare_restore_destination(policy, scratch_root, snapshot_id):
@@ -519,15 +529,7 @@ def _prepare_restore_destination(policy, scratch_root, snapshot_id):
         checkpoint()
         if scratch_root == forbidden or forbidden in scratch_root.parents or scratch_root in forbidden.parents:
             raise ValueError("scratch restore must be outside backup storage")
-    _require_trusted_scratch_parents(scratch_root)
-    scratch_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    checkpoint()
-    if not scratch_root.is_dir() or scratch_root.is_symlink():
-        raise ValueError("scratch restore root is not a real directory")
-    _require_private_scratch(scratch_root)
-    destination = scratch_root / f"restore-{snapshot_id}-{uuid.uuid4().hex[:8]}"
-    destination.mkdir()
-    return destination
+    return _create_restore_directory(scratch_root, f"restore-{snapshot_id}-{uuid.uuid4().hex[:8]}")
 
 
 def _restore_payload(verified, snapshot, destination, deadline):

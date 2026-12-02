@@ -1641,18 +1641,39 @@ def test_checked_in_runbook_matches_its_controlled_identity(tmp_path: Path) -> N
 
 
 def test_restore_scratch_rejects_group_writable_root(tmp_path: Path) -> None:
+    policy = make_policy(tmp_path)
     scratch = tmp_path / "shared-scratch"
     scratch.mkdir(mode=0o700)
     scratch.chmod(0o770)
     with pytest.raises(ValueError, match="private to this account"):
-        backup._require_private_scratch(scratch)
+        backup._prepare_restore_destination(policy, scratch, "test")
     scratch.chmod(0o700)
-    backup._require_private_scratch(scratch)
+    assert backup._prepare_restore_destination(policy, scratch, "test").is_dir()
 
 
 def test_restore_scratch_rejects_readable_root(tmp_path: Path) -> None:
+    policy = make_policy(tmp_path)
     scratch = tmp_path / "readable-scratch"
     scratch.mkdir(mode=0o700)
     scratch.chmod(0o755)
     with pytest.raises(ValueError, match="private to this account"):
-        backup._require_private_scratch(scratch)
+        backup._prepare_restore_destination(policy, scratch, "test")
+
+
+def test_nested_restore_creates_each_directory_under_its_open_parent(monkeypatch, tmp_path: Path) -> None:
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "new-parent" / "scratch"
+    created_under = {}
+    original_mkdir = os.mkdir
+
+    def record_mkdir(path, mode=0o777, *, dir_fd=None):
+        assert dir_fd is not None
+        created_under[path] = os.fstat(dir_fd)
+        original_mkdir(path, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", record_mkdir)
+    destination = backup._prepare_restore_destination(policy, scratch, "test")
+    assert set(created_under) == {"new-parent", "scratch", destination.name}
+    for path in (scratch.parent, scratch, destination):
+        assert os.path.samestat(created_under[path.name], path.parent.stat())
+        assert path.stat().st_mode & 0o777 == 0o700
