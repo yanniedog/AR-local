@@ -208,6 +208,10 @@ def build_chain(
     today = today or local_date()
     _validate_range(epoch, today)
     state_dir.mkdir(parents=True, exist_ok=True)
+    # A full rebuild regenerates every manifest from the partitions, so it supersedes
+    # an interrupted append; dropping its pending writes stops a later append from
+    # replaying stale records over the rebuilt baselines.
+    (state_dir / _PENDING_WRITES).unlink(missing_ok=True)
     gaps = set(known_gaps)
     prev_sha: Optional[str] = None
     written, skipped, gap_days = [], [], []

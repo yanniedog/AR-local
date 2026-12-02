@@ -336,3 +336,28 @@ def test_an_interrupted_append_is_finished_by_the_next_append(tmp_path, monkeypa
     li.append_day_manifest(runs, state, "2026-05-16", EPOCH, GAPS)
     assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
     assert not (state / li._PENDING_WRITES).exists()
+
+
+def test_a_rebuild_supersedes_an_interrupted_append(tmp_path, monkeypatch):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-13", sqlite_bytes=b"first-correction")
+    real_write = li._write_json_atomic
+    calls = []
+
+    def crash_after_journal(path, data):
+        calls.append(path.name)
+        if len(calls) == 2:
+            raise OSError("power lost")
+        real_write(path, data)
+
+    monkeypatch.setattr(li, "_write_json_atomic", crash_after_journal)
+    with pytest.raises(OSError):
+        li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
+    monkeypatch.setattr(li, "_write_json_atomic", real_write)
+    make_partition(runs, "2026-05-13", sqlite_bytes=b"second-correction")
+    li.build_chain(runs, state, EPOCH, TODAY, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
+    li.append_day_manifest(runs, state, "2026-05-16", EPOCH, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
