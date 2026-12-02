@@ -32,7 +32,8 @@ def duration_days(value: Any) -> str | None:
 
 def unknown_condition(item, evidence_id):
     text = str(item.get("additionalInfo") or item.get("additionalValue") or "Undisclosed pricing condition").strip()
-    semantic = {"type": item.get("rateApplicabilityType"), "value": item.get("additionalValue"), "description": text}
+    semantic = {"type": item.get("rateApplicabilityType") or item.get("constraintType"),
+                "value": item.get("additionalValue"), "description": text}
     key = semantic_id("qualification", semantic)
     return condition("qualification", "known", evidence_id, value=key, description=text[:4096])
 
@@ -84,6 +85,7 @@ def product_constraints(record, section, evidence_id):
                    "MIN_BALANCE": ("balance", "minimum"), "MAX_BALANCE": ("balance", "maximum"),
                    "MIN_LVR": ("lvr", "minimum"), "MAX_LVR": ("lvr", "maximum")}
         if kind not in mapping:
+            result.append(unknown_condition(item, evidence_id))
             continue
         field, bound = mapping[kind]
         if section != "Mortgage" and field == "amount":

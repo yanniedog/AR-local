@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from cdr_domain.public_pricing import condition_state
 from cdr_public_rates_cdr import capture_pricing_source, compile_export_products
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -66,3 +67,25 @@ def test_malformed_collection_members_cannot_imply_unrestricted_pricing():
     assert "tierApplication" not in programme["metadata"]
     assert "unsupported_cdr_tiers" in programme["reasonCodes"]
     assert "formula" not in programme
+
+
+def test_malformed_and_uninterpreted_product_constraints_stay_unknown():
+    envelope = json.loads(TERM)
+    product = envelope["data"]
+    product["depositRates"] = product["depositRates"][:1]
+    product["constraints"] = [
+        {"constraintType": "MIN_BALANCE", "additionalValue": "10000"},
+        {},
+        {"constraintType": "OPENING_BALANCE", "additionalValue": "10000"},
+        {"constraintType": "OTHER", "additionalValue": "10000"},
+    ]
+    catalogue = compile_export_products([export_row(json.dumps(envelope).encode(), "TD")])
+    programme, = catalogue["programmes"]
+    scenario = {"balance": "10000", "termMonths": "9"}
+    unresolved = [c for c in programme["conditions"] if c["field"] == "qualification"]
+    assert len({c["value"] for c in unresolved}) == 3
+    assert all(condition_state(c, scenario) == "unknown" for c in unresolved)
+    bounds, = [c for c in programme["conditions"] if c["field"] == "balance"]
+    assert (bounds["minimum"], condition_state(bounds, scenario)) == ("10000", "met")
+    evidence, = [e for e in catalogue["evidence"] if e["locator"] == "/data/constraints"]
+    assert all(c["evidenceIds"] == [evidence["evidenceId"]] for c in unresolved)
