@@ -193,5 +193,7 @@ def _confirmed_payment(value: str, item: Mapping[str, Any], app_type: str, frequ
         return None
     label = _CONFIRMED_PAYMENTS[phrase]
     if label == "at_maturity":
-        return label if app_type == "maturity" and (not frequency or frequency == term[0]) else None
+        # Only calendar units are exact here; parse_term_months approximates days and weeks.
+        same_term = re.fullmatch(r"P\d+(?:M|Y(?:\d+M)?)", frequency) and parse_term_months(frequency) == months
+        return label if app_type in {"maturity", "at_maturity"} and (not frequency or same_term) else None
     return label if app_type == "periodic" and PAYMENT_FREQUENCY_CADENCES.get(frequency) == label else None

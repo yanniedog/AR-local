@@ -54,6 +54,15 @@ def test_confirmed_disclosures_and_conflicting_conditions():
         if bank in ("imb", "qudos"):
             check({**periodic, "additionalValue": "P10Y"}, product["name"], "unknown")
 
+        if bank == "qudos":
+            maturity = product["depositRates"][4]  # 12 Months Interest Paid At Maturity
+            check({**maturity, "additionalValue": "P1Y", "applicationFrequency": "P12M"},
+                  product["name"], "at_maturity")
+            check({**maturity, "additionalValue": "P12M", "applicationFrequency": "P1Y",
+                   "applicationType": "AT_MATURITY"}, product["name"], "at_maturity")
+            for interval in ("P365D", "P6M"):
+                check({**maturity, "applicationFrequency": interval}, product["name"], "unknown")
+
     script = """
       global.window = {};
       require('./dashboard/cdr-ribbon-map.js');

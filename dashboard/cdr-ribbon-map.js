@@ -138,7 +138,11 @@
     var labels = { 'every month': 'monthly', monthly: 'monthly', 'every 6 months': 'semi_annually',
       '6 monthly and on maturity': 'semi_annually', annually: 'annually', 'on maturity': 'at_maturity', 'at maturity': 'at_maturity' };
     var label = labels[phrase];
-    if (label === 'at_maturity') return appType === 'maturity' && (!frequency || frequency === term[0]) ? label : null;
+    if (label === 'at_maturity') {
+      // Day and week durations use an approximation in parseTermMonths.
+      var sameTerm = /^P\d+(?:M|Y(?:\d+M)?)$/.test(frequency) && parseTermMonths(frequency) === months;
+      return (appType === 'maturity' || appType === 'at_maturity') && (!frequency || sameTerm) ? label : null;
+    }
     return appType === 'periodic' && TD_PAYMENT_FREQUENCIES[frequency] === label ? label : null;
   }
 
