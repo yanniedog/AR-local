@@ -11,6 +11,10 @@ from .structured_review import accepted, version_current_for_product
 SEPARATOR = '\n\f\n'
 
 
+class RegionDispositionError(ValueError):
+    """Staged clauses omitted or repeated a reviewed source region."""
+
+
 def projection(value, job, proposal_id, review_id):
     texts, spans, offset = [], [], 0
     for page in value['pages']:
@@ -138,6 +142,8 @@ def validate_output(store, extraction_id, context, output):
         rid = by_locator.get(canonical_json(locator))
         if rid is None: raise ValueError('Staged clause omits reviewed structure association')
         ids.append(rid)
+    if len(ids) != len(set(ids)) or set(ids) != set(a['clauses']):
+        raise RegionDispositionError('Staged output must disposition every reviewed region exactly once')
     for term in output['terms']:
         selected = {ids[i] for i in term['clause_indexes']}
         if not _dependencies(a, selected) <= selected:

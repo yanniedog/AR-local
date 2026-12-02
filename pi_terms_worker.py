@@ -24,6 +24,7 @@ from cdr_atomic import atomic_write_json
 from cdr_terms.identity import byte_digest, canonical_json, timestamp
 from cdr_terms.queue import STAGING_SCHEMA, StagingValidationError, TermsQueue, staging_schema
 from cdr_terms.store import EvidenceStore
+from cdr_terms.structured_admission import RegionDispositionError
 from pi_cdr_quality_resources import Limits, require_receipt, supervise
 from pi_terms_codex import (MAX_INPUT_BYTES, MAX_LOG_BYTES, MAX_RECEIPT_BYTES,
                             MAX_RESULT_BYTES, file_hash, input_hashes, private_directory,
@@ -293,9 +294,16 @@ def process_job(queue: TermsQueue, job: dict, repo: Path, root: Path, auth_home:
                         reason = 'transport'
                     result = defer(queue, job, root, state, reason, auth_sha,
                                    reset_at=transport.get('reset_at'), codex_called=transport.get('codex_called'))
-    except (ValidationError, StagingValidationError):
+    except (ValidationError, StagingValidationError) as error:
+        # This result also reaches the service log. Schema messages can quote private input.
+        detail = 'Staged output failed evidence validation'
+        if isinstance(error, ValidationError):
+            detail = f'Staged output failed JSON schema rule {error.validator}'
+        elif isinstance(error.__cause__, RegionDispositionError):
+            detail = 'Staged output must disposition every reviewed region exactly once'
         result = {'result': transition_owned(queue, job, 'blocked', reason='invalid_staging_schema'),
-                  'reason': 'invalid_staging_schema', 'job_id': job['job_id'], 'publication': 'NOT_ATTEMPTED'}
+                  'reason': 'invalid_staging_schema', 'detail': detail,
+                  'job_id': job['job_id'], 'publication': 'NOT_ATTEMPTED'}
     except (OSError, ValueError, KeyError, RuntimeError):
         result = defer(queue, job, root, state, 'transport', auth_sha)
     write_receipt(operation / 'controller-result.json', result)

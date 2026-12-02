@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 
+from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_product_facts import compact_facts
 from cdr_rate_normalize import rate_divisor
 
@@ -209,6 +210,8 @@ def _rates(record, key):
         divisor = rate_divisor(rates, family)
         for index, rate in _items(record, name):
             if not isinstance(rate, dict):
+                continue
+            if family == "deposit" and is_withdrawal_penalty_disclosure(record, rate):
                 continue
             code = str(rate.get(code_field) or 'OTHER')
             if not _CODE.fullmatch(code):

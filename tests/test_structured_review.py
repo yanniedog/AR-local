@@ -14,8 +14,8 @@ from cdr_terms.queue import TermsQueue
 from cdr_terms.revisions import stage_term, review_term, REVIEW_CHECKS
 from cdr_terms.reporting import build_product_asset
 from cdr_terms.structured_store import migrate
-from cdr_terms.structured_review import create_job, retain_candidate, propose, review, CHECKS
-from cdr_terms.structured_admission import materialize, association
+from cdr_terms.structured_review import create_job, retain_candidate, propose, review, accepted, CHECKS
+from cdr_terms.structured_admission import materialize, association, validate_output
 from tests.test_cdr_terms_pdf import protocol_pdf
 
 NOW = '2026-09-15T00:00:00Z'
@@ -45,9 +45,9 @@ def structured(tmp_path):
                     'tables': [{'id': 'table', 'cells': [{'region': 'name', 'row': 0, 'column': 0, 'rowSpan': 1, 'columnSpan': 1, 'headers': ['header'], 'units': ['unit']}], 'headers': ['header'], 'units': ['unit'], 'continuation': None}],
                     'links': [{'id': 'qualifier', 'marker': 'marker', 'note': 'note', 'targets': ['name'], 'relation': 'exception'}], 'unresolved': []}
         pid = propose(store, proposal, actor='structure-author')
-        def decide(status='accepted', previous=None, reviewer='independent-human-simulation'):
+        def decide(status='accepted', previous=None, reviewer='independent-human-simulation', basis='human_source_review'):
             proof = store.put_blob(canonical_json({'proposal_id': pid, 'candidate_id': cid, 'source_sha256': byte_digest(raw), 'previous_review_id': previous,
-                'passed': status == 'accepted', 'checks': sorted(CHECKS), 'basis': 'technical_fixture_only'}).encode())
+                'passed': status == 'accepted', 'checks': sorted(CHECKS), 'basis': basis}).encode())
             return review(store, pid, status=status, reviewer=reviewer, reviewer_kind='human', evidence_sha256=proof, reviewed_at=NOW if previous is None else LATER, expected_previous_review_id=previous)
         yield dict(store=store, raw=raw, parent=parent, observation=observation, proposal=proposal, pid=pid, decide=decide, version=version, document=document)
 
@@ -93,6 +93,36 @@ def test_connected_structure_staging_review_publication_and_revocation(structure
     assert store.db.execute('SELECT count(*) FROM reviews').fetchone()[0] == 1
 
 
+def test_fixture_only_structure_cannot_be_accepted_or_reused(structured):
+    f = structured
+    with pytest.raises(ValueError, match='human source review'):
+        f['decide'](basis='technical_fixture_only')
+    proof_sha = f['store'].put_blob(canonical_json({
+        'proposal_id': f['pid'], 'candidate_id': f['proposal']['candidate_id'],
+        'source_sha256': byte_digest(f['raw']), 'previous_review_id': None,
+        'passed': True, 'checks': sorted(CHECKS), 'basis': 'technical_fixture_only'}).encode())
+    fields = (f['pid'], None, 'accepted', 'independent-human-simulation', 'human', proof_sha, NOW)
+    legacy_review = digest(fields)
+    with f['store'].db:
+        f['store'].db.execute(
+            'INSERT INTO structured_reviews (review_id,proposal_id,previous_review_id,status,actor,reviewer_kind,evidence_sha256,created_at) VALUES (?,?,?,?,?,?,?,?)',
+            (legacy_review, *fields))
+    with pytest.raises(ValueError, match='proof differs'):
+        accepted(f['store'], f['pid'], legacy_review)
+
+
+def test_staging_requires_every_reviewed_region_exactly_once(structured):
+    _, extraction, context, _, _, output, _ = prepared(structured)
+    missing = copy.deepcopy(output)
+    missing['clauses'].pop()
+    with pytest.raises(ValueError, match='every reviewed region exactly once'):
+        validate_output(structured['store'], extraction, context, missing)
+    duplicate = copy.deepcopy(output)
+    duplicate['clauses'].append(copy.deepcopy(duplicate['clauses'][0]))
+    with pytest.raises(ValueError, match='every reviewed region exactly once'):
+        validate_output(structured['store'], extraction, context, duplicate)
+
+
 def test_structure_requires_exact_context_and_all_cell_qualifiers(structured):
     _, extraction, context, queue, jid, output, _ = prepared(structured)
     for mutate in (lambda c: c.pop('structure_review'), lambda c: c['structure_review'].update(contract='unknown'), lambda c: c['structure_review'].update(association_sha256='0' * 64)):
@@ -115,7 +145,7 @@ def test_closed_structure_negatives(structured, fault):
         value['unresolved'] = ['Ambiguous qualifier']; pid = propose(f['store'], value, actor='author')
         proof = f['store'].put_blob(canonical_json({'proposal_id': pid, 'candidate_id': value['candidate_id'],
             'source_sha256': byte_digest(f['raw']), 'previous_review_id': None, 'passed': True,
-            'checks': sorted(CHECKS), 'basis': 'technical_fixture_only'}).encode())
+            'checks': sorted(CHECKS), 'basis': 'human_source_review'}).encode())
         with pytest.raises(ValueError, match='unresolved'):
             review(f['store'], pid, status='accepted', reviewer='technical-independent', reviewer_kind='human',
                    evidence_sha256=proof, reviewed_at=NOW, expected_previous_review_id=None)
@@ -280,7 +310,7 @@ def test_report_filters_superseded_and_unselected_structure_before_validation(st
     pid = propose(f['store'], f['proposal'], actor='replacement-structure-author')
     proof = f['store'].put_blob(canonical_json({'proposal_id': pid, 'candidate_id': f['proposal']['candidate_id'],
         'source_sha256': byte_digest(f['raw']), 'previous_review_id': None, 'passed': True,
-        'checks': sorted(CHECKS), 'basis': 'technical_fixture_only'}).encode())
+        'checks': sorted(CHECKS), 'basis': 'human_source_review'}).encode())
     replacement_review = review(f['store'], pid, status='accepted', reviewer='technical-independent', reviewer_kind='human',
         evidence_sha256=proof, reviewed_at=NOW, expected_previous_review_id=None)
     _, replacements = staged_reviewed({**f, 'pid': pid, 'decide': lambda: replacement_review})
