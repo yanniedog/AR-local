@@ -232,13 +232,13 @@ def load_run_facts(run_root: Path) -> List[Dict[str, Any]]:
 
 
 def previous_finalized_run(current_root: Path) -> Optional[Path]:
-    """Choose only a complete, current-normalization sibling export."""
+    """Choose the newest complete sibling export with current normalization."""
     current = current_root.parent if current_root.name == "_exports" else current_root
     runs = current.parent
     if not runs.is_dir():
         return None
-    candidates = [
-        path for path in runs.iterdir()
-        if path.is_dir() and path.name < current.name and _completed_export_file(path) is not None
-    ]
-    return max(candidates, key=lambda path: path.name) if candidates else None
+    candidates = (path for path in runs.iterdir() if path.name < current.name)
+    for path in sorted(candidates, key=lambda path: path.name, reverse=True):
+        if path.is_dir() and _completed_export_file(path) is not None:
+            return path
+    return None
