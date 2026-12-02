@@ -23,6 +23,21 @@ ARCHIVE_PKG_ROOT = "/usr/local/lib/ar-local-payload-archive"
 ARCHIVE_LAUNCHER = "pi_payload_archive_launcher.py"
 _COMMIT_RE = re.compile(r"^[a-f0-9]{40}$")
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+MANAGER_WATCHDOG_FIELDS = ("RuntimeWatchdogUSec", "RebootWatchdogUSec")
+MANAGER_WATCHDOG_QUERY = "timeout 8s systemctl show " + " ".join(
+    "-p " + field for field in MANAGER_WATCHDOG_FIELDS
+)
+
+
+def guard_manager_watchdogs(command: str) -> str:
+    """Check PID 1 after queue admission, in the shell about to perform the change."""
+    expected = shlex.quote("\n".join(sorted(field + "=0" for field in MANAGER_WATCHDOG_FIELDS)))
+    return (
+        f"manager_watchdogs=$({MANAGER_WATCHDOG_QUERY}) && "
+        f"[ \"$(printf '%s\\n' \"$manager_watchdogs\" | LC_ALL=C sort)\" = {expected} ] || "
+        "{ printf 'pi_deploy_verify: effective manager watchdog query failed or watchdogs active: %s\\n' "
+        "\"$manager_watchdogs\" >&2; exit 1; }; " + command
+    )
 
 
 def _post_start_shell(repo, *, working_directory=False):
@@ -264,8 +279,8 @@ def _snapshot_script(ar, site, data, remote, *, fetch: bool = True):
         "set +e; export GIT_OPTIONAL_LOCKS=0; "
         + installed_proof_script()
         + f"printf 'AR_DATA_ROOT=%s\\n' {q_data}; "
-        + "if manager_watchdogs=$(timeout 8s systemctl show -p RuntimeWatchdogUSec "
-        "-p RebootWatchdogUSec 2>/dev/null); then printf '%s\\n' \"$manager_watchdogs\"; fi; "
+        + f"if manager_watchdogs=$({MANAGER_WATCHDOG_QUERY} 2>/dev/null); "
+        "then printf '%s\\n' \"$manager_watchdogs\"; fi; "
         + _ingest_definition_script("DAILY", INGEST_UNITS["DAILY"])
         + _ingest_definition_script("MANUAL", INGEST_UNITS["MANUAL"])
         + f"ar_physical=$(CDPATH= cd {q_ar} 2>/dev/null && pwd -P); "
@@ -407,7 +422,7 @@ def remote_snapshot(*, ar, site, data, remote, run, parse, dry_run=False, fetch:
 
 
 def pi_manager_watchdogs_off(snap: dict[str, str]) -> bool:
-    for field in ("RuntimeWatchdogUSec", "RebootWatchdogUSec"):
+    for field in MANAGER_WATCHDOG_FIELDS:
         value = snap.get(field)
         if value != "0":
             print(f"pi_deploy_verify: systemd manager {field}={value or '<unreadable>'} (expected 0)",

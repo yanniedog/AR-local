@@ -40,6 +40,15 @@ installation labels acceptance `NOT_ASSESSED`; a commissioned snapshot verifies
 the complete immutable tree, effective unit definitions and typed native Ex
 privilege flags, plus independent root completion for the accepted plan.
 
+The hosted client requires both effective systemd manager watchdog properties
+(`RuntimeWatchdogUSec` and `RebootWatchdogUSec`) to report zero in the approved
+plan check and the accepted status. The installed coordinator reads them again
+before claiming the plan, inside the admitted transaction, and after the switch.
+Clients and installed bundles with incompatible evidence stop before activation.
+Updating the production checkout does not update the independently approved
+root-owned control and runtime bundle. Restricted activation requires the
+matching installed bundle and its existing commissioning and recovery proofs.
+
 OpenSSH configuration disables password authentication, forwarding, PTYs and
 user startup files for this account. Its authorized key file is root-owned at
 `/etc/ssh/ar-local-ci-authorized-keys`. The installer does not create a key, reload

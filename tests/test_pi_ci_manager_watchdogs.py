@@ -1,0 +1,122 @@
+"""Fixed-command client and installed control must agree about live PID 1."""
+from types import SimpleNamespace
+
+import pytest
+
+import pi_ci_access as access
+import pi_ci_activate as adapter
+import pi_ci_client as client
+import pi_ci_snapshot as status
+
+
+OFF = {"RuntimeWatchdogUSec": "0", "RebootWatchdogUSec": "0"}
+PLAN, HEAD, MANIFEST = "a" * 64, "b" * 40, "c" * 64
+
+
+def approved_module(watchdogs):
+    plan = dict(target_commit=HEAD, canary_manifest_sha256=MANIFEST, canary_release_tag="canary-reviewed")
+    return SimpleNamespace(plan_context=lambda _: {"plan": plan}, require_code_only_profile=lambda _: None,
+                           require_manager_watchdogs_off=watchdogs)
+
+
+@pytest.mark.parametrize("raw,ok", [
+    ("RuntimeWatchdogUSec=0\nRebootWatchdogUSec=0", True),
+    ("RuntimeWatchdogUSec=20s\nRebootWatchdogUSec=0", False),
+    ("RuntimeWatchdogUSec=0", False),
+    ("RuntimeWatchdogUSec=0\nRebootWatchdogUSec=10min", False),
+    ("RuntimeWatchdogUSec=0\nRebootWatchdogUSec=0\nRebootWatchdogUSec=0", False),
+])
+def test_installed_adapter_reads_only_bounded_manager_properties(monkeypatch, raw, ok):
+    def read(argv, *, timeout):
+        assert argv == ["/usr/bin/systemctl", "show", "--no-pager", "--property=RuntimeWatchdogUSec,RebootWatchdogUSec"]
+        assert timeout == 8
+        return SimpleNamespace(stdout=raw)
+    monkeypatch.setattr(adapter, "command", read)
+    if ok:
+        assert adapter.require_manager_watchdogs_off() == OFF
+    else:
+        with pytest.raises(ValueError):
+            adapter.require_manager_watchdogs_off()
+
+
+@pytest.mark.parametrize("entry", [access.check_plan, access.activate])
+def test_direct_request_to_installed_control_checks_before_claim_or_unit_start(monkeypatch, entry):
+    def unavailable():
+        raise ValueError("manager unavailable")
+    monkeypatch.setattr(access, "load_runtime", lambda: {"pi_ci_activate": approved_module(unavailable)})
+    monkeypatch.setattr(access, "require_root_path", lambda *a, **kw: pytest.fail("unexpected claim access"))
+    with pytest.raises(ValueError, match="manager unavailable"):
+        entry(PLAN)
+
+
+def accepted():
+    units = {unit: {field: {"LoadState": "loaded", "ActiveState": "active"}.get(field, "0")
+                    for field in status.state_fields(unit)} for unit in status.PROFILE_UNITS}
+    return dict(schema="ar-local-ci-snapshot-v1", result="OBSERVED", commit=HEAD, immutable_source_verified=True,
+                effective_profile_verified=True, source_files_sha256="d" * 64, units=units,
+                last_plan=PLAN, acceptance="POST_SWITCH_D027_VERIFIED", manager_watchdogs=dict(OFF))
+
+
+def test_installed_status_samples_manager_after_immutable_release_proof(tmp_path, monkeypatch):
+    receipts = tmp_path / "accepted"
+    receipts.mkdir()
+    (receipts / "current.json").touch()
+    release_digest = "d" * 64
+    reads = {
+        status.RUNTIME: {},
+        receipts / "current.json": dict(schema="ar-local-ci-accepted-v1", plan=PLAN, commit=HEAD,
+                                        release_sha256=release_digest, acceptance="POST_SWITCH_D027_VERIFIED"),
+        receipts / (release_digest + ".json"): dict(commit=HEAD, files={}),
+        tmp_path / "completed" / (PLAN + ".json"): dict(plan=PLAN, result="PASS", restored_timers=True,
+                                                         accepted_release_sha256=release_digest),
+    }
+    calls = []
+    monkeypatch.setattr(status, "STATE", tmp_path)
+    monkeypatch.setattr(status.release, "read", lambda path, *args: reads[path])
+    monkeypatch.setattr(status, "check_profile", lambda profile: None)
+    monkeypatch.setattr(status.release, "verify_tree", lambda *args: calls.append("tree"))
+    units = accepted()["units"]
+    monkeypatch.setattr(status, "properties", lambda unit, fields: units[unit])
+    monkeypatch.setattr(status, "require_manager_watchdogs_off", lambda: calls.append("manager") or dict(OFF))
+    assert status.check_snapshot(status.snapshot(), HEAD)["manager_watchdogs"] == OFF
+    assert calls == ["tree", "manager"]
+
+
+@pytest.mark.parametrize("fault,expected", [
+    ("none", ["check", "activate", "status"]),
+    ("legacy-check", ["check"]),
+    ("active-before", ["check"]),
+    ("legacy-status", ["check", "activate", "status"]),
+    ("active-after", ["check", "activate", "status"]),
+])
+def test_hosted_client_binds_precheck_and_accepted_status(monkeypatch, fault, expected):
+    monkeypatch.setattr(access, "load_runtime", lambda: {"pi_ci_activate": approved_module(lambda: dict(OFF))})
+    calls = []
+    def call(command, **kwargs):
+        action = command.split()[0]
+        calls.append(action)
+        if action == "check":
+            value = access.check_plan(PLAN)
+            if fault == "legacy-check":
+                del value["manager_watchdogs"]
+            if fault == "active-before":
+                value["manager_watchdogs"]["RuntimeWatchdogUSec"] = "20s"
+            return value
+        if action == "activate":
+            return {"result": "WORKER_COMPLETED", "plan": PLAN}
+        value = accepted()
+        if fault == "legacy-status":
+            del value["manager_watchdogs"]
+        if fault == "active-after":
+            value["manager_watchdogs"]["RebootWatchdogUSec"] = "10min"
+        return value
+    monkeypatch.setattr(client, "call", call)
+    args = SimpleNamespace(deploy=True, dry_run=False, allow_empty_rates=False, approved_plan=PLAN)
+    def execute():
+        return client.execute(args, host="test", expected_commit=HEAD, canary_sha256=MANIFEST, canary_tag="canary-reviewed")
+    if fault == "none":
+        assert execute() == 0
+    else:
+        with pytest.raises(ValueError):
+            execute()
+    assert calls == expected

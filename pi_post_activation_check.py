@@ -94,7 +94,7 @@ def check_ssh_identity(expected_commit: str) -> int:
     print(f"pi_post_activation_check: AR_HEAD={head} AR_ORIGIN={origin}")
     print(f"pi_post_activation_check: SITE_HEAD={snap.get('SITE_HEAD')} SITE_ORIGIN={snap.get('SITE_ORIGIN')}")
     print(f"pi_post_activation_check: DASHBOARD={snap.get('DASHBOARD')}")
-    ok = True
+    ok = pi_deploy_verify.pi_manager_watchdogs_off(snap)
     if head != expected_commit:
         print(
             f"pi_post_activation_check: AR_HEAD {head[:12]} != expected {expected_commit[:12]}",
