@@ -38039,3 +38039,46 @@ Production remains unchanged and clean at 8590e238d00f093e7f6d20fccfc2377c7abf1a
 - Under exclusive pi-shared-task admission (ar-local-queue-task-1c7fb50cd3a04592b4657a7b76669af2.service), Pi candidate /srv/ar-local/quality-candidate-b783b5663d52 prepared cleanly at b783b566 / fe551c2175d341255ccc2f732413b6f1c180f451 (PREPARED) and passed VerifiedAuditCache validation against /srv/ar-local/quality-audit-cache-gh-43544626096-1/manifest.json (SHA 257e9a428019fe8fad7a3057078721c40cc827e1ee24af4d3d22fbffa40b7478, 210 entries, origin 6c26aecdd334afe782dc78ec759365a1c209fa56).
 - Full D027 dispatch 43592587955 (11:59:27Z / 22:59:27 AEDT) was held in queue as ar-local-queue-task-ca0ab013d50d4a41acbc4c5229694643.service (seq 559, wait-timeout 1800s) and denied admission (would-cross-ingest-start) because pi-quality-canary.yml requests --max-runtime 6000 plus 60s stop grace, crossing the 00:30 AEDT ingest quiet window. Wait-timeout terminated cleanly at 12:29:45Z; step 16 cleanup succeeded at 12:29:47Z. Recheck at 23:31:25 AEDT confirms empty queue, zero canary units or operation directory on Pi, 996841533440B free, and unrelated avalon-monitor-zpool/cycle jobs observed.
 - Next (2026-11-15 03:30 AEDT post-quiet window after 01:00 natural ingest): verify natural ingest completion, dispatch D027 per d027-dispatch-b783b566-0330-plan.json on exact b783b566, pull D027 payload -> shipping bf28a0c0 audit -> app-binding -> stage v2 -> seal -> dry-run/activate -> manual 00:30 install & postapply verification -> live Pi dashboard & verify:local -> verify public assets, Drive archive, and fresh remote restore. PR1162 and held consumer branches remain held; SMTP deferred.
+
+
+## EVENING-01 — 2026-12-03 00:02 AEDT / 2026-12-02 13:02 UTC
+
+Operator request of 2 December, recorded by Codex. RUNNING, source implementation
+and local verification. Previous merged handoff is Checkpoint 79. The separate
+December producer continuation in PR #1229 owns its existing deployment gates.
+
+ARL-OPS-001 v1.5, runbook commit `9094a8e115958fcaf2cb36525736bd5e297e6b04`,
+controlled SHA-256 `a512b7424de16dabf7d0b71db00539b4b0b653d1239749bceda6b27e05bd7ada`,
+Windows runbook bytes `d7be2c8a437baba8babc4f777cd3022c004a5e1a08b8c41edba6d3e8e0a226a4`.
+The requested Pi-resident 23:00 Hobart timer gets one dated claim for partial
+01:00 capture. Positive affected-source evidence, the shared queue, production
+lease, immutable revisions and the midnight source boundary govern admission.
+The 03:00 controller, observation-only watchdog and Drive hold retain their
+respective operating policies.
+
+The clean deployed checkout at `/srv/ar-local/AR-local` reported
+`3e99a6d4835e6059bdc2c63b7be91f5664e2dfa7`. At the December 3 midnight
+boundary the selected December 2 generation remained
+`obs-2026-12-02-0bb3e4e262b937d5`, partial with eight recorded failures.
+An independent December 2 one-off reported capture_failed and selection_advanced
+false. The natural daily timer was armed for December 3 at 01:00. The evening
+timer was absent. This source task made no change to publication, production
+services or backup. Dashboard acceptance and the first natural evening run are pending.
+
+Source commit `0ead6d4ab450efe1147adb5a96ade75a89850c2f` in
+`C:/code/AR-local-2300-gap-ingest` passed 323 focused tests. Two POSIX installer
+checks skipped on Windows. The isolated runner receipt is
+`20261203-000052-053ae9e0/result.json` under the operator's isolated-runs
+directory. The JUnit file `ar-evening-074a0cdb-0462-48fb-b60c-2dfcd53b775e.xml`
+was 52325 bytes, SHA-256 `0e7634b5988071c8a5e68f7cc1a5fc954cca25065cf764de961967e154a2faef`.
+Pi systemd parsed the 23:00 calendar and verified the staged unit pair. No
+backup catalog sequence was allocated.
+
+Next, settle exact-head CI and feedback, merge through the guarded wrapper and
+canary the resulting immutable commit. After authorized activation, commission
+the two evening units in the maintenance window using the scoped command in
+`docs/CDR_QUALITY_PIPELINE.md`. Require enabled/active and the correct next
+trigger. Verify a natural dated claim, actual HTTP target set, preserved parent
+and selected generation, then run browser and HTTP dashboard acceptance. On a
+failed source or installation gate, preserve evidence and the existing deployed
+state. Roll back the idle evening timer separately. No catch-up after midnight.
