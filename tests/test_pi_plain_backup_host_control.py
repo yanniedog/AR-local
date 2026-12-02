@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import json
 import os
 import stat
+import sys
 
 import pytest
 import pi_plain_backup_core as core
@@ -241,6 +242,7 @@ def test_preacquire_terminal_proof_does_not_require_a_never_acquired_native_file
     h.prove_terminal(p,{'invocation':'old','cgroup':'known','boot_id':'same'},recovery=True)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux host journal requires directory fsync")
 def test_atomic_write_survives_stale_pending_temp(tmp_path):
     import pi_plain_backup_linux as linux
     target = tmp_path / "intent.json"
