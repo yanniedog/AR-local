@@ -24,6 +24,24 @@ def test_unqualified_structured_feature_reaches_details_without_changing_source(
     assert feature_facts(record, 'different-product') != detail['facts']
 
 
+def test_named_debit_card_and_bpay_keep_structured_declarations_and_reject_extra_conditions():
+    # Actual CDR feature entries shared by Teachers Mutual and Firefighters Mutual.
+    features = [{'featureType': 'CARD_ACCESS', 'additionalValue': 'Visa Debit with payWave'},
+                {'featureType': 'BILL_PAYMENT', 'additionalValue': 'BPAY'},
+                {'featureType': 'UNLIMITED_TXNS'}, {'featureType': 'NPP_PAYID'}]
+    codes = [item['featureType'] for item in features]
+    def result(record):
+        return build_details([{'product_key': 'deposit', 'details_json': record}])['deposit']['facts']
+    assert all(supports(result({'features': features}), code) for code in codes)
+    for extra in ({'additionalInfo': 'Age 16 or above'}, {'additionalInfoUri': 'https://bank.example/terms'},
+                  {'additionalValue': 'Visa Debit with payWave if eligible'}, {'futureScope': 'adults'}):
+        qualified = [dict(features[0], **extra), *features[1:]]
+        assert not supports(result({'features': qualified}), 'CARD_ACCESS')
+    assert not supports(result({'features': features, 'description': 'Debit cards restricted to adults'}), 'CARD_ACCESS')
+    assert not supports(result({'features': features, 'effectiveTo': '2027-01-01'}), 'BILL_PAYMENT')
+    assert not supports(result({'features': [*features, {'featureType': 'BILL_PAYMENT', 'additionalInfo': 'Fee applies'}]}), 'BILL_PAYMENT')
+
+
 @pytest.mark.parametrize('record', [
     {}, {'features': None}, {'features': {}}, {'features': [None, 'OFFSET', {}]},
     {'features': [{'featureType': 'offset'}]},
@@ -131,6 +149,22 @@ def test_actual_cleaner_compaction_does_not_reassign_linked_applicability(remove
     assert len(json.loads(cleaned)['features']) == 2
     detail = build_details([{'product_key': 'p', 'details_json': cleaned}])['p']
     assert not supports(detail['facts'], 'OFFSET')
-    assert not supports(detail['facts'], 'DIGITAL_BANKING')
+    # A source-only removed entry owns an unmapped reference. The other cases
+    # have one mapped reference belonging only to OFFSET.
+    orphan = isinstance(removed, dict) and bool(removed.get('additionalInfoUri'))
+    assert supports(detail['facts'], 'DIGITAL_BANKING') == (not orphan)
     assert any(ref['sourcePath'] == '/features/1/additionalInfoUri' for ref in detail['sourceDocuments'])
     assert detail['features'] == [{'label': 'OFFSET'}, {'label': 'DIGITAL_BANKING'}]
+
+
+@pytest.mark.parametrize('paths', [
+    {}, {'/features/0': '/features/0', '/features/1': '/features/0'},
+    {'/features/0': '/features/1', '/features/1': '/features/0'},
+    {'/features/0': '/features/x', '/features/1': '/features/1'},
+])
+def test_incomplete_or_ambiguous_feature_map_keeps_link_scope_unknown(paths):
+    record = {'features': [{'featureType': 'BILL_PAYMENT', 'additionalValue': 'BPAY'},
+                           {'featureType': 'CARD_ACCESS', 'additionalValue': 'Visa Debit Card'}],
+              '_sourcePaths': paths, 'sourceDocuments': [{'sourcePath': '/features/1/additionalInfoUri'}]}
+    facts = feature_facts(record, 'p')
+    assert not supports(facts, 'BILL_PAYMENT') and not supports(facts, 'CARD_ACCESS')
