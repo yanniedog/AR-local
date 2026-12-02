@@ -38090,3 +38090,16 @@ gh workflow run pi-quality-canary.yml -R yanniedog/AR-local --ref main -f target
 ```
 
 At 23:13:28 AEDT, the original suite JUnit contained 10,962 tests, 60 skips, zero failures and zero errors (2,607,786 bytes, SHA-256 `12dfa87c65ab4a67dc519053ec2998963fc28f8106dbbd1c322a549bbad57a8c`). The source audit had started. Terminal canary acceptance remained open. Private evidence in the directory identified in Checkpoint 80: `intermediate-canary-46874158820-junit.json`, 347 bytes, SHA-256 `d63a84838f97e594f410098c08ffcdfeb1037571a002a35b0a994892a44115a2`.
+
+
+## Checkpoint 81 — 2026-12-02, terminal interruption of intermediate D-027
+
+Recorded 2026-12-02 23:36 AEDT (12:36 UTC) by Codex for the AR-local operator. Result `FAIL`. Previous entry: Checkpoint 80a. This terminal receipt supersedes the `RUNNING` state for `gh-46874158820-1`. The ARL-OPS-001 v1.5 identities, exact dispatch commands, observation, public edition, independent backup state and D-028 hold in Checkpoints 80 and 80a still apply. No deviation or activation was authorized by this result.
+
+The guarded GitHub step was cancelled at 23:31:36 AEDT (12:31:36 UTC). Under `/srv/ar-local/quality-operation-gh-46874158820-1/`, `resources.json` recorded `FAIL`, `RuntimeError: supervisor_interrupted`, `group_clean=true` and a null workload exit code. The private historical audit last reached 2026-08-21. The completed JUnit recorded 10,962 tests, 60 skips, zero failures and zero errors. No terminal `canary.json` was present. Candidate `6a157208cb865e20cc1d894b48ef45d8f5c6cd95` did not qualify for activation. [Guarded run](https://github.com/yanniedog/AR-local/actions/runs/46874158820)
+
+After 23:33 AEDT, the sole Pi operator observed a separate exclusive AR-local queue operation, sequence 662, running `pi_daily_sync.py` and `cdr_daily.py` from production `/srv/ar-local/AR-local` at unchanged SHA `3e99a6d4835e6059bdc2c63b7be91f5664e2dfa7`. The 23:35:46 readback recorded that queue claim as running. Its completion, observation selection and publication were unverified. Sequence 662 identifies the queue claim; it supplies no backup or publication catalog sequence.
+
+Private source records under `~/.codex/audit-evidence/ar-local-pipeline-20261202/` are `interrupted-46874158820-20261202.json` (1,142 bytes, SHA-256 `04ebb7c36220250c49b953b8370bdde5266f17b7c110d1cffaa40e2e56880cad`) and `intermediate-canary-46874158820-junit.json` (347 bytes, SHA-256 `d63a84838f97e594f410098c08ffcdfeb1037571a002a35b0a994892a44115a2`). The former pins all five original operation files, including `resources.json` (10,586 bytes, SHA-256 `f41b1a225f8665c40689749a90ef2127bdd1dcdb432444702ff2d1369c6f5d13`).
+
+**Resume.** Preserve the original failed operation, checkout and interpreter. Respect sequence 662 and the 00:30–03:30 quiet period. At the next independently admitted opportunity, verify closed ownership, completed reusable entries and the unchanged original source/runtime before using the guarded `seal-cache` procedure for this specific operation. Record the resulting manifest path, digest and entry counts if sealing succeeds. Stop on a missing receipt, drift or ambiguous ownership. A fresh complete D-027 on the final merged source remains mandatory before activation. The dated public comparison on #1208 remains open. [Guarded sealing procedure](CDR_QUALITY_AUDIT_REUSE.md)
