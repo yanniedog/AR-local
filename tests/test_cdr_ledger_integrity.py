@@ -277,3 +277,17 @@ def test_relinking_fails_closed_on_an_unreadable_successor(tmp_path):
     with pytest.raises(ValueError, match="unreadable integrity manifest for 2026-05-16"):
         li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
     assert li.manifest_path(state, "2026-05-16").read_text(encoding="utf-8") == "{broken"
+
+
+@pytest.mark.parametrize("missing", ["2026-05-14", "2026-05-15"])
+def test_relinking_preserves_later_links_when_an_interior_baseline_is_missing(tmp_path, missing):
+    runs, state = seed_ledger(tmp_path)
+    li.build_chain(runs, state, EPOCH, TODAY, GAPS)
+    last = li.manifest_path(state, TODAY)
+    original = last.read_bytes()
+    li.manifest_path(state, missing).unlink()
+    make_partition(runs, EPOCH, sqlite_bytes=b"corrected")
+    with pytest.raises(ValueError, match=f"missing integrity manifest for {missing}"):
+        li.append_day_manifest(runs, state, EPOCH, EPOCH, GAPS)
+    assert last.read_bytes() == original
+    assert not li.manifest_path(state, missing).exists()

@@ -308,13 +308,22 @@ def _relink_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
     """
     if not state_dir.is_dir():
         return
-    later = sorted(
+    later = {
         day
         for path in state_dir.glob(f"*{_MANIFEST_SUFFIX}")
         if _DATE_RE.match(day := path.name[: -len(_MANIFEST_SUFFIX)]) and epoch <= day and day > date
-    )
+    }
+    if not later:
+        return
+    # A missing baseline has no filename to enumerate. Check known gaps and
+    # finalized dates inside the existing chain before rewriting later links.
+    last = max(later)
+    candidates = gaps | {path.name.removesuffix(".done.json") for path in state_dir.glob("*.done.json")}
+    for day in sorted(candidates - later):
+        if date < day < last and _DATE_RE.fullmatch(day) and _is_finalized_day(runs_root, state_dir, day, gaps):
+            raise ValueError(f"cannot relink missing integrity manifest for {day}")
     prev_sha = head_sha
-    for day in later:
+    for day in sorted(later):
         path = manifest_path(state_dir, day)
         try:
             successor = json.loads(path.read_text(encoding="utf-8"))

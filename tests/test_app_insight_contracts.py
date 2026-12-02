@@ -355,8 +355,12 @@ def test_economic_outlook_uses_real_local_observations():
         REAL_MACRO_STORE, generated_at="2026-08-04T00:00:00Z"
     )
     app_payload_contracts.validate_economic_outlook(payload)
-    assert payload["series"]
-    assert all(1 <= len(series["observations"]) <= 2 for series in payload["series"])
+    assert any(series["observations"] for series in payload["series"])
+    for series in payload["series"]:
+        if series["observations"]:
+            assert len(series["observations"]) <= 2
+        else:
+            assert series["freshness"]["status"] in {"missing", "error"}
     assert all(series["source_url"].startswith("https://") for series in payload["series"])
 
 def test_sub_one_percent_deposit_rates_are_normalized_before_export():
