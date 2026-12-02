@@ -117,11 +117,14 @@ def index_identity_conflict_cleared(data: object, product_id: str) -> bool:
             or pagination_accounting_error(data, pages=1, products=len(products), has_next=False)):
         return False
     tracker = ProductIndexTracker()
+    observed = False
     for product in products:
-        if (pick_text(product, ("productId", "id")) == product_id
-                and tracker.observe(product_id, product) == "conflicting"):
+        if pick_text(product, ("productId", "id")) != product_id:
+            continue
+        observed = True
+        if tracker.observe(product_id, product) == "conflicting":
             return False
-    return True
+    return observed
 
 
 def current_target_url(request: dict, provider: dict, brands: list[dict]) -> str:

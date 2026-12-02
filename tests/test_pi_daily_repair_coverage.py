@@ -50,7 +50,7 @@ def test_daily_owner_selects_single_bounded_daily_pass():
         dry_run=False, launch=w.run_recovery_ingest, daily_pass=True, execution_deadline=None)
 
 
-@pytest.mark.parametrize("result", ["conflict", "padded_conflict", "truncated", "resolved"])
+@pytest.mark.parametrize("result", ["conflict", "padded_conflict", "truncated", "missing_identity", "resolved"])
 def test_index_conflict_requires_verified_probe_progress(monkeypatch, tmp_path, result):
     # MoveBank's 3 December index listed this ID twice with different timestamps.
     product = {"productId": "14ec1ebc-5bca-448d-86ab-e0f541db0b64", "name": "Low Rate Credit Card",
@@ -63,6 +63,8 @@ def test_index_conflict_requires_verified_probe_progress(monkeypatch, tmp_path, 
     data = {"data": {"products": products}, "meta": {"totalRecords": len(products), "totalPages": 1}}
     if result == "truncated":
         data["meta"]["totalRecords"] += 1
+    if result == "missing_identity":
+        data["data"]["products"] = [dict(product, productId="different-product")]
 
     state, observation = stage(monkeypatch, tmp_path)
     observation["status"]["unresolved_requests"] = [{"provider_dir": PROVIDER["provider_dir"],

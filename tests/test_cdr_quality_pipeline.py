@@ -186,6 +186,24 @@ def test_section_membership_reports_partial_td_product_loss(public):
     assert not gap["section_absent"]
 
 
+@pytest.mark.parametrize("section", ["Mortgage", "Savings", "TD"])
+def test_section_rate_comparison_detects_changes_without_product_membership_loss(public, section):
+    prior = _westpac_source(public, "2026-09-11", "primary")
+    current = _westpac_source(public, "2026-09-12", "selected")
+    current["published_rate_digests"][section] = "a" * 64
+    comparison = history_context([prior, current], current)["section_coverage"]["comparisons"][0]
+    assert not comparison["membership_gaps"][section]
+    assert comparison["rate_comparisons"][section] == {
+        "source_rate_rows_delta": 0, "eligible_rate_rows_delta": 0, "eligible_rate_fingerprint_changed": True,
+    }
+    current["accounting"]["sections"][section]["published_rates"] -= 1
+    comparison = history_context([prior, current], current)["section_coverage"]["comparisons"][0]
+    assert comparison["rate_comparisons"][section]["eligible_rate_rows_delta"] == -1
+    del current["accounting"]["sections"][section]["published_rates"]
+    comparison = history_context([prior, current], current)["section_coverage"]["comparisons"][0]
+    assert comparison["rate_comparisons"][section]["eligible_rate_rows_delta"] is None
+
+
 def test_section_membership_keeps_verified_sources_separate_and_missing_days_unknown(public):
     primary = _westpac_source(public, "2026-09-11", "primary")
     revision = _westpac_source(public, "2026-09-11", "revision", ("TD",))

@@ -162,6 +162,11 @@ def _audit_locked(data_root: Path, run_date: str, *, output: Path, scrub: bool,
     if any(gaps for comparison in section_coverage["comparisons"]
            for gaps in comparison["membership_gaps"].values()):
         warnings.append("section_membership_gaps_require_disposition")
+    if any(type(section[field]) is int and section[field] < 0
+           for comparison in section_coverage["comparisons"]
+           for section in comparison["rate_comparisons"].values()
+           for field in ("source_rate_rows_delta", "eligible_rate_rows_delta")):
+        warnings.append("section_rate_row_decreases_require_disposition")
     status = "FAIL" if issues or consumer.get("status") == "FAIL" else "BLOCKED" if publication["status"] == "BLOCKED" or consumer["status"] == "BLOCKED" else "WARN" if warnings or consumer["status"] == "WARN" else "PASS"
     source_summaries = [{k: v for k, v in row.items() if k != "products"} for row in results]
     report = {"schema_version": 1, "audit_id": uuid.uuid4().hex, "audited_at": datetime.now(timezone.utc).isoformat(),
