@@ -15,6 +15,7 @@ from .incorporated import validate_target, output_scope
 from .observation_checks import context_document_state
 from .parameter_registry import validate_parameter_terms, validate_registry_context
 from .store import EvidenceStore, validate_clause_locator
+from .worker_input import worker_input
 
 STAGING_SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "product_terms" / "analysis-staging-v1.schema.json"
 
@@ -52,8 +53,10 @@ class EmptyAnalysisText(ValueError):
 
 def require_analysis_text(store, text_sha256):
     # Only test content; do not change retained bytes or source span offsets.
-    if not store.read_blob(text_sha256).decode('utf-8').strip():
+    text = store.read_blob(text_sha256).decode('utf-8')
+    if not text.strip():
         raise EmptyAnalysisText('empty_extracted_text')
+    return text
 
 
 class TermsQueue:
@@ -101,16 +104,13 @@ class TermsQueue:
                 completion_guard()
         return identity
 
-    def _insert_job(self, identity, extraction_id, context_sha, body_sha, priority, observed, context=None, structure=None):
+    def _insert_job(self, identity, extraction_id, context_sha, body_sha, priority, observed, context, structure=None):
         extraction = self.store.db.execute('SELECT text_sha256 FROM extractions WHERE extraction_id=?',
                                            (extraction_id,)).fetchone()
         if not extraction:
             raise ValueError('Analysis job has no retained extraction')
-        require_analysis_text(self.store, extraction['text_sha256'])
-        if structure is not None:
-            from .worker_input import worker_input
-            worker_input(extraction_id, context_sha, context,
-                         self.store.read_blob(extraction['text_sha256']).decode('utf-8'), structure)
+        text = require_analysis_text(self.store, extraction['text_sha256'])
+        worker_input(extraction_id, context_sha, context, text, structure)
         self.store.db.execute("INSERT OR IGNORE INTO analysis_jobs VALUES (?,?,?,?,?,?)",
                               (identity, extraction_id, context_sha, body_sha, priority, observed))
         if not self.store.db.execute("SELECT 1 FROM job_events WHERE job_id=?", (identity,)).fetchone():

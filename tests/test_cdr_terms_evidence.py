@@ -86,7 +86,7 @@ def _staged_term(evidence, *, context_change=None, output_change=None, save=True
         job = digest([extraction, context_sha])
         blob = store.put_blob(canonical_json(context).encode('utf-8'))
         with store.db:
-            queue._insert_job(job, extraction, context_sha, blob, 1, NOW)
+            queue._insert_job(job, extraction, context_sha, blob, 1, NOW, context)
     else:
         job = queue.enqueue(extraction, context, now=NOW)
     locator = json.loads(store.db.execute("SELECT locator_json FROM clauses WHERE clause_id=?", (clause,)).fetchone()[0])
@@ -320,6 +320,17 @@ def test_removal_requires_reviewed_complete_replacement(evidence):
     with pytest.raises(ValueError, match="cannot prove"):
         record_change(store, product_key=key, before_revision_id=term, after_revision_id=None,
                       kind="removed", observed_at=LATER, evidence_sha256=proof)
+
+
+def test_unstructured_job_budget_is_checked_before_queue_write(evidence, monkeypatch):
+    from cdr_terms import worker_input
+
+    store = evidence[0]
+    monkeypatch.setattr(worker_input, 'MAX_INPUT_BYTES', 100)
+    with pytest.raises(ValueError, match='complete_document_chunking_required'):
+        _job(evidence)
+    assert store.db.execute('SELECT COUNT(*) FROM analysis_jobs').fetchone()[0] == 0
+    assert store.db.execute('SELECT COUNT(*) FROM job_events').fetchone()[0] == 0
 
 
 def test_queue_idempotency_priority_and_strict_staging(evidence):

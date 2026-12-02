@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ar-local:structured-review-v1",
+  "$id": "urn:ar-local:structured-review-v1.1",
   "$defs": {
     "page": {
       "type": "object",
