@@ -30,6 +30,7 @@ from cdr_dashboard_bank_sql import (
     bank_section_rate_filter,
     connect_readonly as _connect_bank_readonly,
     register_bank_category_filter,
+    restore_legacy_td_payments,
     select_bank_history_rows,
 )
 from cdr_dashboard_history_coverage import history_inventory, read_selected_history, compact_contribution_coverage
@@ -737,6 +738,8 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                 item = {col: row[index] for index, col in enumerate(BANK_SECTION_COLUMNS)}
                 canonicalize_section_row(item, section)
                 out.append(compact_bank_row(item))
+            if section == "TD":
+                restore_legacy_td_payments(con, run_date, out)
             return out
 
     # Ribbon aggregation uses the shared cdr_ribbon_normalize.aggregate_ribbon
