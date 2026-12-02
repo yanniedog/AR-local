@@ -17,7 +17,7 @@ from cdr_http_policy import (
     request_https, sanitize_url,
 )
 from cdr_ingest_support import (
-    DEFAULT_USER_AGENT, REGISTER_URL_SUMMARY, extract_products, has_cdr_errors,
+    DEFAULT_USER_AGENT, REGISTER_URL_SUMMARY, extract_products, has_cdr_errors, pick_text,
     allocate_bank_dir, iter_banking_brands_from_payload,
     product_index_request_url,
 )
@@ -114,7 +114,7 @@ def index_identity_conflict_cleared(data: object, product_id: str) -> bool:
         return False
     tracker = ProductIndexTracker()
     for product in products:
-        if (product.get("productId", product.get("id")) == product_id
+        if (pick_text(product, ("productId", "id")) == product_id
                 and tracker.observe(product_id, product) == "conflicting"):
             return False
     return True
