@@ -19,9 +19,9 @@ from cdr_compatibility import (
     HolderVersionCache, ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
     compact_failure_evidence,
 )
-from cdr_ingest_index_scope import IndexConflictScope
 from cdr_ingest_resume import existing_product_leaves, usable_cached_detail
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError, sanitize_url
+from cdr_ingest_index_scope import IndexConflictScope
 from cdr_ingest_support import (
     DATASET_TO_FOLDER,
     PRODUCT_DETAIL_VERSION_ORDER,
