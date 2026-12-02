@@ -161,6 +161,12 @@ def _official_websites():
 
 
 def _refresh(root, keys):
+    from PIL import __version__ as pillow_version
+
+    # Pi services may use the distro interpreter instead of the pinned canary.
+    # Keep cached artwork usable while an older decoder is installed.
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", pillow_version) or int(pillow_version.split(".")[0]) < 13:
+        return
     register = _get(_REGISTER, accept="application/json", headers={"x-v": "2"})
     entries = {}
     for row in json.loads(register.body)["data"]:

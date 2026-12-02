@@ -67,6 +67,17 @@ def test_register_first_then_official_site_and_offline_cache(tmp_path, monkeypat
     assert image.convert("RGBA").getpixel((0, 0)) == (24, 33, 51, 255)
 
 
+@pytest.mark.parametrize("version", ["11.1.0", "12.3.0", "13.0.0rc1"])
+def test_old_decoder_skips_remote_refresh_before_fetch(tmp_path, monkeypatch, version):
+    import PIL
+    import app_payload_logo_acquisition as acquisition
+
+    monkeypatch.setattr(PIL, "__version__", version)
+    monkeypatch.setattr(acquisition, "_get", lambda *args, **kwargs: pytest.fail("unexpected remote fetch"))
+    _refresh(tmp_path, ["new-lender"])
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_worker_failure_and_bad_cache_are_nonfatal(tmp_path, monkeypatch):
     import app_payload_logo_acquisition as acquisition
 
