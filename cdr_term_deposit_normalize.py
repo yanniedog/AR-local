@@ -46,6 +46,21 @@ def _lower(text: Any) -> str:
     return str(text or "").strip().lower()
 
 
+def _payment_text(value: str, duration: Any) -> str:
+    """Strip a term prefix only when it names this rate's exact duration."""
+    text = " ".join(value.lower().split())
+    prefix, separator, disclosure = text.partition(" interest paid ")
+    if not separator:
+        return text
+    years = re.fullmatch(r"(\d+) years?", prefix)
+    days = re.fullmatch(r"(\d+) - (\d+) days", prefix)
+    term = str(duration or "").strip().upper()
+    if ((years and term == f"P{years[1]}Y")
+            or (days and term == f"P{days[1]}D - P{days[2]}D")):
+        return f"interest paid {disclosure}"
+    return text
+
+
 def _valid_months(value: float) -> Optional[float]:
     return value if math.isfinite(value) and 0 < value <= 1200 else None
 
@@ -133,7 +148,7 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             continue
         lowered = _lower(value)
         exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered)
-        match = _PAYMENT_STATEMENT.fullmatch(lowered)
+        match = _PAYMENT_STATEMENT.fullmatch(_payment_text(value, item.get("additionalValue")))
         if (lowered in {"interest paid monthly", "12 months, interest paid monthly"}
                 and frequency == "P6M" and term_months == 12
                 and app_type in {"maturity", "periodic"}):

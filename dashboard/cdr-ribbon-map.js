@@ -466,6 +466,20 @@
     return 'savings';
   }
 
+  function paymentTextForTerm(value, duration) {
+    var text = lower(value).replace(/\s+/g, ' ');
+    var parts = /^(.*?) interest paid (.+)$/.exec(text);
+    if (!parts) return text;
+    var years = /^(\d+) years?$/.exec(parts[1]);
+    var days = /^(\d+) - (\d+) days$/.exec(parts[1]);
+    var term = String(duration || '').trim().toUpperCase();
+    if ((years && term === 'P' + years[1] + 'Y') ||
+        (days && term === 'P' + days[1] + 'D - P' + days[2] + 'D')) {
+      return 'interest paid ' + parts[2];
+    }
+    return text;
+  }
+
   function normalizeDepositRateType(raw) {
     var t = lower(raw);
     if (t.includes('bonus')) return 'bonus';
@@ -506,7 +520,7 @@
         named.add(exactDisclosure);
         return;
       }
-      var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(text);
+      var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(paymentTextForTerm(value, item.additionalValue));
       if (/^(?:12 months?,\s*)?interest paid monthly\.?$/.test(text) && frequency === 'P6M' &&
           Number(termMonths) === 12 && (appType === 'maturity' || appType === 'periodic')) {
         named.add('monthly');
