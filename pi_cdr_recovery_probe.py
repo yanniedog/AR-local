@@ -17,7 +17,8 @@ from cdr_http_policy import (
     request_https, sanitize_url,
 )
 from cdr_ingest_support import (
-    DEFAULT_USER_AGENT, REGISTER_URL_SUMMARY, extract_products, has_cdr_errors, pick_text,
+    DEFAULT_USER_AGENT, PRODUCT_DETAIL_VERSION_ORDER, PRODUCT_INDEX_VERSION_ORDER,
+    REGISTER_URL_SUMMARY, extract_products, has_cdr_errors, pick_text,
     allocate_bank_dir, iter_banking_brands_from_payload,
     product_index_request_url,
 )
@@ -33,7 +34,10 @@ PROBE_DNS_RETRY_DELAY_SECONDS = 0.25
 
 def probe_request(url: str, *, phase: str, product_id: str = "", deadline: float,
                   version_offset: int = 0, allow_partial_index: bool = False) -> dict:
-    versions = [2, 1] if phase == "register_discovery" else ([6, 5, 4, 3, 2, 1] if phase == "products_index" else [7, 6, 5, 4, 3, 2, 1])
+    versions = {
+        "register_discovery": [2, 1],
+        "products_index": PRODUCT_INDEX_VERSION_ORDER,
+    }.get(phase, PRODUCT_DETAIL_VERSION_ORDER)
     offset = version_offset % len(versions)
     versions = versions[offset:] + versions[:offset]
     stop = min(deadline, time.monotonic() + PROBE_HTTP_POLICY.max_logical_fetch_seconds)

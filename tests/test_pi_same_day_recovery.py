@@ -256,7 +256,7 @@ def test_probe_does_not_retry_permanent_dns_policy_rejections_or_an_expired_budg
     monkeypatch.setattr(probe.time, "sleep", sleep)
     result = probe.probe_request(PROVIDER["endpoint_url"], phase="products_index", deadline=10 + remaining)
     assert result["ok"] is False
-    assert result["attempts"] == [{"status": status, "version": 6, "failure_category": code, "valid": False}]
+    assert result["attempts"] == [{"status": status, "version": 5, "failure_category": code, "valid": False}]
     fetch.assert_called_once()
     sleep.assert_not_called()
 

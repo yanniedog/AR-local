@@ -23,6 +23,8 @@ from cdr_ingest_resume import existing_product_leaves, usable_cached_detail
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError, sanitize_url
 from cdr_ingest_support import (
     DATASET_TO_FOLDER,
+    PRODUCT_DETAIL_VERSION_ORDER,
+    PRODUCT_INDEX_VERSION_ORDER,
     FetchResult,
     RegisterSnapshot,
     allocate_bank_dir,
@@ -46,14 +48,10 @@ from cdr_raw_attempt_journal import RawAttemptJournal, new_session_id
 
 # ─── Per-holder version cache ─────────────────────────────────────────────────
 
-PRODUCT_INDEX_VERSION_ORDER = [6, 5, 4, 3, 2, 1]
-PRODUCT_DETAIL_VERSION_ORDER = [7, 6, 5, 4, 3, 2, 1]
-
-
 def _index_version_list(preferred: Optional[int]) -> List[int]:
     """Try a holder's known-good x-v first; fetch_cdr_json still falls back through
-    the rest of CDR_VERSION_ORDER if it stops working, so this is a hint not a
-    lock-in. None means "negotiate from the top" (version not yet known)."""
+    the index negotiation order when needed. Start at the binding index version
+    if the holder's preferred version is unknown."""
     if preferred is None:
         return list(PRODUCT_INDEX_VERSION_ORDER)
     return [preferred, *(version for version in PRODUCT_INDEX_VERSION_ORDER if version != preferred)]

@@ -56,9 +56,11 @@ FINANCIAL_PRD_INDUSTRIES = frozenset({"banking", "non-bank-lending"})
 
 # Bank PRD endpoints often negotiate newer x-v; CDR register currently responds at v2 in practice.
 REGISTER_FETCH_VERSIONS = [2, 1, 6, 5, 4, 3]
-# Get Product Detail moved to v7 in August 2026. Keep the newest known version
-# first, while still negotiating advertised versions that land after this code.
-CDR_VERSION_ORDER = [7, 6, 5, 4, 3, 2, 1]
+# Get Products v5 and Get Product Detail v7 are independent binding versions.
+# Retain compatibility fallbacks and negotiate newer versions advertised by holders.
+PRODUCT_INDEX_VERSION_ORDER = [5, 6, 4, 3, 2, 1]
+PRODUCT_DETAIL_VERSION_ORDER = [7, 6, 5, 4, 3, 2, 1]
+CDR_VERSION_ORDER = PRODUCT_DETAIL_VERSION_ORDER
 DEFAULT_LOGICAL_FETCH_ATTEMPTS = 8
 
 # WAFs in front of ~40 mutual-bank PRD endpoints reject urllib's default
