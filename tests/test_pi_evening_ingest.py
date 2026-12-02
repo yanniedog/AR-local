@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from itertools import count
+import hashlib
 import json
 from pathlib import Path
 
@@ -74,6 +75,31 @@ def test_scopes_intersect_original_and_selected_provider_product_identities():
     current = [request("A", "2"), request("A", "new"), request("B", "4"),
                request("C", "3", uid="different"), request("New holder", "5")]
     assert gaps.gap_scope(primary, current) == {"A": ["2"], "B": ["4"]}
+
+
+def test_legacy_initial_journal_can_only_supply_proven_terminal_rows(tmp_path):
+    healthy, pending = retained._record(), retained._record('Defence Bank')
+    before, remaining = [{'bank': row['provider'], 'phase': 'product_detail',
+                          'product_id': row['pid'], 'status': 503} for row in (healthy, pending)]
+    path = tmp_path / 'failures.jsonl'
+    gaps._write_failures(path, [before, remaining])
+    initial = path.read_bytes()
+    gaps._write_failures(path, [remaining])
+    status = {**summarize_failures(tmp_path), 'provider_states': [row['state'] for row in (healthy, pending)]}
+    add_recovery_requests(status, tmp_path, [])
+    del status['terminal_failure_journal']  # The preceding producer embedded only the digest.
+    recovery = {'initial_failure_journal': initial.decode(), 'initial_failure_sha256': hashlib.sha256(initial).hexdigest()}
+    status['recovery'] = recovery
+    assert gaps.original_failures(status) == [remaining]
+
+    # The same provider, product, status and total can hide changed terminal evidence.
+    gaps._write_failures(path, [dict(remaining, failure_category='different evidence')])
+    status['unresolved_requests_source_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match='terminal'):
+        gaps.original_failures(status)
+    del status['unresolved_requests_source_sha256']
+    with pytest.raises(ValueError, match='terminal'):
+        gaps.original_failures(status)
 
 
 @pytest.mark.parametrize("recovered", [True, False])

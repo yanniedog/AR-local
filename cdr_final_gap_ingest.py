@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from cdr_atomic import atomic_write_json
-from cdr_ingest_recovery import _read_failures, _reconcile, _write_failures
+from cdr_ingest_recovery import MAX_RETAINED_FAILURE_BYTES, _read_failures, _reconcile, _write_failures
 from cdr_ingest_support import allocate_bank_dir, collect_register_snapshot
 from cdr_observation_selection import (
     load_pointer_observation, provider_directories, safe_child, selected_observation,
@@ -76,10 +76,28 @@ def gap_scope(primary, current):
 
 
 def original_failures(status):
+    expected = status.get('unresolved_requests_source_sha256')
     journal = status.get("terminal_failure_journal")
     if journal is None:
-        journal = (status.get("recovery") or {}).get("initial_failure_journal", "")
-    if hashlib.sha256(journal.encode()).hexdigest() != status["unresolved_requests_source_sha256"]:
+        recovery = status.get('recovery') or {}
+        journal = recovery.get('initial_failure_journal', '')
+        if not isinstance(journal, str) or len(journal.encode()) > MAX_RETAINED_FAILURE_BYTES:
+            raise ValueError('terminal failure source exceeds its evidence bound')
+        initial_hash = hashlib.sha256(journal.encode()).hexdigest()
+        if initial_hash != expected and initial_hash == recovery.get('initial_failure_sha256'):
+            # The preceding producer kept the initial bytes and a digest of the
+            # terminal file. The dated inventory can select candidate lines,
+            # but only the terminal digest can establish their exact contents.
+            targets = {(r['provider_dir'], r['phase'], r.get('product_id') or '')
+                       for r in status.get('unresolved_requests') or []}
+            candidates = []
+            for line in journal.splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    if (row.get('bank'), row.get('phase'), row.get('product_id') or '') in targets:
+                        candidates.append(line + '\n')
+            journal = ''.join(candidates)
+    if not isinstance(journal, str) or hashlib.sha256(journal.encode()).hexdigest() != expected:
         raise ValueError("terminal failures cannot be reconciled to selected source")
     rows = [json.loads(line) for line in journal.splitlines() if line.strip()]
     if len(rows) != status["total"] or any(not row.get("bank") for row in rows):
