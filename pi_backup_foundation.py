@@ -68,11 +68,15 @@ SECRET_PATHS = (
     Path("/etc/ar-local/app-payload.env"),
     Path("/etc/ar-local/notify.env"),
     Path("/etc/ar-local/payload.key"),
+    Path("/etc/ar-local/payload-keys"),
+    Path("/var/lib/ar-local-drive-backup/credentials/restic.password"),
+    Path("/var/lib/ar-local-drive-backup/credentials/rclone.conf"),
 )
 SYSTEM_CONFIGURATION_PATHS = (
     Path("/etc/fstab"),
     Path("/etc/nginx/sites-available/ar-local-status"),
     Path("/etc/nginx/sites-available/ar-local-dashboard"),
+    Path("/etc/nginx/conf.d/ar-local-netdata-map.conf"),
 )
 REQUIRED_MACRO_TABLES = {"series_observations", "ingest_runs"}
 MACRO_COUNT_QUERIES = {
