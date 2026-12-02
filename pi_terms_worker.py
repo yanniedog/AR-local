@@ -117,21 +117,11 @@ def prepare_job(store: EvidenceStore, job: dict, root: Path) -> None:
     context = TermsQueue(store).validate_input(job['job_id'])
     if not isinstance(context, dict) or set(context) - PUBLIC_CONTEXT_FIELDS:
         raise ValueError('unreviewed interpreter context; customer profiles are never uploaded')
-    payload = {'extraction_id': job['extraction_id'], 'context_sha256': job['context_sha256'],
-               'context': context,
-               'source_text': store.read_blob(job['text_sha256']).decode('utf-8')}
     from cdr_terms.structured_admission import validate_context
+    from cdr_terms.worker_input import worker_input
     structure = validate_context(store, job['extraction_id'], context)
-    if structure is not None:
-        payload['reviewed_structure'] = structure
-    if 'historical_target' in context:
-        from cdr_terms.historical import historical_scope
-        payload['expected_historical_scope'] = historical_scope(context['historical_target'])
-    if 'incorporated_target' in context:
-        from cdr_terms.incorporated import output_scope
-        payload['expected_incorporated_scope'] = output_scope(context['incorporated_target'])
-    if len(canonical_json(payload).encode('utf-8')) > MAX_INPUT_BYTES:
-        raise ValueError('complete_document_chunking_required')
+    payload = worker_input(job['extraction_id'], job['context_sha256'], context,
+                           store.read_blob(job['text_sha256']).decode('utf-8'), structure)
     root.mkdir(parents=True, mode=0o700)
     write_receipt(root / 'input.json', payload)
     from cdr_terms.transport_schema import transport_generation_schema
