@@ -168,3 +168,20 @@ def test_incomplete_or_ambiguous_feature_map_keeps_link_scope_unknown(paths):
               '_sourcePaths': paths, 'sourceDocuments': [{'sourcePath': '/features/1/additionalInfoUri'}]}
     facts = feature_facts(record, 'p')
     assert not supports(facts, 'BILL_PAYMENT') and not supports(facts, 'CARD_ACCESS')
+
+
+@pytest.mark.parametrize('field', ['additionalInfo~2Uri', 'unknown', 'additionalInfoUri/nested', 'additionalInfoUri~0'])
+def test_unrecognised_document_fields_cannot_narrow_a_veto(field):
+    record = {'features': [{'featureType': 'BILL_PAYMENT', 'additionalValue': 'BPAY'}, {'featureType': 'CARD_ACCESS'}],
+              '_sourcePaths': {'/features/0': '/features/0', '/features/1': '/features/1'},
+              'sourceDocuments': [{'sourcePath': f'/features/1/{field}'}]}
+    assert not supports(feature_facts(record, 'p'), 'BILL_PAYMENT')
+
+
+def test_named_feature_id_matches_the_primary_detail_in_the_same_edition():
+    from app_payload_product_criteria import scoped_feature_facts
+    record = json.loads(detail_json({'features': [{'featureType': 'BILL_PAYMENT', 'additionalValue': 'BPAY'}]}))
+    detail = build_details([{'product_key': 'p', 'details_json': record}])['p']
+    optional = scoped_feature_facts(record, 'p')
+    assert optional == [dict(detail['facts'][0], sourcePath='/features/0', sourcePathBasis='raw-cdr')]
+    assert supports(optional, 'BILL_PAYMENT')

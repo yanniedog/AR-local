@@ -93,7 +93,7 @@ def _referenced_feature_types(record, features):
         by_pointer[path] = item.get("featureType")
     scoped = set()
     for pointer in pointers:
-        match = re.fullmatch(r"(/features/(?:0|[1-9][0-9]{0,8}))/.+", pointer)
+        match = re.fullmatch(r"(/features/(?:0|[1-9][0-9]{0,8}))/additionalInfoUri", pointer)
         code = by_pointer.get(match[1]) if match else None
         if not isinstance(code, str) or code not in all_types:
             return all_types
