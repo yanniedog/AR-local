@@ -296,3 +296,43 @@ def test_relinking_preserves_later_links_when_an_interior_baseline_is_missing(tm
         li.append_day_manifest(runs, state, EPOCH, EPOCH, GAPS)
     assert last.read_bytes() == original
     assert not li.manifest_path(state, missing).exists()
+
+
+def test_relinking_refuses_a_successor_chain_that_is_already_broken(tmp_path):
+    # An edited baseline (valid JSON) breaks the next link; relinking must not
+    # overwrite that link and hide the tampering from verify_chain.
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    edited = li.manifest_path(state, "2026-05-15")
+    record = json.loads(edited.read_text(encoding="utf-8"))
+    edited.write_text(json.dumps({**record, "row_count": record.get("row_count", 0) + 1}), encoding="utf-8")
+    first = li.manifest_path(state, "2026-05-13").read_bytes()
+    with pytest.raises(ValueError, match="already broken at 2026-05-16"):
+        li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
+    assert li.manifest_path(state, "2026-05-13").read_bytes() == first
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is False
+
+
+def test_an_interrupted_append_is_finished_by_the_next_append(tmp_path, monkeypatch):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-13", sqlite_bytes=b"healed-db-bytes")
+    real_write = li._write_json_atomic
+    calls = []
+
+    def crash_after_two(path, data):
+        calls.append(path.name)
+        if len(calls) == 4:  # journal, rewritten day, first successor written; crash on the second
+            raise OSError("power lost")
+        real_write(path, data)
+
+    monkeypatch.setattr(li, "_write_json_atomic", crash_after_two)
+    with pytest.raises(OSError):
+        li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
+    monkeypatch.setattr(li, "_write_json_atomic", real_write)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is False
+    li.append_day_manifest(runs, state, "2026-05-16", EPOCH, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
+    assert not (state / li._PENDING_WRITES).exists()
