@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
+from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_rate_normalize import normalized_rate_value, rate_divisor
 
 SCHEMA_VERSION = 1
@@ -605,7 +606,8 @@ def compact_facts(record: Mapping[str, Any], product_key: str) -> List[Dict[str,
         rates = [item for item in (record.get(key) or []) if isinstance(item, Mapping)]
         divisor = rate_divisor(rates, family)
         for rate in rates:
-            if not isinstance(rate, Mapping): continue
+            if family == "deposit" and is_withdrawal_penalty_disclosure(record, rate):
+                continue
             rate_type = str(rate.get(type_key) or "OTHER")
             applies = [str(rate[field]) for field in ("loanPurpose", "repaymentType") if rate.get(field)]
             entity = {field: rate.get(field) for field in (type_key, "loanPurpose", "repaymentType", "applicationType", "additionalValue") if rate.get(field) not in (None, "")}
