@@ -13,7 +13,7 @@ from datetime import date
 
 FORMAT = "ar-dashboard-history-dictionary-v1"
 MAX_BYTES = 20 * 1024 * 1024
-MAX_ROWS = 1_000_000
+MAX_ROWS = 2_000_000
 MAX_TEMPLATES = 100_000
 MAX_VALUES = 300_000
 MAX_COLUMNS = 64
