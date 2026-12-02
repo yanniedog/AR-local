@@ -78,11 +78,12 @@ def add_recovery_requests(status: dict, banks_root: Path, bank_work: list) -> No
                     phase = str(row.get("phase") or "")
                     pid = str(row.get("product_id") or "")
                     endpoint = str(brand.get("endpoint_url") or "").rstrip("/")
-                    url = str(row.get("url") or (endpoint + "/" + quote(pid, safe="") if pid else endpoint))
                     if phase not in {"products_index", "product_detail", "classification_detail"}:
                         phase = "product_detail" if pid else "products_index"
                     if phase != "products_index" and not pid:
                         raise ValueError("detail failure lacks an identity")
+                    default_url = endpoint if phase == "products_index" else endpoint + "/" + quote(pid, safe="")
+                    url = str(row.get("url") or default_url)
                     key = (provider, phase, pid, url)
                     if key in seen:
                         continue

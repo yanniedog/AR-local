@@ -8,13 +8,16 @@ import time
 from dataclasses import replace
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from cdr_compatibility import classify_fetch_failure, parse_supported_versions, response_shape_error
+from cdr_compatibility import (
+    ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
+    parse_supported_versions, response_shape_error,
+)
 from cdr_http_policy import (
     DEFAULT_HTTP_POLICY, DNS_TEMPORARY_FAILURE, HttpPolicyError, canonical_https_url, pagination_next_url,
     request_https, sanitize_url,
 )
 from cdr_ingest_support import (
-    DEFAULT_USER_AGENT, REGISTER_URL_SUMMARY, has_cdr_errors,
+    DEFAULT_USER_AGENT, REGISTER_URL_SUMMARY, extract_products, has_cdr_errors,
     allocate_bank_dir, iter_banking_brands_from_payload,
     product_index_request_url,
 )
@@ -102,6 +105,21 @@ def probe_register(*, deadline: float) -> tuple[dict, list[dict]]:
     return report, brands
 
 
+def index_identity_conflict_cleared(data: object, product_id: str) -> bool:
+    if not product_id or not isinstance(data, dict) or response_shape_error(data, phase="products_index"):
+        return False
+    products = extract_products(data)
+    if (not products or data.get("links", {}).get("next")
+            or pagination_accounting_error(data, pages=1, products=len(products), has_next=False)):
+        return False
+    tracker = ProductIndexTracker()
+    for product in products:
+        if (product.get("productId", product.get("id")) == product_id
+                and tracker.observe(product_id, product) == "conflicting"):
+            return False
+    return True
+
+
 def current_target_url(request: dict, provider: dict, brands: list[dict]) -> str:
     """Use the fresh register; endpoint changes require a unique identity match."""
     identity = tuple(" ".join(str(provider.get(key) or "").split()).casefold()
@@ -125,6 +143,11 @@ def current_target_url(request: dict, provider: dict, brands: list[dict]) -> str
         return base + "/" + quote(request["product_id"], safe="")
     prior = canonical_https_url(str(provider["endpoint_url"])).url.rstrip("/")
     original = pagination_next_url(prior, str(request.get("url") or prior))
+    if request.get("status") in ("conflicting_product_identity", "resume_identity_conflict"):
+        product_id = str(request.get("product_id") or "")
+        if product_id and original == prior + "/" + quote(product_id, safe=""):
+            # Older queues used the implicated ID to construct a detail URL.
+            original = prior
     old_parts, original_parts, new_parts = urlsplit(prior), urlsplit(original), urlsplit(base)
     if not original_parts.path.startswith(old_parts.path):
         if base != prior:

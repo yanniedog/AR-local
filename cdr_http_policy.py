@@ -572,6 +572,9 @@ def request_https(
             response = exchange(target, safe_headers, request_timeout, policy)
         except HttpPolicyError:
             raise
+        except ssl.SSLCertVerificationError as error:
+            raise HttpPolicyError("tls_certificate_verification_failed",
+                                  "Provider TLS certificate could not be verified", status=599) from error
         except (OSError, TimeoutError, ssl.SSLError, http.client.HTTPException) as error:
             raise HttpPolicyError("transport_error", "HTTPS transport failed", status=599) from error
         response_headers = {str(name).lower(): str(value) for name, value in response.headers.items()}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import socket
+import ssl
 import time
 
 import pytest
@@ -299,3 +300,13 @@ def test_dns_records_a_stable_reason_before_connecting(resolver_error, code):
         )
     assert (caught.value.status, caught.value.code) == (599, code)
     assert "native resolver message" not in caught.value.public_message
+
+
+def test_certificate_verification_failure_keeps_fail_closed_transport_status():
+    def untrusted_certificate(*_args):
+        raise ssl.SSLCertVerificationError(1, "unable to get local issuer certificate")
+
+    with pytest.raises(HttpPolicyError) as caught:
+        request_https("https://holder.example/products", {}, timeout=5,
+                      resolver=resolver_for("8.8.8.8"), exchange=untrusted_certificate)
+    assert (caught.value.status, caught.value.code) == (599, "tls_certificate_verification_failed")

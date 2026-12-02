@@ -273,3 +273,17 @@ def test_fresh_register_endpoint_change_preserves_failed_page_and_identity():
     assert probe.current_target_url(request, PROVIDER, [fresh]) == "https://new-bank.example/products?page=2"
     with pytest.raises(ValueError, match="ambiguous"):
         probe.current_target_url(request, PROVIDER, [fresh, fresh])
+
+
+def test_index_conflict_routes_new_and_retained_work_to_the_index(tmp_path):
+    row = {"bank": "Provider", "phase": "products_index", "product_id": "a/b",
+           "status": "conflicting_product_identity"}
+    (tmp_path / "failures.jsonl").write_text(json.dumps(row) + "\n")
+    status = {"provider_states": [dict(PROVIDER)]}
+    add_recovery_requests(status, tmp_path, [])
+    request, = status["unresolved_requests"]
+    assert request["url"] == PROVIDER["endpoint_url"]
+    assert request["product_id"] == "a/b"
+    legacy = dict(request, url=PROVIDER["endpoint_url"] + "/a%2Fb")
+    fresh = dict(PROVIDER, endpoint_url="https://new-bank.example/products")
+    assert probe.current_target_url(legacy, PROVIDER, [fresh]) == fresh["endpoint_url"]
