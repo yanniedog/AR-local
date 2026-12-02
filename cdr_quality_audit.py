@@ -156,6 +156,12 @@ def _audit_locked(data_root: Path, run_date: str, *, output: Path, scrub: bool,
         warnings.append("historical_calendar_gaps")
     if history["absent_since_previous_observed_day"]:
         warnings.append("product_membership_changes_require_disposition")
+    section_coverage = history["section_coverage"]
+    if current and section_coverage["status"] == "UNKNOWN":
+        warnings.append("section_membership_comparison_unverified")
+    if any(gaps for comparison in section_coverage["comparisons"]
+           for gaps in comparison["membership_gaps"].values()):
+        warnings.append("section_membership_gaps_require_disposition")
     status = "FAIL" if issues or consumer.get("status") == "FAIL" else "BLOCKED" if publication["status"] == "BLOCKED" or consumer["status"] == "BLOCKED" else "WARN" if warnings or consumer["status"] == "WARN" else "PASS"
     source_summaries = [{k: v for k, v in row.items() if k != "products"} for row in results]
     report = {"schema_version": 1, "audit_id": uuid.uuid4().hex, "audited_at": datetime.now(timezone.utc).isoformat(),
