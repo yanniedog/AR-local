@@ -34,20 +34,20 @@ DIGEST = "b" * 64
 
 def test_snapshot_pins_production_configuration_and_secret_inventories() -> None:
     assert backup.DEFAULT_CONFIG == Path("/etc/ar-local/backup.env")
-    assert backup.SYSTEM_CONFIGURATION_PATHS == (
+    assert sorted(backup.SYSTEM_CONFIGURATION_PATHS) == sorted((
         Path("/etc/fstab"),
         Path("/etc/nginx/sites-available/ar-local-status"),
         Path("/etc/nginx/sites-available/ar-local-dashboard"),
         Path("/etc/nginx/conf.d/ar-local-netdata-map.conf"),
-    )
-    assert backup.SECRET_PATHS == (
+    ))
+    assert sorted(backup.SECRET_PATHS) == sorted((
         Path("/etc/ar-local/app-payload.env"),
         Path("/etc/ar-local/notify.env"),
         Path("/etc/ar-local/payload.key"),
         Path("/etc/ar-local/payload-keys"),
         Path("/var/lib/ar-local-drive-backup/credentials/restic.password"),
         Path("/var/lib/ar-local-drive-backup/credentials/rclone.conf"),
-    )
+    ))
 
 
 def valid_snapshot_manifest(files: list[dict[str, object]]) -> dict[str, object]:
@@ -529,8 +529,11 @@ def test_snapshot_is_create_once_and_contains_code_data_and_online_macro(
         assert copied.read_bytes() == Path(item["path"]).read_bytes()
         assert item["sha256"] == policy_module.sha256_file(copied)
     records = {Path(item["path"]): item for item in manifest["secret_locations"]}
-    expected_data_secrets = {data / "netdata/lib" / name for name in
-                             ("bearer_tokens", "mcp_dev_preview_api_key", "config", "cloud.d")}
+    assert len(records) == len(manifest["secret_locations"])
+    expected_data_secrets = {
+        data / "netdata/lib" / name
+        for name in ("bearer_tokens", "mcp_dev_preview_api_key", "config", "cloud.d")
+    }
     assert set(records) == {*backup.SECRET_PATHS, *expected_data_secrets}
     for path in backup.SECRET_PATHS:
         assert records[path]["exists"] is True
@@ -613,7 +616,10 @@ def isolated_snapshot_host(monkeypatch, tmp_path: Path) -> Path:
     secret = host / "app-payload.env"
     secret.write_text("PRIVATE_TEST_SENTINEL=do-not-copy\n", encoding="utf-8")
     monkeypatch.setattr(backup, "SYSTEM_CONFIGURATION_PATHS", tuple(controls))
-    private_paths = tuple(host / path.relative_to(path.anchor) for path in backup.SECRET_PATHS[1:])
+    private_paths = tuple(
+        host / path.relative_to(path.anchor)
+        for path in backup.SECRET_PATHS if path != Path("/etc/ar-local/app-payload.env")
+    )
     for path in private_paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.name == "payload-keys":
