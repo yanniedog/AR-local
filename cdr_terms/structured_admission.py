@@ -2,6 +2,7 @@
 import json
 
 from . import structured_contract as contract
+from .historical import validate_historical_target
 from .identity import byte_digest, canonical_json, digest, timestamp
 from .store import validate_clause_locator
 from .structured_store import present, write_transaction
@@ -92,14 +93,19 @@ def association(store, extraction_id, *, current=True):
 
 
 def validate_context(store, extraction_id, context):
-    checked = association(store, extraction_id)
+    pinned = 'historical_target' in context
+    if pinned:
+        if 'incorporated_target' in context:
+            raise ValueError('Incorporated candidates cannot become historical jobs')
+        validate_historical_target(store, extraction_id, context)
+    checked = association(store, extraction_id, current=not pinned)
     supplied = context.get('structure_review')
     if checked is None:
         if supplied is not None or 'structure_review' in context: raise ValueError('Unbound structured context')
         return None
     contract.validate('context', supplied)
     if supplied != checked[0]: raise ValueError('Structured context association missing or stale')
-    if context.get('product_keys'):
+    if not pinned and context.get('product_keys'):
         source = store.db.execute('SELECT v.document_id,v.document_version_id FROM extractions x '
                                   'JOIN document_versions v USING(document_version_id) WHERE x.extraction_id=?',
                                   (extraction_id,)).fetchone()

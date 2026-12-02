@@ -206,13 +206,13 @@ def proposal(value, selected, *, schema=SCHEMA):
     return regions
 
 
-def schema_sha():
-    return byte_digest(SCHEMA.read_bytes())
+def schema_sha(schema=SCHEMA):
+    return byte_digest(schema.read_bytes())
 
 
 def schema_for_digest(identity):
     for schema in (SCHEMA, LEGACY_SCHEMA):
-        if byte_digest(schema.read_bytes()) == identity:
+        if schema_sha(schema) == identity:
             return schema
     raise ValueError('Structured job contract differs')
 

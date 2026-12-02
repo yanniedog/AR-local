@@ -57,14 +57,17 @@ def job_record(store, identity, *, current=True):
     return value
 
 
-def create_job(store, extraction_id, pages, *, actor, created_at):
+def create_job(store, extraction_id, pages, *, actor, created_at, schema_version='1'):
     if not present(store): raise ValueError('Initialize structured protocol explicitly')
+    schemas = {'1': contract.LEGACY_SCHEMA, '1.1': contract.SCHEMA}
+    if schema_version not in schemas:
+        raise ValueError('Unsupported structured job schema version')
     contract.actor(actor)
     row, coverage = source(store, extraction_id)
     spans = {p['page'] for p in coverage['page_spans']}
     if (not isinstance(pages, list) or not 1 <= len(pages) <= 8 or any(type(p) is not int or p not in spans for p in pages)
             or pages != sorted(set(pages))): raise ValueError('Structured selected pages invalid')
-    value = {'schema_version': 1, 'contract': contract.CONTRACT, 'schema_sha256': contract.schema_sha(),
+    value = {'schema_version': 1, 'contract': contract.CONTRACT, 'schema_sha256': contract.schema_sha(schemas[schema_version]),
              'source': {key: row[key] for key in ('document_id', 'document_version_id', 'extraction_id', 'content_sha256', 'text_sha256')},
              'parent_coverage_sha256': digest(coverage), 'pages': pages, 'tool_status': 'tool_unavailable',
              'actor': actor, 'created_at': timestamp(created_at)}

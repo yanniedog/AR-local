@@ -324,11 +324,21 @@ def test_removal_requires_reviewed_complete_replacement(evidence):
 
 def test_unstructured_job_budget_is_checked_before_queue_write(evidence, monkeypatch):
     from cdr_terms import worker_input
+    from cdr_terms.historical import build_historical_target, historical_scope
 
-    store = evidence[0]
-    monkeypatch.setattr(worker_input, 'MAX_INPUT_BYTES', 100)
+    store, observation, key, _, _, body, _ = evidence
+    extraction, _ = _clause(evidence)
+    target = build_historical_target(store, extraction, [observation])
+    context = {**registry_context(), 'product_keys': [key], 'source_product_sha256': {key: byte_digest(body)},
+               'historical_target': target}
+    text = store.read_blob(target['extraction_text_sha256']).decode()
+    envelope = {'extraction_id': extraction, 'context_sha256': digest(context), 'context': context, 'source_text': text,
+                'expected_historical_scope': historical_scope(target)}
+    cap = len(canonical_json(envelope).encode()) - 1
+    assert len(canonical_json({'source_text': text}).encode()) < cap
+    monkeypatch.setattr(worker_input, 'MAX_INPUT_BYTES', cap)
     with pytest.raises(ValueError, match='complete_document_chunking_required'):
-        _job(evidence)
+        TermsQueue(store).enqueue_historical(extraction, [observation], registry_context=registry_context(), now=NOW)
     assert store.db.execute('SELECT COUNT(*) FROM analysis_jobs').fetchone()[0] == 0
     assert store.db.execute('SELECT COUNT(*) FROM job_events').fetchone()[0] == 0
 

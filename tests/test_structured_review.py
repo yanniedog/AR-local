@@ -131,7 +131,7 @@ def test_contract_amendment_preserves_original_unit_and_link_rules(structured):
     table = proposal['tables'][0]
     proposal['links'][0]['targets'] = table['units'].copy()
     contract.proposal(proposal, [1])
-    assert {'marker', 'note'} <= _dependencies(proposal, {'name'})
+    assert _dependencies(proposal, {'name'}) == {'name', 'header', 'unit', 'marker', 'note'}
     with pytest.raises(ValueError, match='target orphan'):
         contract.proposal(proposal, [1], schema=contract.LEGACY_SCHEMA)
 
@@ -149,10 +149,72 @@ def test_structured_job_budget_is_checked_before_queue_write(structured, monkeyp
     rid = structured['decide']()
     extraction, extension = materialize(store, structured['pid'], rid, observed_at=NOW)
     context = {**registry_context(), 'product_keys': ['technical'], **extension}
-    monkeypatch.setattr(worker_input, 'MAX_INPUT_BYTES', len(TEXT.encode()))
+    evidence = association(store, extraction)[1]
+    envelope = {'extraction_id': extraction, 'context_sha256': digest(context), 'context': context, 'source_text': TEXT,
+                'reviewed_structure': {**evidence, 'clauses': {key: {'locator': clause['locator']}
+                                      for key, clause in evidence['clauses'].items()}}}
+    cap = len(canonical_json(envelope).encode()) - 1
+    assert len(canonical_json({'source_text': TEXT}).encode()) < cap
+    monkeypatch.setattr(worker_input, 'MAX_INPUT_BYTES', cap)
     with pytest.raises(ValueError, match='complete_document_chunking_required'):
         TermsQueue(store).enqueue(extraction, context, now=NOW)
     assert store.db.execute('SELECT count(*) FROM analysis_jobs').fetchone()[0] == 0
+    assert store.db.execute('SELECT count(*) FROM job_events').fetchone()[0] == 0
+
+
+def test_controller_keeps_legacy_digest_until_explicit_worker_cutover(structured):
+    from cdr_terms import structured_contract as contract
+    from cdr_terms.structured_review import job_record
+
+    f = structured
+    args = (f['store'], f['parent'], [1])
+    legacy = create_job(*args, actor='collector', created_at=NOW)
+    amended = create_job(*args, actor='collector', created_at=NOW, schema_version='1.1')
+    assert legacy != amended
+    assert job_record(f['store'], legacy)['schema_sha256'] == byte_digest(contract.LEGACY_SCHEMA.read_bytes())
+    assert job_record(f['store'], amended)['schema_sha256'] == byte_digest(contract.SCHEMA.read_bytes())
+    with pytest.raises(ValueError, match='schema version'):
+        create_job(*args, actor='collector', created_at=NOW, schema_version='unknown')
+
+
+@pytest.mark.parametrize('shared', [False, True])
+def test_historical_structured_worker_uses_pinned_version_and_latest_review(structured, tmp_path, shared):
+    from pi_terms_worker import prepare_job
+
+    f = structured
+    store = f['store']
+    review_id = f['decide']()
+    extraction, extension = materialize(store, f['pid'], review_id, observed_at=NOW)
+    observations = [f['observation']]
+    if shared:
+        other = store.observe(provider='Engineering only', product_key='other',
+                              record={'productId': 'other', 'additionalInformation': {'termsUri': 'https://example.test/technical.pdf'}},
+                              observed_at=NOW, ingest_id='other-technical')
+        bind_manual_check(store, other, 'technical')
+        observations.append(other)
+    store.record_check(document_id=f['document'], check_id='successor', checked_at=LATER,
+                       status='fetched', body=protocol_pdf(['Changed source']), media_type='application/pdf')
+    bind_manual_check(store, f['observation'], 'successor')
+    queue = TermsQueue(store)
+    job = queue.enqueue_historical(extraction, observations, registry_context={**registry_context(), **extension}, now=LATER)
+    context = queue.validate_input(job)
+    current = dict(context)
+    del current['historical_target']
+    with pytest.raises(ValueError, match='no longer current'):
+        queue.enqueue(extraction, current, now=LATER)
+    corrupt = copy.deepcopy(context)
+    corrupt['historical_target']['document_version_id'] = '0' * 64
+    with pytest.raises(ValueError, match='immutable evidence pin'):
+        queue.enqueue(extraction, corrupt, priority=2, now=LATER)
+    claimed = queue.claim(LATER)
+    assert claimed['job_id'] == job
+    root = (tmp_path / 'historical-worker').resolve()
+    prepare_job(store, claimed, root)
+    payload = json.loads((root / 'input.json').read_text())
+    assert payload['expected_historical_scope']['document_version_id'] == f['version']
+    f['decide']('revoked', review_id)
+    with pytest.raises(ValueError, match='no longer accepted'):
+        queue.validate_input(job)
 
 
 def test_review_actor_and_predecessor_guards(structured):
