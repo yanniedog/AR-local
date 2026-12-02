@@ -133,6 +133,10 @@ def _open_after_network_recovery(path: Path, role: str) -> int:
         try:
             return _open_exclusive(path, role)
         except FileExistsError:
+            # The owner can release between O_EXCL and this read; retry the
+            # freed path instead of reporting a vanished lock as active.
+            if not path.is_symlink() and not path.exists() and time.monotonic() < deadline:
+                continue
             values = _lock_values(path) if not path.is_symlink() else {}
             # O_EXCL creates the visible file before its owner bytes are
             # written. Briefly retry incomplete ordinary initialization without
