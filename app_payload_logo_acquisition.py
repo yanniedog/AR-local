@@ -160,12 +160,17 @@ def _official_websites():
         return {}
 
 
-def _refresh(root, keys):
-    from PIL import __version__ as pillow_version
+def _remote_decoder_supported():
+    try:
+        from PIL import __version__ as pillow_version
+    except ImportError:
+        return False
+    match = re.fullmatch(r"([0-9]+)[.][0-9]+[.][0-9]+", pillow_version)
+    return match is not None and int(match[1]) >= 13
 
-    # Pi services may use the distro interpreter instead of the pinned canary.
-    # Keep cached artwork usable while an older decoder is installed.
-    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", pillow_version) or int(pillow_version.split(".")[0]) < 13:
+
+def _refresh(root, keys):
+    if not _remote_decoder_supported():
         return
     register = _get(_REGISTER, accept="application/json", headers={"x-v": "2"})
     entries = {}
@@ -215,7 +220,7 @@ def resolve_provider_logos(providers, known, state_dir: Path | None):
             if time.time() - attempted >= _RETRY_SECONDS:
                 pending.append((attempted, key))
     requested = [key for _, key in sorted(pending)[:_MAX_PER_RUN]]
-    if requested:
+    if requested and _remote_decoder_supported():
         try:
             subprocess.run([sys.executable, str(Path(__file__).resolve()), str(root)],
                            input=json.dumps(requested), text=True, timeout=_WORKER_SECONDS,

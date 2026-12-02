@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -61,6 +62,7 @@ def test_register_first_then_official_site_and_offline_cache(tmp_path, monkeypat
         assert primary not in urls
     else:
         assert urls[1] == primary
+    monkeypatch.setattr("PIL.__version__", "12.3.0")
     logo = resolve_provider_logos(["New Lender"], {}, tmp_path)["new-lender"]
     image = Image.open(io.BytesIO(base64.b64decode(logo.split(",", 1)[1])))
     assert image.size == (112, 112)
@@ -76,6 +78,26 @@ def test_old_decoder_skips_remote_refresh_before_fetch(tmp_path, monkeypatch, ve
     monkeypatch.setattr(acquisition, "_get", lambda *args, **kwargs: pytest.fail("unexpected remote fetch"))
     _refresh(tmp_path, ["new-lender"])
     assert list(tmp_path.iterdir()) == []
+
+
+def test_repeated_build_skips_worker_until_decoder_is_upgraded(tmp_path, monkeypatch):
+    import PIL
+    import app_payload_logo_acquisition as acquisition
+
+    requested = []
+    def worker(argv, *, input, **kwargs):
+        assert argv[0] == sys.executable
+        requested.append(json.loads(input))
+
+    monkeypatch.setattr(acquisition.subprocess, "run", worker)
+    monkeypatch.setattr(PIL, "__version__", "12.3.0")
+    for _ in range(2):
+        assert resolve_provider_logos(["New Lender"], {}, tmp_path) == {}
+    assert requested == []
+
+    monkeypatch.setattr(PIL, "__version__", "13.0.0")
+    resolve_provider_logos(["New Lender"], {}, tmp_path)
+    assert requested == [["new-lender"]]
 
 
 def test_worker_failure_and_bad_cache_are_nonfatal(tmp_path, monkeypatch):
