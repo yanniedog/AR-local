@@ -69,6 +69,8 @@
     return String(name || '').trim();
   }
 
+  var INCOME_PLUS_MONTHLY_DISCLOSURE = 'make a regular income on your savings with interest paid monthly.';
+  var INVESTMENT_PLUS_DISCLOSURE = 'make a solid return on your investment with interest paid on maturity or annually if your term is greater than 12 months.';
   var TD_PAYMENT_FREQUENCIES = Object.freeze({
     P14D: 'fortnightly', P2W: 'fortnightly',
     P28D: 'four_weekly', P4W: 'four_weekly',
@@ -473,7 +475,16 @@
     return 'base';
   }
 
-  function normalizeInterestPayment(item, termMonths) {
+  function productPaymentDisclosure(description, appType, cadence, termMonths, rateTerm) {
+    if (appType !== 'maturity' && appType !== 'at_maturity') return null;
+    if (lower(description) === INCOME_PLUS_MONTHLY_DISCLOSURE && cadence === 'monthly') return 'monthly';
+    if (lower(description) === INVESTMENT_PLUS_DISCLOSURE && cadence === 'annually' &&
+        Number.isInteger(termMonths) && termMonths > 12 && termMonths <= 36 &&
+        lower(rateTerm) === 'p' + termMonths + 'm') return 'annually';
+    return null;
+  }
+
+  function normalizeInterestPayment(item, termMonths, productDescription) {
     var appType = lower(item.applicationType);
     var frequency = String(item.applicationFrequency || '').trim().toUpperCase();
     var cadence = TD_PAYMENT_FREQUENCIES[frequency];
@@ -505,6 +516,8 @@
         unreviewedPaymentProse = true;
       }
     });
+    var disclosure = productPaymentDisclosure(productDescription, appType, cadence, termMonths, item.additionalValue);
+    if (disclosure) named.add(disclosure);
     if (unreviewedPaymentProse || named.size > 1) return 'unknown';
     var label = named.values().next().value;
     if (reviewedOverride) return label || 'unknown';
@@ -570,6 +583,10 @@
   }
 
   function tdRibbonRow(rateRow, item) {
+    item = Object.assign({
+      applicationType: rateRow.application_type, applicationFrequency: rateRow.application_frequency,
+      additionalValue: rateRow.term,
+    }, item);
     var termMonths =
       parseTermMonths(item.additionalValue || '') ||
       parseTermMonths(rateRow.term || '') ||
@@ -579,7 +596,7 @@
 
     var bounds = parseTierBounds(item);
     var paymentText = [item.applicationFrequency, item.additionalInfo, item.applicationType].join(' ');
-    var interestPayment = normalizeInterestPayment(item, termMonths);
+    var interestPayment = rateRow.legacy_source_payment || normalizeInterestPayment(item, termMonths, rateRow.description);
     var depositRateType = String(item.depositRateType || item.rateType || rateRow.rate_type || '').trim();
     var rateStructureText = [depositRateType, item.name || ''].filter(Boolean).join(' ');
     var depositKind = normalizeDepositRateType(depositRateType);
