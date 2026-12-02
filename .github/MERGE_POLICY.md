@@ -4,9 +4,11 @@ PRs to `main` use a guarded direct squash merge of the reviewed head.
 
 ## Agent / automation command
 
-Synchronize a stale topic branch and verify its new head. From the reviewed
-checkout, run the following commands in order. Proceed to merge once the gate
-check exits **0**.
+If the PR is behind `main`, run `gh pr update-branch <n>` and fast-forward the
+topic checkout to the updated PR head. Review and verify the new commit. From
+that checkout, run the following commands in order. Proceed to merge once the
+gate check exits **0**. The `--no-sync` option keeps the final closeout on the
+commit you verified.
 
 ```sh
 npm run pr:gates:check -- --pr <n>

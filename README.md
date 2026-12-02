@@ -7,9 +7,10 @@ and the local dashboard.
 Agent workflow (Git/PR/bots/Pi verify — aligned with AustralianRates, no Cloudflare):
 **`WORKFLOW.md`** and **`AGENTS.md`**.
 
-From the reviewed topic checkout, run `npm run pr:gates:check -- --pr <n>`.
-Once it passes on an up-to-date head, run `npm run pr:merge -- --pr <n> --no-sync`
-for a guarded squash merge. The required `bot-feedback-gate` checks applicable
+If the PR is behind `main`, update the branch and review the new head first.
+From that checkout, run `npm run pr:gates:check -- --pr <n>`. Once it passes,
+run `npm run pr:merge -- --pr <n> --no-sync` to squash the verified head.
+The required `bot-feedback-gate` checks applicable
 product CI and substantive review feedback. Reviewer presence is advisory.
 See the [merge policy](.github/MERGE_POLICY.md) for repository settings.
 
