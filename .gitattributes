@@ -84,3 +84,4 @@ scripts/pi_*.sh text eol=lf
 
 # Preserve the exact captured Bank of China response bytes, including whitespace.
 tests/fixtures/public_rates/boc-*-20261203.html binary
+tests/fixtures/public_rates/commfcu-rates-index-20261203.html -text

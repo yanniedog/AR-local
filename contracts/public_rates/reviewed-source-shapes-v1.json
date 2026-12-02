@@ -138,6 +138,22 @@
       "sha256": "8b2df3385dde70135c5355a25c623bd5c4a42d2b00e5dc608dc3f8657b080559",
       "semanticSha256": "aa992b5cad1846f6099a7458a331fc58878c251d7adef0df34bbcb6587048bf3",
       "referenceRows": 100
+    },
+    "commfcu-mortgage-index": {
+      "adapterId": "commfcu_latest",
+      "adapterVersion": "1",
+      "fixture": "commfcu-rates-index-20261203.html",
+      "sha256": "43adb999f5d310086e9aeea50d0033c4153100e02ced5a81736f33b2ac0a07bd",
+      "semanticSha256": "ae623563a211db20d30f84e70801ced1e3e4bae1ffdfc65837d3c869d78f1133",
+      "referenceRows": 0
+    },
+    "commfcu-investment-fixed": {
+      "adapterId": "commfcu_mortgage",
+      "adapterVersion": "1",
+      "fixture": "commfcu-loan-schedule-20261203.pdf",
+      "sha256": "97cc63afa3fc365cd2e24ffda457a99d521581f2ac444c37ba77354c1129a032",
+      "semanticSha256": "381660a3d1d3549e806130f911c04a748649a7278bac516a3cedbdfaa25dcdd2",
+      "referenceRows": 3
     }
   }
 }

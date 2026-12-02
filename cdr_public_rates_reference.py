@@ -6,6 +6,7 @@ from pathlib import Path
 
 from cdr_terms.identity import digest
 from cdr_public_rates_reference_boc import boc_deposit, boc_latest, boc_mortgage
+from cdr_public_rates_reference_commfcu import commfcu_latest, commfcu_mortgage
 from cdr_public_rates_reference_common import AdapterUnresolved
 from cdr_public_rates_reference_pdf import nab, cba
 from cdr_public_rates_reference_sydney import banksyd_foreign_currency
@@ -16,7 +17,8 @@ ADAPTERS = {"nab_indicator": nab, "cba_reference": cba, "westpac_reference": wes
             "anz_index_data": anz, "ing_reference_data": ing,
             "anz_index_page": dynamic_page, "ing_reference_page": dynamic_page,
             "banksyd_foreign_currency": banksyd_foreign_currency,
-            "boc_latest": boc_latest, "boc_mortgage": boc_mortgage, "boc_deposit": boc_deposit}
+            "boc_latest": boc_latest, "boc_mortgage": boc_mortgage, "boc_deposit": boc_deposit,
+            "commfcu_latest": commfcu_latest, "commfcu_mortgage": commfcu_mortgage}
 PROFILES = Path(__file__).parent / "contracts" / "public_rates" / "reviewed-source-shapes-v1.json"
 
 
