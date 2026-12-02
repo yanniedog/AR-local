@@ -307,3 +307,55 @@ test('Sourcery prompt copies are covered only by matching inline findings on the
   assert.deepEqual(evaluate('Data is lost.', resolved, user('alice')), ['review:7:77']);
   assert.deepEqual(evaluate('Verdict: approve', resolved, user('alice')), []);
 });
+
+test('check connections run past 40 pages and reject stalled suite cursors', async () => {
+  const pageInfo = (page) => ({ hasNextPage: page < 42, endCursor: String(page) });
+  const query = async (_query, { after, id }) => {
+    const page = Number(after) + 1;
+    if (id) {
+      const nodes = Array.from({ length: 100 }, (_, i) => run(`job-${page}-${i}`, 'SUCCESS'));
+      if (page === 42) nodes[99] = run('late failure', 'FAILURE');
+      return { node: { id, commit: { oid: 'head' }, checkRuns: { nodes, pageInfo: pageInfo(page) } } };
+    }
+    const first = { ...suite('ci', []), id: 'suite-1', checkRuns: { nodes: [], pageInfo: pageInfo(0) } };
+    const empty = { ...suite('ci', []), id: `suite-${page}`, checkRuns: { nodes: [], pageInfo: { hasNextPage: false } } };
+    return { repository: { object: { oid: 'head', checkSuites: {
+      nodes: [page === 1 ? first : empty], pageInfo: pageInfo(page),
+    } } } };
+  };
+  const result = await fetchCommit(cfg, 'head', query);
+  assert.equal(result.checkSuites.nodes.length, 42);
+  assert.equal(result.checkSuites.nodes[0].checkRuns.nodes.length, 4200);
+  assert.equal(result.checkSuites.nodes[0].checkRuns.nodes.at(-1).conclusion, 'FAILURE');
+  for (const endCursor of [null, 'stuck']) {
+    const stalled = async () => ({ repository: { object: { oid: 'head', checkSuites: {
+      nodes: [], pageInfo: { hasNextPage: true, endCursor },
+    } } } });
+    await assert.rejects(fetchCommit(cfg, 'head', stalled), /incomplete check suites/);
+  }
+});
+
+test('Sourcery fenced prompts cover nested quotes and preserve independent findings', () => {
+  const nested = 'A quoted <details>note</details> can still fail.';
+  const c = comment(101, 'sourcery-ai', '2026-11-29T03:00:00Z', nested.replace('</details>', '&lt;/details&gt;'),
+    { pullRequestReview: { databaseId: 77 } });
+  const evaluate = (body) => evaluatePr(basePr({ ...openThread(c), reviews: { nodes: [{
+    databaseId: 77, state: 'COMMENTED', author: c.author, submittedAt: c.createdAt, body,
+  }] } }), cfg).map((item) => item.key);
+  const full = [
+    "Hey - I've found 1 issue, and left some high level feedback", '<details>', '<summary>Prompt for AI Agents</summary>',
+    '~~~markdown', 'Please address the comments from this code review:', '', '## Individual Comments', '### Comment 1',
+    '<location path="monitor.js" line_range="1" />', '<code_context>', 'const sample = "</details>";', '</code_context>',
+    '<issue_to_address>', nested, '</issue_to_address>', '~~~', '</details>',
+    '[Fix all in Cursor](https://cursor.com/link/prompt?text=encoded)', '### Sourcery assessment', '',
+    '**Approval pending.** 1 finding to address first.', 'Blocking findings: `monitor.js:1`', '***',
+    '<!--', '<agent_instructions>', 'Generated footer.', '</agent_instructions>', '-->',
+  ].join('\n');
+  assert.deepEqual(evaluate(full), ['late:7:101']);
+  for (const extra of [
+    full.replace('and left some high level feedback', 'data exposure here'),
+    full.replace('## Individual Comments', 'Independent feedback.\n## Individual Comments'),
+    full.replace('~~~\n</details>', 'Separate defect.\n~~~\n</details>'),
+    full + '\nAdditional concern.',
+  ]) assert.deepEqual(evaluate(extra), ['late:7:101', 'review:7:77']);
+});
