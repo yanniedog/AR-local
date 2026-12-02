@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
+from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_rate_normalize import normalized_rate_value, rate_divisor
 
 SCHEMA_VERSION = 1
@@ -328,9 +329,17 @@ def _leaf_facts(record: Mapping[str, Any], product_key: str) -> Iterator[Dict[st
             return
         parent = ancestors[-1][1] if ancestors else {}
         kind, canonical = _path_context(path)
-        value_type, typed, unit, mapping = _typed_value(
-            path, value, parent, ancestors, rate_divisors,
-        )
+        if path.startswith("depositRates[") and is_withdrawal_penalty_disclosure(record, parent):
+            # Keep the observed source fields discoverable without assigning the
+            # placeholder a comparable numeric rate or rate-type parameter.
+            kind = "condition"
+            if canonical.startswith("rate."):
+                canonical = f"source.{_slug(source_pattern(path))}"
+            value_type, typed, unit, mapping = "text", value, "text", "preserved"
+        else:
+            value_type, typed, unit, mapping = _typed_value(
+                path, value, parent, ancestors, rate_divisors,
+            )
         qualifiers = _qualifiers(path, ancestors)
         group_id = _group_id(product_key, path, parent)
         qualifiers["groupId"] = group_id
@@ -605,7 +614,8 @@ def compact_facts(record: Mapping[str, Any], product_key: str) -> List[Dict[str,
         rates = [item for item in (record.get(key) or []) if isinstance(item, Mapping)]
         divisor = rate_divisor(rates, family)
         for rate in rates:
-            if not isinstance(rate, Mapping): continue
+            if family == "deposit" and is_withdrawal_penalty_disclosure(record, rate):
+                continue
             rate_type = str(rate.get(type_key) or "OTHER")
             applies = [str(rate[field]) for field in ("loanPurpose", "repaymentType") if rate.get(field)]
             entity = {field: rate.get(field) for field in (type_key, "loanPurpose", "repaymentType", "applicationType", "additionalValue") if rate.get(field) not in (None, "")}
