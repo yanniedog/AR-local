@@ -78,6 +78,16 @@ def sealed_context(value):
     finally:os.close(fd)
 
 
+def resolver_binds(resolv_conf='/etc/resolv.conf'):
+    # `--tmpfs /run` hides a systemd-resolved stub that /etc/resolv.conf links
+    # into. Re-expose only that regular file read-only, never its control sockets.
+    target=os.path.realpath(resolv_conf)
+    if target.startswith('/run/') and os.path.isfile(target) and not os.path.islink(target):
+        # Create the bind target's parents inside the fresh /run tmpfs explicitly.
+        return ['--dir',os.path.dirname(target),'--ro-bind',target,target]
+    return []
+
+
 def sandbox_argv(packet):
     nonce=packet['nonce'];sandbox=str(WORK/nonce/'sandbox');operation=sandbox+'/archive';handoff=str(HANDOFF/nonce)
     script='pi_plain_backup_probe.py' if packet['mode']=='PROBE' else 'pi_plain_drive_backup.py'
@@ -91,7 +101,7 @@ def sandbox_argv(packet):
     drop=['/usr/bin/setpriv',f"--reuid={packet['uid']}",f"--regid={packet['gid']}",'--clear-groups',
         '--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all','--no-new-privs','--',*worker]
     return ['/usr/bin/bwrap','--unshare-pid','--unshare-ipc','--die-with-parent','--new-session',
-        '--ro-bind','/','/','--proc','/proc','--dev','/dev','--tmpfs','/run','--tmpfs','/tmp',
+        '--ro-bind','/','/','--proc','/proc','--dev','/dev','--tmpfs','/run',*resolver_binds(),'--tmpfs','/tmp',
         '--tmpfs','/home','--tmpfs','/root','--tmpfs','/var/lib/ar-local-drive-backup/credentials',
         '--tmpfs','/var/lib/ar-local-plain-backup-control','--bind',sandbox,sandbox,
         '--ro-bind',handoff,handoff,'--chdir',sandbox,'--',*drop]

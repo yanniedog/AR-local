@@ -1,7 +1,10 @@
 # Private PDF geometry candidates
 
-This optional offline builder preserves pypdf 6.19.0 geometry observations beside
-an existing immutable PDF/text extraction. It does not modify the extractor,
+This optional offline builder requires pypdf 6.21.4 to produce new geometry
+observations beside an existing immutable PDF/text extraction. Sealed observations
+retain their recorded parser and policy identity. The manifest schema also accepts
+the previous 6.21.2 parser requirement for historical records.
+It does not modify the extractor,
 store, clauses, graph, revisions, queue, worker, public schemas or app. It makes
 no network request, installs nothing and executes no PDF action or OCR engine.
 It is not connected to an ingest job or a timer. No Pi or backup operation is

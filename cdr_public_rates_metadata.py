@@ -22,7 +22,8 @@ def rate_metadata(rate):
         result["interestPayment"] = {"type": "periodic"}
         if rate.get("applicationFrequency"):
             result["interestPayment"]["frequency"] = str(rate["applicationFrequency"])
-    methods = {tier.get("rateApplicationMethod") for tier in rate.get("tiers", []) if isinstance(tier, dict)}
-    if len(methods) == 1 and next(iter(methods)) in {"WHOLE_BALANCE", "PER_TIER"}:
-        result["tierApplication"] = next(iter(methods)).lower()
+    methods = [tier.get("rateApplicationMethod") if isinstance(tier, dict) else None
+               for tier in rate.get("tiers") or []]
+    if methods and methods[0] in ("WHOLE_BALANCE", "PER_TIER") and all(method == methods[0] for method in methods):
+        result["tierApplication"] = methods[0].lower()
     return result

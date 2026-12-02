@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import shutil
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -32,9 +33,22 @@ COMMIT = "a" * 40
 DIGEST = "b" * 64
 
 
-def test_snapshot_preserves_status_and_legacy_nginx_configs() -> None:
-    assert Path("/etc/nginx/sites-available/ar-local-status") in backup.SYSTEM_CONFIGURATION_PATHS
-    assert Path("/etc/nginx/sites-available/ar-local-dashboard") in backup.SYSTEM_CONFIGURATION_PATHS
+def test_snapshot_pins_production_configuration_and_secret_inventories() -> None:
+    assert backup.DEFAULT_CONFIG == Path("/etc/ar-local/backup.env")
+    assert sorted(backup.SYSTEM_CONFIGURATION_PATHS) == sorted((
+        Path("/etc/fstab"),
+        Path("/etc/nginx/sites-available/ar-local-status"),
+        Path("/etc/nginx/sites-available/ar-local-dashboard"),
+        Path("/etc/nginx/conf.d/ar-local-netdata-map.conf"),
+    ))
+    assert sorted(backup.SECRET_PATHS) == sorted((
+        Path("/etc/ar-local/app-payload.env"),
+        Path("/etc/ar-local/notify.env"),
+        Path("/etc/ar-local/payload.key"),
+        Path("/etc/ar-local/payload-keys"),
+        Path("/var/lib/ar-local-drive-backup/credentials/restic.password"),
+        Path("/var/lib/ar-local-drive-backup/credentials/rclone.conf"),
+    ))
 
 
 def valid_snapshot_manifest(files: list[dict[str, object]]) -> dict[str, object]:
@@ -515,6 +529,18 @@ def test_snapshot_is_create_once_and_contains_code_data_and_online_macro(
         copied = snapshot / item["snapshot_path"]
         assert copied.read_bytes() == Path(item["path"]).read_bytes()
         assert item["sha256"] == policy_module.sha256_file(copied)
+    records = {Path(item["path"]): item for item in manifest["secret_locations"]}
+    assert len(records) == len(manifest["secret_locations"])
+    expected_data_secrets = {
+        data / "netdata/lib" / name
+        for name in ("bearer_tokens", "mcp_dev_preview_api_key", "config", "cloud.d")
+    }
+    assert set(records) == {*backup.SECRET_PATHS, *expected_data_secrets}
+    for path in backup.SECRET_PATHS:
+        assert records[path]["exists"] is True
+        assert records[path]["mode"] == oct(path.stat().st_mode & 0o7777)
+        assert "sha256" not in records[path]
+        assert not (snapshot / "system" / path.relative_to(path.anchor)).exists()
     secret = backup.SECRET_PATHS[0]
     system_secret = next(item for item in manifest["secret_locations"] if item["path"] == str(secret))
     assert system_secret["metadata_status"] == "AVAILABLE"
@@ -579,6 +605,7 @@ def isolated_snapshot_host(monkeypatch, tmp_path: Path) -> Path:
     config = host / "backup.env"
     config.write_text("AR_BACKUP_EXPECTED_SOURCE=/dev/test-backup\n", encoding="utf-8")
     controls = {
+        host / "nginx/ar-local-netdata-map.conf": (ROOT / "deploy/pi/ar-local-dashboard-nginx-netdata-map.conf").read_text(),
         host / "fstab": "# isolated backup mount configuration\n",
         host / "nginx/ar-local-status": "server { listen 8080; }\n",
         host / "ar-local-boot-recovery.service.d/drive-backup.conf":
@@ -590,7 +617,17 @@ def isolated_snapshot_host(monkeypatch, tmp_path: Path) -> Path:
     secret = host / "app-payload.env"
     secret.write_text("PRIVATE_TEST_SENTINEL=do-not-copy\n", encoding="utf-8")
     monkeypatch.setattr(backup, "SYSTEM_CONFIGURATION_PATHS", tuple(controls))
-    monkeypatch.setattr(backup, "SECRET_PATHS", (secret,))
+    private_paths = tuple(
+        host / path.relative_to(path.anchor)
+        for path in backup.SECRET_PATHS if path != Path("/etc/ar-local/app-payload.env")
+    )
+    for path in private_paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.name == "payload-keys":
+            path.mkdir(mode=0o700)
+        else:
+            path.touch(mode=0o600)
+    monkeypatch.setattr(backup, "SECRET_PATHS", (secret, *private_paths))
 
     def local_path(*parts):
         path = Path(*parts)
@@ -1638,3 +1675,97 @@ def test_checked_in_runbook_matches_its_controlled_identity(tmp_path: Path) -> N
     )
     report = backup.verify_plan_document(policy, repo)
     assert report["ok"], report["findings"]
+
+
+@pytest.fixture
+def restore_custody():
+    with ExitStack() as handles:
+        yield handles
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership, permissions and directory descriptors")
+def test_restore_scratch_rejects_group_writable_root(tmp_path: Path, restore_custody) -> None:
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "shared-scratch"
+    scratch.mkdir(mode=0o700)
+    scratch.chmod(0o770)
+    with pytest.raises(ValueError, match="private to this account"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    scratch.chmod(0o700)
+    assert backup._prepare_restore_destination(policy, scratch, "test", restore_custody).is_dir()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership, permissions and directory descriptors")
+def test_restore_scratch_rejects_readable_root(tmp_path: Path, restore_custody) -> None:
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "readable-scratch"
+    scratch.mkdir(mode=0o700)
+    scratch.chmod(0o755)
+    with pytest.raises(ValueError, match="private to this account"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership, permissions and directory descriptors")
+def test_nested_restore_creates_each_directory_under_its_open_parent(monkeypatch, tmp_path: Path, restore_custody) -> None:
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "new-parent" / "scratch"
+    created_under = {}
+    original_mkdir = os.mkdir
+
+    def record_mkdir(path, mode=0o777, *, dir_fd=None):
+        assert dir_fd is not None
+        created_under[path] = os.fstat(dir_fd)
+        original_mkdir(path, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", record_mkdir)
+    destination = backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    assert set(created_under) == {"new-parent", "scratch", destination.name}
+    for path in (scratch.parent, scratch, destination):
+        assert os.path.samestat(created_under[path.name], path.parent.stat())
+        assert path.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires native Windows protected DACLs")
+def test_windows_restore_accepts_private_root_and_pins_it_through_cleanup(tmp_path: Path) -> None:
+    from cdr_replay_paths import private_replay_parent
+
+    policy = make_policy(tmp_path)
+    scratch = private_replay_parent(tmp_path / "scratch")
+    with ExitStack() as custody:
+        destination = backup._prepare_restore_destination(policy, scratch, "test", custody)
+        assert private_replay_parent(destination) == destination
+        destination.rmdir()
+        with pytest.raises(PermissionError):
+            scratch.rename(tmp_path / "released")
+    scratch.rename(tmp_path / "released")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires native Windows protected DACLs")
+def test_windows_restore_rejects_inherited_scratch_dacl(tmp_path: Path, restore_custody) -> None:
+    from pi_plain_backup_restore import private_workspace
+
+    policy = make_policy(tmp_path)
+    parent = tmp_path / "private-parent"
+    private_workspace(parent)
+    scratch = parent / "inherited"
+    scratch.mkdir()
+    with pytest.raises(ValueError, match="DACL"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    assert list(scratch.iterdir()) == []
+
+@pytest.mark.skipif(os.name != "nt", reason="requires native Windows directory handles")
+def test_windows_restore_removes_unverified_new_directory(monkeypatch, tmp_path: Path, restore_custody) -> None:
+    import pi_backup_restore_windows as windows
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "scratch"
+    validate = windows._windows_private
+
+    def reject_new_destination(path):
+        validate(path)
+        if path.parent == scratch:
+            raise ValueError("destination validation failed")
+
+    monkeypatch.setattr(windows, "_windows_private", reject_new_destination)
+    with pytest.raises(ValueError, match="destination validation failed"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    assert list(scratch.iterdir()) == []
