@@ -158,7 +158,7 @@ def test_frequency_map_is_pinned_to_browser_mirror():
 
 def test_submonth_td_projection_includes_maturity_endpoint():
     program = r"""
-        const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8').replace(/\r\n/g, '\n');
+        const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8').replace(/\r\n?/g, '\n');
         const start = source.indexOf('  function simulateTd(opts) {');
         const bodyStart = source.indexOf('{', start) + 1;
         const end = source.indexOf('\n  }\n\n  // ---------------------------------------------------------------------------\n  // Inputs', bodyStart);
@@ -306,7 +306,6 @@ def test_bcu_six_monthly_text_and_frequency_identify_income_option():
             assert "deposit_additional_info_requires_review" not in historical_reasons
             terms.add(rate["additionalValue"])
     assert terms == {"P12M", "P24M", "P36M"}
-
 
 
 def test_income_plus_monthly_description_matches_payment_frequency():

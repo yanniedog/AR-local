@@ -69,6 +69,7 @@
     return String(name || '').trim();
   }
 
+  var INCOME_PLUS_MONTHLY_DISCLOSURE = 'make a regular income on your savings with interest paid monthly.';
   var TD_PAYMENT_FREQUENCIES = Object.freeze({
     P14D: 'fortnightly', P2W: 'fortnightly',
     P28D: 'four_weekly', P4W: 'four_weekly',
@@ -505,7 +506,7 @@
         unreviewedPaymentProse = true;
       }
     });
-    if (lower(productDescription) === 'make a regular income on your savings with interest paid monthly.' &&
+    if (lower(productDescription) === INCOME_PLUS_MONTHLY_DISCLOSURE &&
         cadence === 'monthly' && (appType === 'maturity' || appType === 'at_maturity')) named.add('monthly');
     if (unreviewedPaymentProse || named.size > 1) return 'unknown';
     var label = named.values().next().value;

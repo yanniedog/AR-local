@@ -32,6 +32,7 @@ _PAYMENT_PROSE = re.compile(
     r"\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)"
     r"|(?:paid|payable)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|at maturity))\b"
 )
+_INCOME_PLUS_MONTHLY_DISCLOSURE = "make a regular income on your savings with interest paid monthly."
 _EXACT_PAYMENT_DISCLOSURES = {
     "12 months - interest paid fortnightly (every 14 days)": "fortnightly",
     "interest paid - fortnightly or monthly as nominated and balance on maturity": "fortnightly_or_monthly",
@@ -131,7 +132,7 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             unreviewed_payment_prose = True
     # This product disclosure is unqualified and was checked against the bank's
     # published payment table. Use it only with corroborating row frequency.
-    if (_lower(product_description) == "make a regular income on your savings with interest paid monthly."
+    if (_lower(product_description) == _INCOME_PLUS_MONTHLY_DISCLOSURE
             and cadence == "monthly" and app_type in {"maturity", "at_maturity"}):
         explicit.add("monthly")
     if unreviewed_payment_prose or len(explicit) > 1:
