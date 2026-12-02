@@ -93,7 +93,7 @@
               "const": "pdf-layout-candidates-1"
             },
             "parser_version_required": {
-              "const": "6.21.2"
+              "enum": ["6.21.2", "6.21.4"]
             },
             "limits": {
               "type": "object",
