@@ -12,7 +12,7 @@ test('null, absence, decimals and prototype-named fields remain exact',()=>{
   value.rates[0].rate='changed';assert.equal(value.rates[1].rate,'0.0100');
 });
 test('malformed shape, references, limits and fallback responses fail closed',()=>{
-  for(const mutate of [p=>p.format='future',p=>p.rates=[],p=>p.row_count=3,p=>p.templates[0][1]=99,p=>p.observations[0][0]=-1,p=>p.observations[0][1]=0.5,p=>p.columns.push('rate'),p=>p.values.push({}),p=>p.values.push(NaN),p=>p.columns[0]='run_date',p=>p.observations.length=4000001,p=>p.run_dates=['2001-02-30'],p=>p.carry_forward_count=0,p=>p.section='Other']){
+  for(const mutate of [p=>p.format='future',p=>p.rates=[],p=>p.row_count=3,p=>p.templates[0][1]=99,p=>p.observations[0][0]=-1,p=>p.observations[0][1]=0.5,p=>p.columns.push('rate'),p=>p.values.push({}),p=>p.values.push(NaN),p=>p.columns[0]='run_date',p=>p.observations.length=2000001,p=>p.run_dates=['2001-02-30'],p=>p.carry_forward_count=0,p=>p.section='Other']){
     const value=fixture();mutate(value);assert.throws(()=>decode(value),/Invalid or oversized/);
   }
 });
