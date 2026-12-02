@@ -1,20 +1,22 @@
 # Merge policy (AR-local)
 
-All PRs to `main` use **squash auto-merge** by default.
+PRs to `main` use a guarded direct squash merge of the reviewed head.
 
 ## Agent / automation command
 
-After `npm run pr:gates:check -- --pr <n>` exits **0**:
+Synchronize a stale topic branch and verify its new head. From the reviewed
+checkout, run the following commands in order. Proceed to merge once the gate
+check exits **0**.
 
 ```sh
-npm run pr:merge -- --pr <n>
+npm run pr:gates:check -- --pr <n>
+npm run pr:merge -- --pr <n> --no-sync
 ```
 
-The wrapper checks applicable product CI and required checks on the current head,
-then pins the merge request to that commit. After branch synchronization it
-parks for fresh verification. The required `bot-feedback-gate` also independently
-enforces product CI and feedback on GitHub. Do not use bare `gh pr merge`;
-complete feedback disposition and resolution per `WORKFLOW.md`.
+The wrapper disables any standing native auto-merge request, checks applicable
+product CI, the review window and feedback on the current head, then pins the
+direct squash to that commit. Follow [WORKFLOW.md](../WORKFLOW.md) for review
+dispositions and the post-merge audit.
 
 ## `gh pr create`
 
@@ -42,4 +44,7 @@ If the API returns 403, apply manually: **Settings → General → Pull Requests
 
 ## Branch protection
 
-Bot gates on `main`: `npm run branch-protection:apply` (see `WORKFLOW.md`). Protection blocks merge until checks pass; it does not replace squash-only repo settings above.
+Strict branch protection on `main` requires `bot-feedback-gate` from GitHub
+Actions. The gate enforces applicable product CI and substantive review
+resolution. Reviewer presence is advisory. The administrative command for
+applying branch protection is `npm run branch-protection:apply`.

@@ -7,7 +7,11 @@ and the local dashboard.
 Agent workflow (Git/PR/bots/Pi verify — aligned with AustralianRates, no Cloudflare):
 **`WORKFLOW.md`** and **`AGENTS.md`**.
 
-Before squash merge: `npm run pr:bot-feedback-check -- --pr <n>` (exit 0 required). Merge: `npm run pr:merge -- --pr <n>` (`gh pr merge --auto --squash --delete-branch`). CI required checks: **`bot-presence-gate`**, **`bot-feedback-gate`**. Repo + branch: `npm run repo-merge-settings:apply` and `npm run branch-protection:apply` (see **`WORKFLOW.md`** and **`.github/MERGE_POLICY.md`**).
+From the reviewed topic checkout, run `npm run pr:gates:check -- --pr <n>`.
+Once it passes on an up-to-date head, run `npm run pr:merge -- --pr <n> --no-sync`
+for a guarded squash merge. The required `bot-feedback-gate` checks applicable
+product CI and substantive review feedback. Reviewer presence is advisory.
+See the [merge policy](.github/MERGE_POLICY.md) for repository settings.
 
 Future agents should also start with **`docs/UNIVERSAL_ROADMAP.md`**. It
 captures the Pi/LAN/SSD portability model, the banking-only scope, and the
