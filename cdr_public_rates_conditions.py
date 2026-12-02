@@ -75,8 +75,9 @@ def applicability_conditions(items, evidence_id):
 
 def product_constraints(record, section, evidence_id):
     result = []
-    for item in record.get("constraints", []):
+    for item in record.get("constraints") or []:
         if not isinstance(item, Mapping):
+            result.append(unknown_condition({}, evidence_id))
             continue
         kind = str(item.get("constraintType", "")).upper()
         mapping = {"MIN_LIMIT": ("amount", "minimum"), "MAX_LIMIT": ("amount", "maximum"),
