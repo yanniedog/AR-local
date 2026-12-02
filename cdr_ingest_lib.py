@@ -313,6 +313,7 @@ def ingest_brand(
     failure_lock: Optional[threading.Lock] = None,
     attempt_journal: Optional[RawAttemptJournal] = None,
     deadline: Optional[float] = None,
+    allowed_product_ids: Optional[Set[str]] = None,
 ) -> None:
     """Ingest one banking holder.
 
@@ -483,6 +484,8 @@ def ingest_brand(
                         "status": "conflicting_product_identity", "product_id": pid,
                         "failure_category": "invalid_response", "retryable": False,
                     }, lock=failure_lock)
+                continue
+            if allowed_product_ids is not None and pid not in allowed_product_ids:
                 continue
             if pid in resume_conflicts:
                 append_failure(date_root, {

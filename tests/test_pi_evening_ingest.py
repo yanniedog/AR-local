@@ -1,0 +1,139 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from itertools import count
+import json
+
+import pytest
+
+import cdr_final_gap_ingest as gaps
+import cdr_ingest_lib as ingest
+import pi_evening_ingest as evening
+from cdr_atomic import atomic_write_json, canonical_json_bytes
+from cdr_attempt_evidence_promotion import promote_attempt_evidence
+from cdr_finalization import finalize_observation
+from cdr_ingest_support import FetchResult, RegisterSnapshot, summarize_failures
+from cdr_observation_selection import captured_identities, selected_observation
+from cdr_recovery_queue import add_recovery_requests
+from cdr_same_day_reuse import prepare_same_day_reuse, seed_same_day_reuse, attach_same_day_reuse_status
+from tests import test_cdr_same_day_reuse as retained
+
+
+class EveningDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 9, 7, 23, tzinfo=evening.HOBART).astimezone(tz)
+
+
+@pytest.mark.parametrize("stamp,allowed", [
+    ("2026-12-02T12:00:00+00:00", True), ("2027-06-02T13:00:00+00:00", True),
+    ("2026-12-02T12:01:00+00:00", False), ("2026-12-02T13:00:00+00:00", False),
+])
+def test_permanent_hobart_claim(tmp_path, stamp, allowed):
+    now = datetime.fromisoformat(stamp)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda n: evening.claim(tmp_path, now, str(n)), range(4)))
+    assert sum(root is not None for root, _ in results) == int(allowed)
+    assert evening.claim(tmp_path, now, "restart")[0] is None
+
+
+def test_scopes_intersect_original_and_selected_provider_product_identities():
+    def request(name, pid, uid="a"):
+        return {"provider_dir": name, "provider_uid": uid, "product_id": pid,
+                "phase": "product_detail" if pid else "products_index"}
+    primary = [request("A", "1"), request("A", "2"), request("B", ""), request("C", "3")]
+    current = [request("A", "2"), request("A", "new"), request("B", "4"),
+               request("C", "3", uid="different"), request("New holder", "5")]
+    assert gaps.gap_scope(primary, current) == {"A": ["2"], "B": ["4"]}
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_path, monkeypatch, recovered):
+    healthy, missing = retained._record(), retained._record("Defence Bank")
+    date = retained.DATE
+    original_status = retained._status
+
+    def morning_status(run, journal, records):
+        status = original_status(run, journal, records)
+        banks = run / "banks"
+        failure = {"bank": missing["provider"], "product_id": missing["pid"],
+                   "phase": "product_detail", "status": 503}
+        (banks / "failures.jsonl").write_bytes(canonical_json_bytes(failure))
+        status.update(summarize_failures(banks), index_diagnostics={})
+        status["provider_states"][1].update(state="partial", failure_records=1)
+        add_recovery_requests(status, banks, [])
+        atomic_write_json(banks / "ingest-status.json", status)
+        return status
+
+    monkeypatch.setattr(retained, "_status", morning_status)
+    state, primary_export, primary = retained._observation(tmp_path, records=[healthy],
+                                                           registered_records=[healthy, missing])
+    before = retained._bytes(primary_export)
+    run = tmp_path / "scratch" / "evening" / date
+    seed_same_day_reuse(prepare_same_day_reuse(state, date), run)
+    fixture = json.loads((retained.FIXTURES / "cdr-september7" / "defence.json").read_bytes())
+    seen = []
+    pages = retained._pages()
+    indexes = count()
+
+    def fetch(url, *, attempt_context, attempt_journal, **_):
+        phase = attempt_context["phase"]
+        assert attempt_context["provider"] == missing["provider"]
+        if phase != "products_index":
+            assert attempt_context["product_id"] == missing["pid"]
+        seen.append(phase)
+        ok = recovered or phase == "products_index"
+        response = pages[next(indexes)] if phase == "products_index" else fixture[phase]["body"]
+        body = canonical_json_bytes(response) if ok else b""
+        status = 200 if ok else 503
+        attempt_journal.record(str(len(seen)), request_url=url, status=status, outcome="success" if ok else "http_error",
+                               body=body, context=attempt_context, started_at=retained.CAPTURE, completed_at=retained.CAPTURE)
+        return FetchResult(ok, status, url, body.decode(), version=4)
+
+    monkeypatch.setattr(gaps, "datetime", EveningDatetime)
+    monkeypatch.setattr(gaps, "collect_register_snapshot", lambda **_: RegisterSnapshot(
+        True, True, [{"ok": True, "sha256": "a" * 64}], [healthy["brand"], missing["brand"]], 2))
+    monkeypatch.setattr(ingest, "fetch_cdr_json", fetch)
+    gaps.collect(run, state, date, primary["generation_id"])
+    assert seen == ["products_index"] * len(pages) + ["product_detail"]
+    retained.reuse.reconcile_same_day_reuse(run)
+    attach_same_day_reuse_status(run)
+    target = primary_export.parent / "_revisions" / "evening" / "_exports"
+    result = retained._export(run, target)
+    promote_attempt_evidence(run, target)
+    final = finalize_observation(target, state, state / f"{date}.revision.evening.json",
+                                 observation_date=date, result=result, parent_generation_id=primary["generation_id"])
+    selected = selected_observation(state, date)
+    assert selected["contract"]["generation_id"] == (final if recovered else primary)["generation_id"]
+    assert selected["status"]["total"] == (0 if recovered else 1)
+    expected = [healthy, missing] if recovered else [healthy]
+    assert captured_identities(selected) == {(row["provider"], row["pid"]) for row in expected}
+    assert retained._bytes(primary_export) == before
+    assert gaps.primary_observation(state, date, selected)["contract"]["generation_id"] == primary["generation_id"]
+
+
+@pytest.mark.parametrize("has_primary", [True, False])
+def test_empty_or_missing_source_never_launches_capture(tmp_path, monkeypatch, has_primary):
+    from unittest.mock import Mock
+    import pi_cdr_recovery as recovery
+    from tests.test_pi_same_day_recovery import NOW, stage
+
+    _, observation = stage(monkeypatch, tmp_path)
+    observation["contract"]["observation_state"] = "complete"
+    observation["status"].update(unresolved_requests=[], total=0, by_provider={})
+    if not has_primary:
+        monkeypatch.setattr(recovery, "selected_observation", lambda *args: None)
+    monkeypatch.setattr(recovery, "probe_register", lambda **kwargs: pytest.fail("unexpected probe"))
+    launch = Mock()
+    report = recovery.run_same_day_recovery(tmp_path, now_utc=NOW, dry_run=False, launch=launch,
+                                            daily_pass=True, final_gaps=True)
+    assert report["status"] == ("complete" if has_primary else "no_verified_same_day_observation")
+    launch.assert_not_called()
+
+
+def test_evening_can_probe_another_gap_at_the_same_holder_within_budget():
+    from pi_cdr_recovery import _due_requests
+    from tests.test_pi_same_day_recovery import NOW
+    requests = [{"provider_dir": bank, "request_key": key} for bank, key in
+                [("A", "1"), ("A", "2"), ("A", "3"), ("B", "4")]]
+    due = _due_requests(requests, [], NOW, probe_limit=3, multiple_per_provider=True)
+    assert [row["request_key"] for row in due] == ["1", "4", "2"]

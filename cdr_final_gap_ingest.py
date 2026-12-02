@@ -1,0 +1,187 @@
+"""Collect only unresolved primary-observation gaps into a seeded same-day revision."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from cdr_atomic import atomic_write_json
+from cdr_ingest_recovery import _read_failures, _reconcile, _write_failures
+from cdr_ingest_support import allocate_bank_dir, collect_register_snapshot
+from cdr_observation_selection import (
+    load_pointer_observation, provider_directories, safe_child, selected_observation,
+)
+from cdr_population_recovery import population_recovery_requests
+from cdr_raw_attempt_journal import RawAttemptJournal, new_session_id
+from cdr_reuse_identity import captured_provider_directories
+from cdr_same_day_reuse import MANIFEST_PATH
+
+
+def primary_observation(state, day, selected):
+    """Revisions cannot authorize gaps absent from the day's immutable primary."""
+    name = f"{day}.done.json"
+    if selected["pointer"]["marker_path"] == name:
+        return selected
+    marker = json.loads(safe_child(state, name).read_bytes())
+    generation = marker["generation_id"]
+    contract = json.loads(safe_child(state, marker["export_contract_path"]).read_bytes())
+    return load_pointer_observation(state, {
+        "marker_path": name, "generation_id": generation, "observation_date": day,
+        "observation_state": marker["observation_state"], "export_path": contract["source_path"],
+        "ledger_event_digest": marker["ledger_event_digest"],
+    })
+
+
+def requests_for(observation):
+    status = observation["status"]
+    providers = captured_provider_directories(status, provider_directories(status))
+    requests = status.get("unresolved_requests")
+    if not isinstance(requests, list):
+        raise ValueError("missing dated gap inventory")
+    return [*requests, *population_recovery_requests(observation, providers)]
+
+
+def provider_gaps(rows):
+    result = {}
+    for row in rows:
+        uid, name = row["provider_uid"], row["provider_dir"]
+        if not uid or not name:
+            raise ValueError("missing gap provider identity")
+        pid = row.get("product_id")
+        phase = row["phase"]
+        if phase not in {"products_index", "product_detail", "classification_detail"} or (
+                not pid and phase != "products_index"):
+            raise ValueError("invalid gap request scope")
+        result.setdefault((uid, name), set()).add(pid or None)
+    return result
+
+
+def gap_scope(primary, current):
+    """An index gap can cover previously undiscoverable products at that holder."""
+    old, new = provider_gaps(primary), provider_gaps(current)
+    scope = {}
+    for identity in old.keys() & new.keys():
+        before, after = old[identity], new[identity]
+        ids = before & after
+        if None in before:
+            ids = after
+        elif None in after:
+            ids = before
+        if ids:
+            scope[identity[1]] = None if None in ids else sorted(ids)
+    return scope
+
+
+def original_failures(status):
+    journal = status.get("terminal_failure_journal")
+    if journal is None:
+        journal = (status.get("recovery") or {}).get("initial_failure_journal", "")
+    if hashlib.sha256(journal.encode()).hexdigest() != status["unresolved_requests_source_sha256"]:
+        raise ValueError("terminal failures cannot be reconciled to selected source")
+    rows = [json.loads(line) for line in journal.splitlines() if line.strip()]
+    if len(rows) != status["total"] or any(not row.get("bank") for row in rows):
+        raise ValueError("incomplete terminal failure attribution")
+    return rows
+
+
+def capture_deadline(day):
+    local = datetime.now(timezone.utc).astimezone(ZoneInfo("Australia/Hobart"))
+    if local.date().isoformat() != day or local.hour != 23:
+        raise ValueError("final gap capture requires the current Hobart date at 23:00–23:59")
+    midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    remaining = (midnight - local).total_seconds() - 90
+    if remaining < 60:
+        raise ValueError("insufficient time before local midnight")
+    return time.monotonic() + remaining
+
+
+def verified_register(journal, previous):
+    from cdr_provider_participation_evidence import provider_uid
+
+    snapshot = collect_register_snapshot(timeout=12, max_retries=1, sleep_ms=40,
+                                         holders_filter=None, attempt_journal=journal)
+    seen = set()
+    work = [(brand, allocate_bank_dir(brand["brand_name"], brand["legal_entity_name"],
+                                      brand["endpoint_url"], seen)) for brand in snapshot.banking_brands]
+    if not snapshot.register_provenance_complete or set(previous) != {name for _, name in work}:
+        raise ValueError("register scope changed since the selected observation")
+    for brand, name in work:
+        unavailable = brand.get("prd_availability") == "UNAVAILABLE"
+        if (provider_uid(brand) != previous[name]["provider_uid"]
+                or unavailable != (previous[name].get("prd_availability") == "UNAVAILABLE")):
+            raise ValueError("provider identity or participation changed since the selected observation")
+    return snapshot, work
+
+
+def reconcile_failures(banks, before, after, provider):
+    reconciled = _reconcile(banks, before, after, provider)
+    # An empty or partial listing cannot establish recovery of an index gap.
+    index = banks / "_holders" / provider / "_products-index" / "diagnostics.json"
+    diagnostic = json.loads(index.read_bytes()) if index.is_file() else {}
+    if not (diagnostic.get("pagination_complete") and diagnostic.get("unique_products", 0) > 0):
+        for row in before:
+            if row["bank"] == provider and row.get("phase") == "products_index" and row not in reconciled:
+                reconciled.append(row)
+    return reconciled
+
+
+def collect(run_root: Path, state: Path, day: str, generation: str):
+    from cdr_ingest_lib import _persist_ingest_status, ingest_brand
+
+    banks = run_root / "banks"
+    manifest_path = banks / MANIFEST_PATH
+    manifest = json.loads(manifest_path.read_bytes())
+    selected = selected_observation(state, day)
+    if (not selected or selected["contract"]["generation_id"] != generation
+            or manifest["baseline"]["ledger_event_digest"] != selected["event"]["event_digest"]):
+        raise ValueError("evening capture source changed")
+    primary = primary_observation(state, day, selected)
+    scope = gap_scope(requests_for(primary), requests_for(selected))
+    if not scope:
+        raise ValueError("no remaining primary gaps")
+    if selected["status"].get("failure_provenance_complete") is not True:
+        raise ValueError("cannot carry incomplete failure evidence into evening revision")
+    parent = selected["status"]
+    failures = original_failures(parent)
+    previous = provider_directories(parent)
+    journal = RawAttemptJournal(run_root / "_raw-attempt-journals-v1", new_session_id())
+    deadline = capture_deadline(day)
+    snapshot, work = verified_register(journal, previous)
+    log = banks / "failures.jsonl"
+    _write_failures(log, failures)
+    contacted = []
+    for brand, name in work:
+        holder = banks / "_holders" / name
+        holder.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(holder / "_register-brand.json", brand)
+        if name not in scope or brand.get("prd_availability") == "UNAVAILABLE":
+            continue
+        ids = scope[name]
+        ingest_brand(brand, date_root=banks, resume=True, sleep_ms=40, timeout=12,
+                     max_retries=1, max_pages=None, max_products=None, fetch_unknown_detail=True,
+                     bank_dir_name=name, detail_workers=2, log=print, attempt_journal=journal,
+                     allowed_product_ids=None if ids is None else set(ids), deadline=deadline)
+        contacted.append(name)
+        # Only a positively captured detail or a complete index can retire a
+        # recorded failure. Unrelated failures survive with their original fields.
+        failures = reconcile_failures(banks, failures, _read_failures(log), name)
+        _write_failures(log, failures)
+    if datetime.now(timezone.utc).astimezone(ZoneInfo("Australia/Hobart")).date().isoformat() != day:
+        raise ValueError("evening capture crossed local midnight")
+    status = _persist_ingest_status(banks_root=banks, run_root=run_root, snapshot=snapshot,
+                                   bank_work=work, attempt_journal=journal)
+    for row in status["provider_states"]:
+        name = row["provider_dir"]
+        if name not in contacted:
+            row["same_day_source_generation"] = generation
+            status["index_diagnostics"][name] = parent["index_diagnostics"].get(name, {"available": False})
+    manifest["final_gap_pass"] = {"primary_generation": primary["contract"]["generation_id"],
+                                  "targets": scope, "providers_contacted": contacted}
+    # Additive recovery: all original products retain their verified body and
+    # timestamp. A changed evening list cannot authorize withdrawals in this pass.
+    # The common reconciler rechecks every seed and the fresh journal before finalization.
+    atomic_write_json(manifest_path, manifest)
+    atomic_write_json(banks / "ingest-status.json", status)

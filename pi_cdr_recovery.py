@@ -315,7 +315,8 @@ def _requests(observation: dict, providers: dict, cache_root: Path) -> list[dict
 
 
 def _due_requests(requests: list[dict], history: list[dict], now: datetime,
-                  *, probe_limit: int = MAX_PROBES_PER_TICK, rotation: int = 0) -> list[dict]:
+                  *, probe_limit: int = MAX_PROBES_PER_TICK, rotation: int = 0,
+                  multiple_per_provider: bool = False) -> list[dict]:
     probes = [row for row in history if row["kind"] == "probe"]
     counts = Counter(row.get("request_key") for row in probes)
     by_provider: dict[str, list[dict]] = {}
@@ -328,14 +329,15 @@ def _due_requests(requests: list[dict], history: list[dict], now: datetime,
         wait_seconds = min(7200, 900 * 2 ** min(max(0, len(attempts) - 1), 3))
         if last is not None and (now - last).total_seconds() < wait_seconds:
             continue
-        selected = min(rows, key=lambda row: (counts[row["request_key"]], row["request_key"]))
-        candidates.append((last or datetime.min.replace(tzinfo=timezone.utc), provider,
-                           dict(selected, version_offset=2 * len(attempts))))
+        ordered = sorted(rows, key=lambda row: (counts[row["request_key"]], row["request_key"]))
+        for position, selected in enumerate(ordered if multiple_per_provider else ordered[:1]):
+            candidates.append((position, last or datetime.min.replace(tzinfo=timezone.utc), provider,
+                               dict(selected, version_offset=2 * len(attempts))))
     providers = sorted(by_provider)
     offset = rotation % len(providers) if providers else 0
     ranks = {provider: n for n, provider in enumerate(providers[offset:] + providers[:offset])}
-    ordered = sorted(candidates, key=lambda item: (item[0], ranks[item[1]]))
-    return [row for _, _, row in ordered[:probe_limit]]
+    ordered = sorted(candidates, key=lambda item: (item[0], item[1], ranks[item[2]]))
+    return [row for _, _, _, row in ordered[:probe_limit]]
 
 
 def _coverage_health(observation: dict) -> dict:
@@ -443,12 +445,13 @@ def _pending_is_only_historical(pending: dict, run_date: str) -> bool:
 
 
 def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callable,
-                    *, daily_pass: bool = False, execution_deadline: float | None = None) -> dict:
+                    *, daily_pass: bool = False, execution_deadline: float | None = None,
+                    final_gaps: bool = False) -> dict:
     run_date = now.astimezone(HOBART).date().isoformat()
     observation = selected_observation(state, run_date)
     if observation is None:
         return {"status": "no_verified_same_day_observation"}
-    reconsidered = reconsider_saved_selection(repo_root, state, run_date, observation)
+    reconsidered = None if final_gaps else reconsider_saved_selection(repo_root, state, run_date, observation)
     if reconsidered:
         return reconsidered
     from pi_population_publication import reconcile_selected_population_pending
@@ -484,7 +487,20 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
     health['population_guarded_index_providers'] = sorted({row['provider_dir'] for row in requests
         if row.get('requires_nonempty_population') is True})
     if not requests:
+        if (final_gaps and observation["status"].get("unresolved_requests_complete") is True
+                and health["failure_provenance_complete"] and health["failure_records"] == 0
+                and not (observation["contract"].get("coverage") or {}).get("provider_population_unverified")):
+            return {"status": "no_remaining_primary_gaps", **health}
         return {"status": "unresolved_request_evidence_unavailable", **health}
+    if final_gaps:
+        from cdr_final_gap_ingest import gap_scope, primary_observation, requests_for
+        primary = primary_observation(state, run_date, observation)
+        scope = gap_scope(requests_for(primary), requests)
+        requests = [row for row in requests if row["provider_dir"] in scope and (
+            scope[row["provider_dir"]] is None or row["phase"] == "products_index"
+            or row["product_id"] in scope[row["provider_dir"]])]
+        if not requests:
+            return {"status": "no_remaining_primary_gaps", **health}
     history = _history(root, run_date)
     health.update(_schedule_health(requests, history, now))
     registers = [row for row in history if row["kind"] == "register"]
@@ -496,7 +512,7 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
     limit = DAILY_PROBE_LIMIT if daily_pass else MAX_PROBES_PER_TICK
     rotation = now.astimezone(HOBART).date().toordinal() * limit if daily_pass else 0
     due = _due_requests(requests, history, now, probe_limit=limit,
-                        rotation=rotation)[:MAX_PROBES_PER_DAY - probe_count]
+                        rotation=rotation, multiple_per_provider=final_gaps)[:MAX_PROBES_PER_DAY - probe_count]
     if not due:
         return {"status": "provider_cooldown", **health}
     probe_budget = DAILY_PROBE_BUDGET_SECONDS if daily_pass else PROBE_BUDGET_SECONDS
@@ -551,7 +567,7 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
 
 def run_same_day_recovery(repo_root: Path, *, now_utc: datetime, dry_run: bool,
                           launch: Callable[[str, float, str], None], daily_pass: bool = False,
-                          execution_deadline: float | None = None) -> dict:
+                          execution_deadline: float | None = None, final_gaps: bool = False) -> dict:
     """One watchdog tick. Dry runs perform no probes, reservations, or captures."""
     if not recovery_window(now_utc):
         return {"status": "outside_recovery_window", "window": MAINTENANCE_WINDOW_LABEL}
@@ -567,7 +583,7 @@ def run_same_day_recovery(repo_root: Path, *, now_utc: datetime, dry_run: bool,
                 return {"status": "recovery_already_active"}
             try:
                 report = _recover_locked(repo_root, state, now_utc, launch, daily_pass=daily_pass,
-                                          execution_deadline=execution_deadline)
+                                          execution_deadline=execution_deadline, final_gaps=final_gaps)
             except (KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
                 report = {"status": "recovery_evidence_unavailable",
                           "failure_category": type(error).__name__, "capture_attempted": False}

@@ -104,7 +104,7 @@ def catch_up_timeout(now_utc: datetime) -> float:
 
 def run_daily_ingest(date_text: str, dry_run: bool, *, resume_same_day: bool = False,
                      timeout_seconds: Optional[float] = None,
-                     expected_generation: Optional[str] = None) -> None:
+                     expected_generation: Optional[str] = None, final_gaps: bool = False) -> None:
     date_text = str(date_text)
     cmd = [
         sys.executable,
@@ -116,6 +116,10 @@ def run_daily_ingest(date_text: str, dry_run: bool, *, resume_same_day: bool = F
     ]
     if resume_same_day:
         cmd.extend(["--force", "--resume-same-day"])
+    if final_gaps:
+        if not resume_same_day or not expected_generation:
+            raise ValueError("final gap capture requires a same-day source generation")
+        cmd.extend(["--final-gap-generation", expected_generation])
     if dry_run:
         print(f"DRY RUN: would run {shlex.join(cmd)}")
         return

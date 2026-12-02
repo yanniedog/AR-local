@@ -674,12 +674,15 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="Retry a pending app-payload publication from existing exports without ingesting.",
     )
     parser.add_argument("--publication-source-key", help="Bind a watchdog retry to its admitted queued observation.")
+    parser.add_argument("--final-gap-generation", help="Capture only outstanding gaps from today's primary")
     args = parser.parse_args(argv)
     if args.publication_source_key and (
         not args.publish_existing_payload or len(args.publication_source_key) != 64
         or any(c not in "0123456789abcdef" for c in args.publication_source_key)
     ):
         parser.error("--publication-source-key requires a SHA-256 and --publish-existing-payload")
+    if args.final_gap_generation and not args.resume_same_day:
+        parser.error("--final-gap-generation requires --resume-same-day")
     if args.resume_same_day and not args.force:
         parser.error("--resume-same-day requires --force")
     if args.quality_recapture and (not args.force or args.resume_same_day):
@@ -774,6 +777,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 sector_args = ["--banks-only"]
             force_args = ["--force"] if args.force else []
             resume_args = ["--resume-same-day"] if getattr(args, "resume_same_day", False) else []
+            if args.final_gap_generation:
+                resume_args.extend(["--final-gap-generation", args.final_gap_generation])
             date_args = ["--date", args.date] if args.date else []
             run_date = args.date or datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat()
             ingest_started_at = utc_now()
@@ -813,7 +818,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             finally:
                 if dashboard_paused:
                     resume_dashboard_after_ingest()
-                refresh_economic_data(REPO_ROOT)
+                if not args.final_gap_generation:
+                    refresh_economic_data(REPO_ROOT)
             if _app_payload_enabled():
                 pointer = current_publication_pointer(REPO_ROOT)
                 # Commit retry intent BEFORE expensive work; SIGKILL/timeout cannot

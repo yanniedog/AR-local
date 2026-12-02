@@ -105,6 +105,14 @@ def add_recovery_requests(status: dict, banks_root: Path, bank_work: list) -> No
                     complete = False
     except OSError:
         complete = False
+    path = banks_root / "failures.jsonl"
+    if requests and path.is_file() and path.stat().st_size <= 256 * 1024:
+        body = path.read_bytes()
+        if hashlib.sha256(body).hexdigest() == digest.hexdigest():
+            try:
+                status["terminal_failure_journal"] = body.decode("utf-8")
+            except UnicodeDecodeError:
+                complete = False
     status.update(
         unresolved_requests=requests, unresolved_requests_complete=complete,
         unresolved_requests_source_sha256=digest.hexdigest(),

@@ -462,7 +462,8 @@ def reconcile_same_day_reuse(run_root: Path) -> None:
             retained.append({**identity, "retained_from_generation_id": manifest["baseline"]["generation_id"]})
         # Register-proven unavailability leaves the current population unknown.
         # Retained/stray index evidence cannot confirm or withdraw cached IDs.
-        proof = None if fresh is None or identity_blocked or provider in unavailable else _fresh_index(
+        additive = "final_gap_pass" in manifest
+        proof = None if additive or fresh is None or identity_blocked or provider in unavailable else _fresh_index(
             banks, provider, diagnostics.get(provider) or {}, journal, events, str(fresh["endpoint_url"]))
         # A provider can transiently return a valid empty catalogue (including
         # during version fallback). That cannot withdraw an already captured
@@ -477,6 +478,8 @@ def reconcile_same_day_reuse(run_root: Path) -> None:
             leaf = _leaf(banks, row)
             if hash_file(leaf / "product-detail.json") != row["body_sha256"]:
                 raise ValueError("same-day reused raw capture changed during ingest")
+            if additive:
+                continue  # A gap-only revision retains verified same-day membership.
             if proof and proof["complete"] and row["product_id"] not in seen:
                 manifest["withdrawals"].append({
                     "provider_dir": provider, "product_id": row["product_id"],
