@@ -158,7 +158,7 @@ def test_frequency_map_is_pinned_to_browser_mirror():
 
 def test_submonth_td_projection_includes_maturity_endpoint():
     program = r"""
-        const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8');
+        const source = require('node:fs').readFileSync('dashboard/calculator.js', 'utf8').replace(/\r\n?/g, '\n');
         const start = source.indexOf('  function simulateTd(opts) {');
         const bodyStart = source.indexOf('{', start) + 1;
         const end = source.indexOf('\n  }\n\n  // ---------------------------------------------------------------------------\n  // Inputs', bodyStart);
@@ -307,3 +307,77 @@ def test_bcu_six_monthly_text_and_frequency_identify_income_option():
             terms.add(rate["additionalValue"])
     assert terms == {"P12M", "P24M", "P36M"}
 
+
+def test_income_plus_monthly_description_matches_payment_frequency():
+    product = json.loads((FIXTURES / "amb-income-plus-cdr-20261129.json").read_bytes())["data"]
+    flat = {"product_name": product["name"], "description": product["description"]}
+    terms = {}
+    for rate in product["depositRates"]:
+        row = ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate)
+        assert row["interest_payment"] == "monthly"
+        assert "MONTHLY" in row["taxonomy_path"].split(".")
+        if rate["applicationType"] == "MATURITY":
+            terms[rate["additionalValue"]] = rate["rate"]
+    assert terms == {"P6M": "0.056", "P9M": "0.0525"}
+
+    assert dashboard_payments(flat, product["depositRates"]) == ["monthly"] * 10
+
+
+def dashboard_payments(flat, rates):
+    dashboard_rows = [dict(flat, details_json=json.dumps(rate)) for rate in rates]
+    return dashboard_row_payments(dashboard_rows)
+
+
+def dashboard_row_payments(dashboard_rows):
+    program = """
+        global.window = {};
+        require('./dashboard/cdr-ribbon-map.js');
+        const rows = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const offers = window.LocalCdrRibbonMap.toRibbonProducts(rows, 'TD');
+        process.stdout.write(JSON.stringify(offers.map(offer => offer.row.interest_payment)));
+    """
+    result = subprocess.run(["node", "-e", program], input=json.dumps(dashboard_rows),
+                            text=True, capture_output=True, check=True, cwd=FIXTURES.parents[2])
+    return json.loads(result.stdout)
+
+
+def test_investment_plus_payment_depends_on_term_and_annual_frequency():
+    product = json.loads((FIXTURES / "amb-investment-plus-cdr-20261202.json").read_bytes())["data"]
+    flat = {"product_name": product["name"], "description": product["description"]}
+    rates = product["depositRates"]
+    months = [int(rate["additionalValue"][1:-1]) for rate in rates]
+    assert sorted(months) == list(range(3, 37))
+    expected = ["annually" if term > 12 else "at_maturity" for term in months]
+    # Keep a second rate for the same term distinct, and leave conflicting or
+    # unreviewed payment prose unresolved.
+    annual = rates[months.index(24)]
+    cases = rates + [dict(annual, applicationFrequency="P24M"),
+                     dict(annual, additionalInfo="Interest paid at maturity"),
+                     dict(annual, additionalInfo="Interest paid annually or at maturity as nominated")]
+    expected += ["at_maturity", "unknown", "unknown"]
+    exported = [ribbon_columns_for_bank_rate_row("TD", "deposit", flat, rate) for rate in cases]
+    assert [row["interest_payment"] for row in exported] == expected
+    assert dashboard_payments(flat, cases) == expected
+
+
+def test_dashboard_legacy_amb_rows_use_only_the_matching_dates_retained_disclosure():
+    from cdr_clean_export import detail_json
+    from cdr_dashboard_bank_sql import restore_legacy_td_payments
+
+    with sqlite3.connect(":memory:") as con:
+        con.execute("CREATE TABLE bank_products (run_date, dataset, product_key, details_json)")
+        for day, filename in [("2026-11-29", "amb-income-plus-cdr-20261129.json"),
+                              ("2026-12-02", "amb-investment-plus-cdr-20261202.json")]:
+            product = json.loads((FIXTURES / filename).read_bytes())["data"]
+            key = "|".join(["Australian Military Bank", product["productId"], product["productCategory"], product["name"]])
+            con.execute("INSERT INTO bank_products VALUES (?, 'TD', ?, ?)", (day, key, detail_json(product)))
+            rows = [{"provider": "Australian Military Bank", "product_id": product["productId"], "product_key": key,
+                     "product_name": product["name"], "rate_type": rate["depositRateType"], "rate": rate["rate"],
+                     "term": rate["additionalValue"], "application_frequency": rate["applicationFrequency"],
+                     "application_type": rate["applicationType"]} for rate in product["depositRates"]]
+            restore_legacy_td_payments(con, day, rows)
+            expected = ["monthly" if product["name"] == "Income Plus" else
+                        "annually" if parse_term_months(row["term"]) > 12 else "at_maturity" for row in rows]
+            assert dashboard_row_payments(rows) == expected
+            restore_legacy_td_payments(con, "unavailable", rows)
+            assert set(dashboard_row_payments(rows)) == {"unknown"}
