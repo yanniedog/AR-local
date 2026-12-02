@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "reviewBasis": "Retained official public captures; headings, units, scope, notes and relationships retained. Rate cells and explicit effective dates may change. Adapter changes and fixtures are required to approve new shapes.",
   "sources": {
+    "banksyd-foreign-currency": {
+      "adapterId": "banksyd_foreign_currency",
+      "adapterVersion": "1",
+      "fixture": "banksyd-foreign-currency-20261203.html",
+      "sha256": "621366d2b249abe880bb33ca17f2fa254df7cea9b7509b368e023e76df18a03f",
+      "fixtureSourceSha256": "f349db97cd180e0c8e98b84946017fa59f64ce3806e831bae09101ab668feb9a",
+      "semanticSha256": "eb000cc485c54007e8483b2f51dc6fd39d81db2bc156be61a128a06c139e06aa",
+      "referenceRows": 6
+    },
     "nab-indicator": {
       "adapterId": "nab_indicator",
       "adapterVersion": "1",

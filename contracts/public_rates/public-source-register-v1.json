@@ -4,6 +4,26 @@
   "publicOnly": true,
   "sources": [
     {
+      "sourceId": "banksyd-foreign-currency",
+      "url": "https://www.banksyd.com.au/foreign-currency-account",
+      "legalLender": "Bank of Sydney Limited",
+      "providerAliases": ["Bank of Sydney", "Bank of Sydney Limited"],
+      "officialDomains": ["www.banksyd.com.au"],
+      "allowedHosts": ["www.banksyd.com.au"],
+      "adapterId": "banksyd_foreign_currency",
+      "adapterVersion": "1",
+      "profileId": "banksyd-foreign-currency",
+      "sections": ["Savings"],
+      "dependencies": [],
+      "supportedPricingStructures": ["reference_only"],
+      "productBindings": [
+        {
+          "aliases": ["USD Foreign Currency Account"],
+          "referenceNamePrefixes": ["USD Foreign Currency Account"]
+        }
+      ]
+    },
+    {
       "sourceId": "nab-indicator",
       "url": "https://www.nab.com.au/content/dam/nabrwd/documents/rates-and-fees/loans/indicator-rates-for-home-lending.pdf",
       "legalLender": "National Australia Bank Limited",
