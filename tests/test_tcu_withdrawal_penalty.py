@@ -1,6 +1,7 @@
 """A retained TCU penalty notice and controls for genuine deposit offers."""
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,13 @@ def test_captured_penalty_is_evidence_only(tmp_path):
     db = tmp_path / "local-cdr.sqlite"
     rebuild_run_db(db, "2026-12-02", dataset)
     assert json.loads(latest_term_deposit_rows(db, "2026-12-02", {}))["rows"] == []
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT count(*) FROM bank_product_facts WHERE canonical_key LIKE 'rate.%'").fetchone()[0] == 0
+        assert con.execute(
+            "SELECT kind, mapping, value_type, value_text, value_number, source_value_json "
+            "FROM bank_product_facts WHERE source_path = 'depositRates[0].rate'"
+        ).fetchone() == ("condition", "preserved", "text", "0", None, '"0"')
+
 
     compiled = compile_record(record, provider_name="TCU", section="TD",
                               source_url=URL, source_sha256=HASH, checked_at=CHECKED)
@@ -106,6 +114,10 @@ def test_a_separate_offer_keeps_its_source_ordinal(tmp_path, updated_offer):
     assert offer["rate_index"] == 2
     assert offer["rate"] == record["depositRates"][1]["rate"]
     assert offer["public_rate_disposition"] == "absolute"
+    advertised, = [fact for fact in dataset["product_facts"] if fact["canonical_key"] == "rate.advertised"]
+    assert advertised["source_path"] == "depositRates[1].rate"
+    assert advertised["value_number"] == float(offer["rate"])
+
     programme, = compile_record(record, provider_name="TCU", section="TD", source_url=URL,
                                 source_sha256=sha, checked_at=CHECKED)["programmes"]
     assert programme["sourceBindings"] == [{"pointer": "/data/depositRates/1", "rateIndex": 2}]

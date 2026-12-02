@@ -329,9 +329,17 @@ def _leaf_facts(record: Mapping[str, Any], product_key: str) -> Iterator[Dict[st
             return
         parent = ancestors[-1][1] if ancestors else {}
         kind, canonical = _path_context(path)
-        value_type, typed, unit, mapping = _typed_value(
-            path, value, parent, ancestors, rate_divisors,
-        )
+        if path.startswith("depositRates[") and is_withdrawal_penalty_disclosure(record, parent):
+            # Keep the observed source fields discoverable without assigning the
+            # placeholder a comparable numeric rate or rate-type parameter.
+            kind = "condition"
+            if canonical.startswith("rate."):
+                canonical = f"source.{_slug(source_pattern(path))}"
+            value_type, typed, unit, mapping = "text", value, "text", "preserved"
+        else:
+            value_type, typed, unit, mapping = _typed_value(
+                path, value, parent, ancestors, rate_divisors,
+            )
         qualifiers = _qualifiers(path, ancestors)
         group_id = _group_id(product_key, path, parent)
         qualifiers["groupId"] = group_id
