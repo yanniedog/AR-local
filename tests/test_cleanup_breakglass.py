@@ -123,3 +123,23 @@ def test_audit_log_migrates_a_root_level_log_from_older_releases(tmp_path):
     lines = log.read_text(encoding="utf-8").splitlines()
     assert not legacy.exists()
     assert lines[0] == '{"phase": "older"}' and len(lines) == 4
+
+
+def test_unexpected_legacy_path_blocks_audit(tmp_path):
+    legacy = tmp_path / cc.AUDIT_LOG_NAME
+    legacy.mkdir()
+    with pytest.raises(ValueError, match="Unexpected legacy audit path"):
+        cc.write_audit_log(tmp_path, [], phase="planned")
+    assert legacy.is_dir() and not cc.audit_log_path(tmp_path).exists()
+
+
+def test_migration_retry_preserves_multichunk_prefix_once(tmp_path):
+    legacy = tmp_path / cc.AUDIT_LOG_NAME
+    old = b'{"phase":"old"}\n' * 20000
+    legacy.write_bytes(old)
+    log = cc.audit_log_path(tmp_path)
+    log.parent.mkdir()
+    log.write_bytes(old + b'{"phase":"next"}\n')
+    cc.write_audit_log(tmp_path, [], phase="planned")
+    assert not legacy.exists()
+    assert log.read_bytes().count(old) == 1

@@ -4,6 +4,7 @@ from pathlib import Path
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 GH_PR = re.compile(r"\bgh pr (view|comment|edit|list|checks|merge|diff|review|close)\b")
+REPO_FLAG = re.compile(r"(?<!\S)(?:--repo(?:=|\s+)\S|-R(?:=|\s*)\S)")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 
 
@@ -28,7 +29,7 @@ def job_offends(head: str, job: str) -> bool:
     lines = [line for line in job.splitlines() if GH_PR.search(line)]
     if not lines or "actions/checkout" in job or "GH_REPO:" in job or "GH_REPO:" in head:
         return False
-    return not all("--repo" in line or " -R " in line for line in lines)
+    return not all(REPO_FLAG.search(line) for line in lines)
 
 
 def offenders() -> list[str]:
@@ -64,3 +65,9 @@ jobs:
 """
     head, jobs = split_jobs(text)
     assert [name for name, job in jobs.items() if job_offends(head, job)] == ["bare"]
+
+
+def test_guard_recognizes_short_and_long_repository_options():
+    for flag in ("-R owner/name", "-Rowner/name", "-R=owner/name", "--repo=owner/name", "--repo owner/name"):
+        assert not job_offends("", f"      - run: gh pr view 1 {flag}")
+    assert job_offends("", "      - run: gh pr view 1 --repo-mode")

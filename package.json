@@ -15,7 +15,7 @@
     "pr:bot-feedback-audit": "node scripts/pr-bot-feedback-check.mjs --audit-merged --limit 20",
     "pr:bot-spreadsheet:sync": "node scripts/pr-bot-spreadsheet-sync.mjs",
     "pr:bot-matrix:commit": "node scripts/pr-bot-matrix-commit.mjs",
-    "pr:gate-logic:verify": "node scripts/verify-pr-gate-logic.mjs",
+    "pr:gate-logic:verify": "node scripts/verify-pr-gate-logic.mjs && node scripts/verify-pr-review-activity.mjs",
     "pr:bot-matrix-commit:verify": "node scripts/verify-pr-bot-matrix-commit.mjs",
     "pr:merge:verify": "node scripts/verify-pr-merge.mjs",
     "pr:automation:verify": "node --test scripts/pr-closeout-monitor.test.mjs && npm run pr:merge:verify && npm run pr:gate-logic:verify && npm run pr:bot-matrix-commit:verify && node scripts/verify-pr-check-history.mjs && node scripts/verify-advisory-review-policy.mjs && node scripts/verify-pr-wait-state.mjs && node scripts/verify-pr-product-ci.mjs && node scripts/verify-pr-required-gate.mjs && node scripts/verify-pr-merged-gate.mjs && node scripts/verify-branch-protection-policy.mjs && node scripts/verify-pi-watchdog-workflow.mjs",

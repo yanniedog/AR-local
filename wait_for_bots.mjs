@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readReviewActivity } from './scripts/lib/pr-review-activity.mjs';
 import { fetchRequiredCi } from './scripts/lib/pr-gates-lib.mjs';
 import { requiredCiWaitResult, applyReviewerPolicy, reviewWaitIgnoredChecks } from './scripts/lib/bot-wait-ci.mjs';
 /**
@@ -33,8 +34,6 @@ const MAX_WAIT_MIN = Number(process.env.BOT_WAIT_MAX_MIN || 28);
 // trivial bot messages and exclude them from the quiet-window calculation —
 // otherwise a chatty bot looping on "out of credits" notices holds the cap
 // timeout open until merge gets blocked.
-const COMMENTS_QUERY =
-  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){reactions(last:100){nodes{user{login}content createdAt}}comments(last:100){nodes{author{login}createdAt body reactions(last:100){nodes{user{login}content createdAt}}}}reviews(last:30){nodes{author{login}submittedAt body}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}createdAt body}}}}}}}';
 
 function sh(cmd) {
   try {
@@ -142,14 +141,10 @@ function isKnownBotLogin(login, knownSet) {
 }
 
 function fetchBotActivity(owner, name, prNumber) {
-  const r = gh(
-    ['api', 'graphql', '-f', `query=${COMMENTS_QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `num=${prNumber}`],
-    { json: true },
-  );
-  if (!r.ok) return { error: r.error, events: [] };
+  let pr;
+  try { pr = readReviewActivity(owner, name, prNumber); }
+  catch (error) { return { error: error.message, events: [] }; }
 
-  const pr = r.data?.data?.repository?.pullRequest;
-  if (!pr) return { error: 'GraphQL: pull request not found', events: [] };
 
   const events = [];
   const pushEvent = (login, at, body) => {
