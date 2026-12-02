@@ -11,7 +11,7 @@ value. Index `-1` means an absent field; a dictionary entry containing `null`
 remains an explicit null. Strings, including exact decimal tokens, remain strings.
 The decoder reconstructs independent row objects before existing normalization.
 
-Admission limits are 20 MiB JSON, 1,000,000 observations, 100,000 templates,
+Admission limits are 20 MiB JSON, 2,000,000 observations, 100,000 templates,
 300,000 scalar values and 64 template columns. Exceeding a limit fails explicitly;
 there is no truncation or fallback to the oversized legacy response. Invalid
 references, counts, dates, provenance counts and section bindings are rejected.

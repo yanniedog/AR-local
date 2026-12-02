@@ -22,7 +22,7 @@
       value !== null && !['string', 'boolean', 'number'].includes(typeof value)
       || typeof value === 'number' && !Number.isFinite(value))) invalid();
     if (!Array.isArray(templates) || templates.length > 100000 || !Array.isArray(observations)
-        || observations.length > 1000000 || !Number.isSafeInteger(count) || count !== observations.length) invalid();
+        || observations.length > 2000000 || !Number.isSafeInteger(count) || count !== observations.length) invalid();
     const validIndex = index => Number.isSafeInteger(index) && index >= -1 && index < values.length;
     const decodedTemplates = templates.map(template => {
       if (!Array.isArray(template) || template.length !== columns.length || !template.every(validIndex)) invalid();
