@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from ar_local_pi_runtime import data_root
+from cdr_atomic import atomic_write_bytes
 
 # Two-factor break-glass: this utility rmtree/unlink/DROP-TABLEs inside finalized
 # daily partition dirs (retired-sector artifacts), so --apply must never fire by
@@ -190,11 +191,13 @@ def _migrate_root_audit_log(data_root_path: Path, log_path: Path) -> None:
     if not log_path.exists():
         os.replace(legacy, log_path)
         return
-    staged = log_path.with_name(log_path.name + ".migrating")
-    staged.write_bytes(legacy.read_bytes() + log_path.read_bytes())
-    with staged.open("rb") as handle:
-        os.fsync(handle.fileno())
-    os.replace(staged, log_path)
+    if log_path.is_symlink():
+        raise ValueError("cannot migrate audit history to a symbolic link")
+    old_entries = legacy.read_bytes()
+    current_entries = log_path.read_bytes()
+    # A retry after replacement but before unlinking must preserve the prefix once.
+    if not current_entries.startswith(old_entries):
+        atomic_write_bytes(log_path, old_entries + current_entries)
     legacy.unlink()
 
 

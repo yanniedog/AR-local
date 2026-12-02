@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -103,6 +104,9 @@ def _write_record(
             if path.stat().st_dev != backup_device:
                 # These bytes are not on the backup mount, so they are not part of its
                 # create-once chain; remove them rather than leave a success-looking file.
+                if os.name == "nt":
+                    # atomic_create_json marks the newly created file read-only.
+                    path.chmod(0o600)
                 path.unlink(missing_ok=True)
                 raise ValueError(f"backup mount changed during rollback {label} write")
             if not mount_preflight(policy, mount_roots, perform_probe=False)["ok"]:
