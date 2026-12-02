@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import count
 import hashlib
 import json
@@ -10,13 +10,14 @@ import pytest
 import cdr_final_gap_ingest as gaps
 import cdr_ingest_lib as ingest
 import pi_evening_ingest as evening
+import pi_cdr_recovery as recovery
 from cdr_atomic import atomic_write_json, canonical_json_bytes
 from cdr_attempt_evidence_promotion import promote_attempt_evidence
 from cdr_clean_export import coverage_summary, parse_banks_run
 from cdr_finalization import finalize_observation
 from cdr_ingest_support import FetchResult, RegisterSnapshot, summarize_failures
 from cdr_observation_selection import captured_identities, selected_observation
-from cdr_recovery_queue import add_recovery_requests
+from cdr_recovery_queue import add_recovery_requests, request_key
 from cdr_same_day_reuse import prepare_same_day_reuse, seed_same_day_reuse, attach_same_day_reuse_status
 from tests import test_cdr_same_day_reuse as retained
 
@@ -102,20 +103,29 @@ def test_legacy_initial_journal_can_only_supply_proven_terminal_rows(tmp_path):
         gaps.original_failures(status)
 
 
-@pytest.mark.parametrize("recovered", [True, False])
-def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_path, monkeypatch, recovered):
+@pytest.mark.parametrize('recovered,other_gaps', [(True, False), (False, False), (True, True)])
+def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_path, monkeypatch, recovered, other_gaps):
     healthy, missing = retained._record(), retained._record("Defence Bank")
     date = retained.DATE
     original_status = retained._status
+    pages = retained._pages()
+    other_pid = next(product['productId'] for product in pages[0]['data']['products']
+                     if product['productId'] != missing['pid'])
 
     def morning_status(run, journal, records):
         status = original_status(run, journal, records)
         banks = run / "banks"
         failure = {"bank": missing["provider"], "product_id": missing["pid"],
                    "phase": "product_detail", "status": 503}
-        (banks / "failures.jsonl").write_bytes(canonical_json_bytes(failure))
+        failures = [failure]
+        if other_gaps:
+            failures.extend([dict(failure, product_id=other_pid),
+                             {'bank': healthy['provider'], 'phase': 'products_index', 'status': 503}])
+        (banks / "failures.jsonl").write_bytes(b''.join(canonical_json_bytes(row) for row in failures))
         status.update(summarize_failures(banks), index_diagnostics={})
-        status["provider_states"][1].update(state="partial", failure_records=1)
+        for row in status['provider_states']:
+            if failures_for_bank := status['by_provider'].get(row['brand_name']):
+                row.update(state='partial', failure_records=failures_for_bank)
         add_recovery_requests(status, banks, [])
         atomic_write_json(banks / "ingest-status.json", status)
         return status
@@ -129,8 +139,8 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
     fixture = json.loads((retained.FIXTURES / "cdr-september7" / "defence.json").read_bytes())
     seen = []
     contacted = set()
-    pages = retained._pages()
     indexes = count()
+    index_urls = [missing['brand']['endpoint_url'], *(page['links']['next'] for page in pages[:-1])]
 
     def fetch(url, *, attempt_context, attempt_journal, **_):
         phase = attempt_context["phase"]
@@ -138,6 +148,9 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
         contacted.add(attempt_context["provider"])
         if phase != "products_index":
             assert attempt_context["product_id"] == missing["pid"]
+            assert url == fixture['product_detail']['url']
+        else:
+            assert url == index_urls[attempt_context['page'] - 1]
         seen.append(phase)
         ok = recovered or phase == "products_index"
         response = pages[next(indexes)] if phase == "products_index" else fixture[phase]["body"]
@@ -151,7 +164,12 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
     monkeypatch.setattr(gaps, "collect_register_snapshot", lambda **_: RegisterSnapshot(
         True, True, [{"ok": True, "sha256": "a" * 64}], [healthy["brand"], missing["brand"]], 2))
     monkeypatch.setattr(ingest, "fetch_cdr_json", fetch)
-    gaps.collect(run, state, date, primary["generation_id"])
+    selected = selected_observation(state, date)
+    request = next(row for row in gaps.requests_for(selected) if row['provider_dir'] == missing['provider'])
+    reservation = recovery._reserve(state / 'cdr-recovery-v1' / date, date, primary['generation_id'],
+        'capture', EveningDatetime.now(evening.HOBART), final_gap_event_digest=selected['event']['event_digest'],
+        proofs=[{'ok': True, 'request_key': request_key(request)}])
+    gaps.collect(run, state, date, primary['generation_id'], reservation['reservation_id'])
     assert seen == ["products_index"] * len(pages) + ["product_detail"]
     retained.reuse.reconcile_same_day_reuse(run)
     attach_same_day_reuse_status(run)
@@ -170,7 +188,11 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
                                  observation_date=date, result=result, parent_generation_id=primary["generation_id"])
     selected = selected_observation(state, date)
     assert selected["contract"]["generation_id"] == (final if recovered else primary)["generation_id"]
-    assert selected["status"]["total"] == (0 if recovered else 1)
+    assert selected["status"]["total"] == (0 if recovered else 1) + (2 if other_gaps else 0)
+    if other_gaps:
+        unresolved = selected['status']['unresolved_requests']
+        assert {(row['provider_dir'], row['product_id']) for row in unresolved} == {
+            (missing['provider'], other_pid), (healthy['provider'], '')}
     expected = [healthy, missing] if recovered else [healthy]
     assert captured_identities(selected) == {(row["provider"], row["pid"]) for row in expected}
     assert retained._bytes(primary_export) == before
@@ -187,6 +209,50 @@ def test_empty_evening_contact_set_preserves_empty_holder_coverage(tmp_path):
     parsed = parse_banks_run(run)
     assert parsed['holder_attempts'] == []
     assert coverage_summary(parsed, retained.DATE)['providers_attempted'] == 1
+
+
+def test_evening_capture_reservation_excludes_negative_and_cooling_requests(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    import pi_daily_watchdog as watchdog
+    from tests.test_pi_same_day_recovery import DATE, NOW, PROVIDER, stage
+
+    state, observation = stage(monkeypatch, tmp_path)
+    observation['pointer'] = {'marker_path': DATE + '.done.json'}
+    rows = observation['status']['unresolved_requests']
+    rows[0]['provider_uid'] = PROVIDER['provider_uid']
+    rows.append(dict(rows[0], product_id='p2', url=PROVIDER['endpoint_url'] + '/p2'))
+    cooling = retained._record('Defence Bank')
+    observation['status']['provider_states'].append(cooling['state'])
+    rows.append(dict(rows[0], provider_uid=cooling['state']['provider_uid'], provider_dir=cooling['provider'],
+                     product_id=cooling['pid'], url=cooling['url']))
+    recovery._reserve(state / 'cdr-recovery-v1' / DATE, DATE, 'g1', 'probe', NOW - timedelta(minutes=2),
+                      provider_dir=cooling['provider'], request_key=request_key(rows[-1]))
+    monkeypatch.setattr(recovery, 'probe_request', lambda url, *, product_id, **kwargs:
+        {'ok': product_id == 'p1', 'body_sha256': 'a' * 64})
+    process = Mock()
+    monkeypatch.setattr(watchdog, 'run_ingest_process_group', process)
+
+    def launch(day, timeout, generation, reservation_id):
+        scope, excluded = gaps.approved_targets(state, day, observation, observation, reservation_id)
+        assert scope == {'Provider': ['p1']}
+        assert excluded == {'Provider': {'p2'}, cooling['provider']: {cooling['pid']}}
+        watchdog.run_daily_ingest(day, False, resume_same_day=True, timeout_seconds=timeout,
+            expected_generation=generation, final_gaps=True, final_gap_reservation=reservation_id)
+        command = process.call_args.args[0]
+        assert command[command.index('--final-gap-reservation') + 1] == reservation_id
+        assert command[command.index('--final-gap-generation') + 1] == generation
+        changed = dict(observation, event={'event_digest': 'changed'})
+        with pytest.raises(ValueError, match='selected source'):
+            gaps.approved_targets(state, day, changed, observation, reservation_id)
+
+    result = recovery.run_same_day_recovery(tmp_path, now_utc=NOW, dry_run=False, launch=launch,
+                                            daily_pass=True, final_gaps=True)
+    assert result['status'] == 'capture_finished'
+    process.assert_called_once()
+    command = process.call_args.args[0]
+    reservation_id = command[command.index('--final-gap-reservation') + 1]
+    with pytest.raises(ValueError, match='already finished'):
+        gaps.approved_targets(state, DATE, observation, observation, reservation_id)
 
 
 @pytest.mark.parametrize("has_primary", [True, False])

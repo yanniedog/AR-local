@@ -26,7 +26,8 @@ from zoneinfo import ZoneInfo
 
 from ar_local_pi_runtime import data_state_root
 from ar_local_ingest_schedule import maintenance_closes_at, maintenance_window_open, MAINTENANCE_WINDOW_LABEL
-from cdr_atomic import atomic_write_json, canonical_json_bytes
+from cdr_atomic import atomic_write_json
+from cdr_recovery_queue import request_key as _request_key
 from cdr_observation_selection import captured_identities, provider_directories, selected_observation
 from cdr_recovery_legacy import legacy_recovery_requests, terminal_index_failure
 from cdr_reuse_identity import captured_provider_directories
@@ -254,11 +255,6 @@ def _finish(root: Path, reservation: dict, report: dict) -> None:
         "schema_version": 1, "reservation_id": reservation["reservation_id"],
         "finished_at": datetime.now(timezone.utc).isoformat(), **report,
     }, create_once=True)
-
-
-def _request_key(request: dict) -> str:
-    return hashlib.sha256(canonical_json_bytes({key: request.get(key) for key in
-        ("provider_dir", "phase", "product_id", "url")})).hexdigest()
 
 
 def _legacy_requests(observation: dict, providers: dict) -> list[dict]:
@@ -548,11 +544,15 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
     if timeout < 60:
         return {"status": "insufficient_service_budget", "capture_attempted": False, **health}
     reservation = _reserve(root, run_date, observation["contract"]["generation_id"],
-                           "capture", current, timeout_seconds=timeout, proofs=positive)
+                           "capture", current, timeout_seconds=timeout, proofs=positive,
+                           **({'final_gap_event_digest': observation['event']['event_digest']} if final_gaps else {}))
     history.append(reservation)
     report = {**health, "status": "capture_finished", "capture_attempted": True, "probes": reports}
     try:
-        launch(run_date, timeout, observation["contract"]["generation_id"])
+        if final_gaps:
+            launch(run_date, timeout, reservation['generation_id'], reservation['reservation_id'])
+        else:
+            launch(run_date, timeout, reservation['generation_id'])
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         report.update(status="capture_failed", failure_category=type(error).__name__)
     _finish(root, reservation, report)
@@ -566,7 +566,7 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
 
 
 def run_same_day_recovery(repo_root: Path, *, now_utc: datetime, dry_run: bool,
-                          launch: Callable[[str, float, str], None], daily_pass: bool = False,
+                          launch: Callable, daily_pass: bool = False,
                           execution_deadline: float | None = None, final_gaps: bool = False) -> dict:
     """One watchdog tick. Dry runs perform no probes, reservations, or captures."""
     if not recovery_window(now_utc):

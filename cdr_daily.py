@@ -629,7 +629,7 @@ def run_once(args: argparse.Namespace) -> int:
             from cdr_final_gap_ingest import collect
             if reuse_plan is None:
                 raise ValueError("final gap capture requires seeded same-day recovery")
-            collect(out_dir / date, state_dir, date, args.final_gap_generation)
+            collect(out_dir / date, state_dir, date, args.final_gap_generation, args.final_gap_reservation)
         else:
             run_ingest(script_dir, out_dir, date, extra_args)
 
@@ -887,7 +887,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.set_defaults(clean_ram_stage=True)
     parser.add_argument("--final-gap-generation", help="Limit a seeded revision to remaining primary gaps")
+    parser.add_argument('--final-gap-reservation', help='Capture reservation containing the positive probe identities')
     args, extra = parser.parse_known_args(argv)
+    if bool(args.final_gap_generation) != bool(args.final_gap_reservation):
+        parser.error('final gap capture requires both a generation and a reservation')
     if args.final_gap_generation and not args.resume_same_day:
         parser.error("--final-gap-generation requires --resume-same-day")
     args.ingest_arg = extra

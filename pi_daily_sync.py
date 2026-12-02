@@ -675,12 +675,15 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("--publication-source-key", help="Bind a watchdog retry to its admitted queued observation.")
     parser.add_argument("--final-gap-generation", help="Capture only outstanding gaps from today's primary")
+    parser.add_argument('--final-gap-reservation', help='Capture reservation containing the positive probe identities')
     args = parser.parse_args(argv)
     if args.publication_source_key and (
         not args.publish_existing_payload or len(args.publication_source_key) != 64
         or any(c not in "0123456789abcdef" for c in args.publication_source_key)
     ):
         parser.error("--publication-source-key requires a SHA-256 and --publish-existing-payload")
+    if bool(args.final_gap_generation) != bool(args.final_gap_reservation):
+        parser.error('final gap capture requires both a generation and a reservation')
     if args.final_gap_generation and not args.resume_same_day:
         parser.error("--final-gap-generation requires --resume-same-day")
     if args.resume_same_day and not args.force:
@@ -778,7 +781,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             force_args = ["--force"] if args.force else []
             resume_args = ["--resume-same-day"] if getattr(args, "resume_same_day", False) else []
             if args.final_gap_generation:
-                resume_args.extend(["--final-gap-generation", args.final_gap_generation])
+                resume_args.extend(["--final-gap-generation", args.final_gap_generation,
+                                    "--final-gap-reservation", args.final_gap_reservation])
             date_args = ["--date", args.date] if args.date else []
             run_date = args.date or datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat()
             ingest_started_at = utc_now()

@@ -60,14 +60,15 @@ def worker(root, day, now):
     midnight = (now.astimezone(HOBART) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     deadline = time.monotonic() + min(RUNTIME - 60, (midnight - now).total_seconds() - 90)
 
-    def capture(date, timeout, generation):
+    def capture(date, timeout, generation, reservation_id):
         if date != day:
             raise ValueError("evening capture date changed")
         archive = configure_local_archive(day)
-        atomic_write_json(root / "capture.json", {"generation": generation, "archive_root": str(archive)},
+        atomic_write_json(root / "capture.json", {"generation": generation, "archive_root": str(archive),
+                                                  "reservation_id": reservation_id},
                           create_once=True)
         run_daily_ingest(day, False, resume_same_day=True, final_gaps=True,
-                         expected_generation=generation, timeout_seconds=timeout)
+                         expected_generation=generation, timeout_seconds=timeout, final_gap_reservation=reservation_id)
 
     result = run_same_day_recovery(REPO_ROOT, now_utc=now, dry_run=False, launch=capture,
                                    daily_pass=True, execution_deadline=deadline, final_gaps=True)

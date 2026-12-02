@@ -19,6 +19,7 @@ from cdr_compatibility import (
     HolderVersionCache, ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
     compact_failure_evidence,
 )
+from cdr_partial_index import provider_index_diagnostics as _provider_index_diagnostics
 from cdr_ingest_resume import existing_product_leaves, usable_cached_detail
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError, sanitize_url
 from cdr_ingest_support import (
@@ -314,6 +315,7 @@ def ingest_brand(
     attempt_journal: Optional[RawAttemptJournal] = None,
     deadline: Optional[float] = None,
     allowed_product_ids: Optional[Set[str]] = None,
+    excluded_product_ids: Optional[Set[str]] = None,
 ) -> None:
     """Ingest one banking holder.
 
@@ -485,7 +487,8 @@ def ingest_brand(
                         "failure_category": "invalid_response", "retryable": False,
                     }, lock=failure_lock)
                 continue
-            if allowed_product_ids is not None and pid not in allowed_product_ids:
+            if ((allowed_product_ids is not None and pid not in allowed_product_ids)
+                    or (excluded_product_ids and pid in excluded_product_ids)):
                 continue
             if pid in resume_conflicts:
                 append_failure(date_root, {
@@ -659,22 +662,6 @@ def ingest_brand(
 
 
 # ─── CLI ──────────────────────────────────────────────────────────────────────
-
-def _provider_index_diagnostics(banks_root: Path, bank_work: list) -> Dict[str, Any]:
-    diagnostics = {}
-    for _, provider in bank_work:
-        path = banks_root / "_holders" / provider / "_products-index" / "diagnostics.json"
-        try:
-            if path.stat().st_size > 4096:
-                raise ValueError("index diagnostics exceed the bounded metadata size")
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("schema_version") != 1:
-                raise ValueError("index diagnostics are invalid")
-            diagnostics[provider] = data
-        except (OSError, ValueError):
-            diagnostics[provider] = {"available": False}
-    return diagnostics
-
 
 def _persist_ingest_status(
     *,
