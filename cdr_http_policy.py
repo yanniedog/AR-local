@@ -40,6 +40,7 @@ class HttpPolicy:
 
 
 DEFAULT_HTTP_POLICY = HttpPolicy()
+DNS_TEMPORARY_FAILURE = "dns_temporary_failure"
 
 
 class HttpPolicyError(RuntimeError):
@@ -220,7 +221,13 @@ def resolve_public_https_url(
     try:
         answers = resolver(canonical.host, canonical.port, 0, socket.SOCK_STREAM)
     except (OSError, UnicodeError) as error:
-        raise HttpPolicyError("dns_resolution_failed", "Public DNS resolution failed", status=599) from error
+        code, message = "dns_resolution_failed", "Public DNS resolution failed"
+        if isinstance(error, socket.gaierror):
+            if error.errno == socket.EAI_AGAIN:
+                code, message = DNS_TEMPORARY_FAILURE, "Public DNS resolution temporarily failed"
+            elif error.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)):
+                code, message = "dns_name_unavailable", "Public DNS did not resolve the hostname to an address"
+        raise HttpPolicyError(code, message, status=599) from error
     addresses: set[str] = set()
     for answer in answers:
         try:

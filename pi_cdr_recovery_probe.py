@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 from cdr_compatibility import classify_fetch_failure, parse_supported_versions, response_shape_error
 from cdr_http_policy import (
-    DEFAULT_HTTP_POLICY, HttpPolicyError, canonical_https_url, pagination_next_url,
+    DEFAULT_HTTP_POLICY, DNS_TEMPORARY_FAILURE, HttpPolicyError, canonical_https_url, pagination_next_url,
     request_https, sanitize_url,
 )
 from cdr_ingest_support import (
@@ -25,6 +25,7 @@ PROBE_HTTP_POLICY = replace(
     max_compressed_bytes=2 * 1024 * 1024, max_inflated_bytes=2 * 1024 * 1024,
     max_body_bytes=2 * 1024 * 1024,
 )
+PROBE_DNS_RETRY_DELAY_SECONDS = 0.25
 
 
 def probe_request(url: str, *, phase: str, product_id: str = "", deadline: float,
@@ -35,7 +36,7 @@ def probe_request(url: str, *, phase: str, product_id: str = "", deadline: float
     stop = min(deadline, time.monotonic() + PROBE_HTTP_POLICY.max_logical_fetch_seconds)
     attempts = []
     attempted_versions = set()
-    while versions and len(attempts) < 2 and time.monotonic() < stop:
+    while versions and len(attempts) < PROBE_HTTP_POLICY.max_total_attempts and time.monotonic() < stop:
         version = versions.pop(0)
         if version in attempted_versions:
             continue
@@ -81,7 +82,13 @@ def probe_request(url: str, *, phase: str, product_id: str = "", deadline: float
         except HttpPolicyError as error:
             attempts.append({"status": error.status, "version": version,
                              "failure_category": error.code, "valid": False})
-            break
+            if (error.code != DNS_TEMPORARY_FAILURE or len(attempts) >= PROBE_HTTP_POLICY.max_total_attempts
+                    or time.monotonic() + PROBE_DNS_RETRY_DELAY_SECONDS >= stop):
+                break
+            # A DNS failure precedes HTTP and tells us nothing about CDR version support.
+            time.sleep(PROBE_DNS_RETRY_DELAY_SECONDS)
+            attempted_versions.remove(version)
+            versions.insert(0, version)
     return {"ok": False, "url": sanitize_url(url), "attempts": attempts,
             "complete_capture": False}
 

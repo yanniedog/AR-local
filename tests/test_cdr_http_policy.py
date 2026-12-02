@@ -279,3 +279,23 @@ def test_dns_resolution_is_bounded_by_the_request_deadline():
         )
     assert caught.value.code == "deadline_exceeded"
     assert time.monotonic() - started < 0.25
+
+
+@pytest.mark.parametrize("resolver_error, code", [
+    (socket.gaierror(socket.EAI_AGAIN, "native resolver message"), "dns_temporary_failure"),
+    (socket.gaierror(socket.EAI_NONAME, "native resolver message"), "dns_name_unavailable"),
+    (socket.gaierror(getattr(socket, "EAI_NODATA", socket.EAI_NONAME), "native resolver message"),
+     "dns_name_unavailable"),
+    (OSError("native resolver message"), "dns_resolution_failed"),
+])
+def test_dns_records_a_stable_reason_before_connecting(resolver_error, code):
+    def fail_resolution(*_args):
+        raise resolver_error
+
+    with pytest.raises(HttpPolicyError) as caught:
+        request_https(
+            "https://holder.example/products", {}, timeout=5, resolver=fail_resolution,
+            exchange=lambda *_args: pytest.fail("failed DNS must block the exchange"),
+        )
+    assert (caught.value.status, caught.value.code) == (599, code)
+    assert "native resolver message" not in caught.value.public_message
