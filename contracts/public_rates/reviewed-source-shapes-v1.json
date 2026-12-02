@@ -74,6 +74,70 @@
       "sha256": "e2f9e9495ededf289e43fa43996581dac7192a79f24019091790a339da8d7ed8",
       "semanticSha256": "7c3523b6e63e2e2bc9cc06fe193946111f2acee0080bfe50336128616fb8969c",
       "referenceRows": 14
+    },
+    "boc-owner-mortgage-index": {
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "fixture": "boc-rate-index-20261203.html",
+      "sha256": "afa26df56597febc70dca00f1717c1548f2a0a5037a633c158b1ae8d66c4ae8a",
+      "semanticSha256": "dd14e820ed3970c1e2d9d8d2ae1ce230020ad61b4bf22e1c8fd6ef79fcbd2671",
+      "referenceRows": 0
+    },
+    "boc-owner-mortgage": {
+      "adapterId": "boc_mortgage",
+      "adapterVersion": "1",
+      "fixture": "boc-owner-mortgage-20261203.html",
+      "sha256": "b77e44a057642c0083b2b3299ce03883e6e22826576661ceb1d48ea192e6c458",
+      "semanticSha256": "e8756b4be0bcd911eedaef932d4da5a66e683916d6098498c40932a75824676d",
+      "referenceRows": 32
+    },
+    "boc-investment-mortgage-index": {
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "fixture": "boc-rate-index-20261203.html",
+      "sha256": "afa26df56597febc70dca00f1717c1548f2a0a5037a633c158b1ae8d66c4ae8a",
+      "semanticSha256": "979c1e1e51a6e202f3bb7295244de7564419ef1b567ae8c43ec419b1642fdaf8",
+      "referenceRows": 0
+    },
+    "boc-investment-mortgage": {
+      "adapterId": "boc_mortgage",
+      "adapterVersion": "1",
+      "fixture": "boc-investment-mortgage-20261203.html",
+      "sha256": "e03d675f78f3c2e3ff52eed4e92cd5bb8ae08e5ca1960c94208030df83c92763",
+      "semanticSha256": "be5a5027c842a4aa58ea6fbea6c704584089fd3a2f319d177d7ef4ccf1677fa4",
+      "referenceRows": 32
+    },
+    "boc-savings-index": {
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "fixture": "boc-rate-index-20261203.html",
+      "sha256": "afa26df56597febc70dca00f1717c1548f2a0a5037a633c158b1ae8d66c4ae8a",
+      "semanticSha256": "d8aec4098c9bfb55eb49e1e5baf707c67cecd3e6e923cd8dbaaa1db389a7644e",
+      "referenceRows": 0
+    },
+    "boc-savings": {
+      "adapterId": "boc_deposit",
+      "adapterVersion": "1",
+      "fixture": "boc-individual-deposit-20261203.html",
+      "sha256": "8b2df3385dde70135c5355a25c623bd5c4a42d2b00e5dc608dc3f8657b080559",
+      "semanticSha256": "aa992b5cad1846f6099a7458a331fc58878c251d7adef0df34bbcb6587048bf3",
+      "referenceRows": 13
+    },
+    "boc-term-deposits-index": {
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "fixture": "boc-rate-index-20261203.html",
+      "sha256": "afa26df56597febc70dca00f1717c1548f2a0a5037a633c158b1ae8d66c4ae8a",
+      "semanticSha256": "d8aec4098c9bfb55eb49e1e5baf707c67cecd3e6e923cd8dbaaa1db389a7644e",
+      "referenceRows": 0
+    },
+    "boc-term-deposits": {
+      "adapterId": "boc_deposit",
+      "adapterVersion": "1",
+      "fixture": "boc-individual-deposit-20261203.html",
+      "sha256": "8b2df3385dde70135c5355a25c623bd5c4a42d2b00e5dc608dc3f8657b080559",
+      "semanticSha256": "aa992b5cad1846f6099a7458a331fc58878c251d7adef0df34bbcb6587048bf3",
+      "referenceRows": 100
     }
   }
 }
