@@ -10,6 +10,7 @@ import cdr_ingest_lib as ingest
 import pi_evening_ingest as evening
 from cdr_atomic import atomic_write_json, canonical_json_bytes
 from cdr_attempt_evidence_promotion import promote_attempt_evidence
+from cdr_clean_export import coverage_summary, parse_banks_run
 from cdr_finalization import finalize_observation
 from cdr_ingest_support import FetchResult, RegisterSnapshot, summarize_failures
 from cdr_observation_selection import captured_identities, selected_observation
@@ -72,12 +73,14 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
     seed_same_day_reuse(prepare_same_day_reuse(state, date), run)
     fixture = json.loads((retained.FIXTURES / "cdr-september7" / "defence.json").read_bytes())
     seen = []
+    contacted = set()
     pages = retained._pages()
     indexes = count()
 
     def fetch(url, *, attempt_context, attempt_journal, **_):
         phase = attempt_context["phase"]
         assert attempt_context["provider"] == missing["provider"]
+        contacted.add(attempt_context["provider"])
         if phase != "products_index":
             assert attempt_context["product_id"] == missing["pid"]
         seen.append(phase)
@@ -97,6 +100,14 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
     assert seen == ["products_index"] * len(pages) + ["product_detail"]
     retained.reuse.reconcile_same_day_reuse(run)
     attach_same_day_reuse_status(run)
+    status = json.loads((run / 'banks' / 'ingest-status.json').read_bytes())
+    final_pass = status['same_day_reuse']['final_gap_pass']
+    assert final_pass['providers_attempted'] == len(contacted) == 1
+    assert final_pass['providers_contacted'] == sorted(contacted)
+    banks = parse_banks_run(run)
+    assert banks['holder_attempts'] == sorted(contacted)
+    assert banks['same_day_attempts']['retained_holders'] == [healthy['provider']]
+    assert coverage_summary(banks, date)['providers_attempted'] == status['providers_attempted'] == 2
     target = primary_export.parent / "_revisions" / "evening" / "_exports"
     result = retained._export(run, target)
     promote_attempt_evidence(run, target)
@@ -109,6 +120,18 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
     assert captured_identities(selected) == {(row["provider"], row["pid"]) for row in expected}
     assert retained._bytes(primary_export) == before
     assert gaps.primary_observation(state, date, selected)["contract"]["generation_id"] == primary["generation_id"]
+
+
+def test_empty_evening_contact_set_preserves_empty_holder_coverage(tmp_path):
+    run = tmp_path / retained.DATE
+    banks_root = run / 'banks'
+    (banks_root / '_holders' / 'Empty Bank').mkdir(parents=True)
+    status = {'provider_states': [{'provider_dir': 'Empty Bank', 'state': 'complete'}],
+              'same_day_reuse': {'final_gap_pass': {'providers_contacted': [], 'providers_attempted': 0}}}
+    atomic_write_json(banks_root / 'ingest-status.json', status)
+    parsed = parse_banks_run(run)
+    assert parsed['holder_attempts'] == []
+    assert coverage_summary(parsed, retained.DATE)['providers_attempted'] == 1
 
 
 @pytest.mark.parametrize("has_primary", [True, False])

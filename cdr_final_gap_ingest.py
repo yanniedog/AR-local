@@ -17,7 +17,7 @@ from cdr_observation_selection import (
 from cdr_population_recovery import population_recovery_requests
 from cdr_raw_attempt_journal import RawAttemptJournal, new_session_id
 from cdr_reuse_identity import captured_provider_directories
-from cdr_same_day_reuse import MANIFEST_PATH
+from cdr_same_day_reuse import MANIFEST_PATH, _journal_events
 
 
 def primary_observation(state, day, selected):
@@ -152,19 +152,17 @@ def collect(run_root: Path, state: Path, day: str, generation: str):
     snapshot, work = verified_register(journal, previous)
     log = banks / "failures.jsonl"
     _write_failures(log, failures)
-    contacted = []
     for brand, name in work:
         holder = banks / "_holders" / name
         holder.mkdir(parents=True, exist_ok=True)
         atomic_write_json(holder / "_register-brand.json", brand)
-        if name not in scope or brand.get("prd_availability") == "UNAVAILABLE":
+        if name not in scope or brand.get("prd_availability") == "UNAVAILABLE" or time.monotonic() >= deadline:
             continue
         ids = scope[name]
         ingest_brand(brand, date_root=banks, resume=True, sleep_ms=40, timeout=12,
                      max_retries=1, max_pages=None, max_products=None, fetch_unknown_detail=True,
                      bank_dir_name=name, detail_workers=2, log=print, attempt_journal=journal,
                      allowed_product_ids=None if ids is None else set(ids), deadline=deadline)
-        contacted.append(name)
         # Only a positively captured detail or a complete index can retire a
         # recorded failure. Unrelated failures survive with their original fields.
         failures = reconcile_failures(banks, failures, _read_failures(log), name)
@@ -173,13 +171,20 @@ def collect(run_root: Path, state: Path, day: str, generation: str):
         raise ValueError("evening capture crossed local midnight")
     status = _persist_ingest_status(banks_root=banks, run_root=run_root, snapshot=snapshot,
                                    bank_work=work, attempt_journal=journal)
+    # Status persistence has verified the completed journal. A holder can run
+    # out of time before its first HTTP attempt, even after passing the scope check.
+    contacted = {event["context"]["provider"] for event in _journal_events(journal)
+                 if event["context"].get("provider")}
+    if not contacted.issubset(scope):
+        raise ValueError("evening journal contains an out-of-scope provider")
     for row in status["provider_states"]:
         name = row["provider_dir"]
         if name not in contacted:
             row["same_day_source_generation"] = generation
             status["index_diagnostics"][name] = parent["index_diagnostics"].get(name, {"available": False})
     manifest["final_gap_pass"] = {"primary_generation": primary["contract"]["generation_id"],
-                                  "targets": scope, "providers_contacted": contacted}
+                                  "targets": scope, "providers_contacted": sorted(contacted),
+                                  "providers_attempted": len(contacted)}
     # Additive recovery: all original products retain their verified body and
     # timestamp. A changed evening list cannot authorize withdrawals in this pass.
     # The common reconciler rechecks every seed and the fresh journal before finalization.

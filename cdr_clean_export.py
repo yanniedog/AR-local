@@ -219,6 +219,9 @@ def coverage_summary(banks: Mapping[str, Any], run_date: str) -> Dict[str, Any]:
     attempted = {
         text(provider) for provider in banks.get("holder_attempts", []) if text(provider)
     } | observed | failed
+    # The revision describes the cumulative observation, including retained
+    # holders whose successful empty result produced neither rows nor failures.
+    attempted.update((banks.get("same_day_attempts") or {}).get("retained_holders", []))
     # A resumed capture may retain earlier raw details/failures. Those bytes
     # remain useful evidence, but do not turn register-proven absence into a
     # fresh request or success for this unavailable provider.
@@ -514,6 +517,16 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
         dataset['prd_unavailable'] = [
             {key: row[key] for key in ('provider_uid', 'provider_dir', 'brand_name', 'population_known', 'prd_availability')}
             for row in unavailable]
+        final_pass = (status.get('same_day_reuse') or {}).get('final_gap_pass')
+        if final_pass is not None:
+            contacts = final_pass['providers_contacted']
+            eligible = set(dataset['holder_attempts'])
+            if (not isinstance(contacts, list) or not all(isinstance(name, str) for name in contacts)
+                    or len(set(contacts)) != len(contacts) or not eligible.issuperset(contacts)
+                    or final_pass.get('providers_attempted', len(contacts)) != len(contacts)):
+                raise ValueError('inconsistent final gap pass provider attempts')
+            dataset['same_day_attempts'] = {'retained_holders': sorted(eligible.difference(contacts))}
+            dataset['holder_attempts'] = sorted(contacts)
     for path in sorted(banks_root.rglob("product-detail.json")):
         source = path.read_bytes()
         rec = inner_record(json.loads(source))
