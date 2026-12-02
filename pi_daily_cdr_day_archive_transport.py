@@ -290,8 +290,6 @@ class DayArchiveRclone:
 
     def ensure_folder(self) -> None:
         """Create the dedicated subdirectory if missing (mkdir idempotent)."""
-        self.guard()
-        env = self._env()
         args = [
             self.executable,
             "--config",
@@ -301,14 +299,11 @@ class DayArchiveRclone:
             "--",
             self.remote,
         ]
-        completed = subprocess.run(args, capture_output=True, text=True, env=env, check=False)
-        if completed.returncode not in (0,):
-            # rclone mkdir is idempotent; treat already-exists as success when stderr is empty-ish
-            stderr = (completed.stderr or "").lower()
-            if "already" not in stderr and completed.returncode != 0:
-                raise DayArchiveTransportError(
-                    f"failed to ensure Drive folder {self.remote}: exit {completed.returncode}"
-                )
+        completed = _run_guarded_rclone(args, self._env(), self.guard)
+        if completed.returncode and b"already" not in completed.stderr.lower():
+            raise DayArchiveTransportError(
+                f"failed to ensure Drive folder {self.remote}: exit {completed.returncode}"
+            )
 
     def upload(self, relative: str, source: Path) -> None:
         self._copyto("upload", relative, source)
@@ -319,8 +314,6 @@ class DayArchiveRclone:
         return self._copyto("download", relative, destination, missing=True)
 
     def remote_exists(self, relative: str) -> bool:
-        self.guard()
-        env = self._env()
         args = [
             self.executable,
             "--config",
@@ -330,7 +323,7 @@ class DayArchiveRclone:
             "--",
             self.path(relative),
         ]
-        completed = subprocess.run(args, capture_output=True, text=True, env=env, check=False)
+        completed = _run_guarded_rclone(args, self._env(), self.guard)
         if completed.returncode in (3, 4):
             return False
         if completed.returncode != 0:
@@ -359,7 +352,6 @@ class DayArchiveRclone:
         if direction == "download" and local.exists():
             raise ValueError("new local download required")
         source, destination = (str(local), remote) if direction == "upload" else (remote, str(local))
-        self.guard()
         args = [
             self.executable,
             "--config",
@@ -387,28 +379,40 @@ class DayArchiveRclone:
             source,
             destination,
         ]
-        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-            child = subprocess.Popen(args, stdout=out, stderr=err, env=self._env())
-            try:
-                while child.poll() is None:
-                    self.guard()
-                    if out.tell() + err.tell() > 256 * 1024:
-                        raise DayArchiveTransportError("transport diagnostic size limit exceeded")
-                    time.sleep(0.1)
-                self.guard()
-                if missing and child.returncode in (3, 4):
-                    return False
-                if child.returncode:
-                    raise DayArchiveTransportError(f"day-archive transport failed: exit {child.returncode}")
-                return True
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                    try:
-                        child.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        child.kill()
-                        child.wait(timeout=10)
+        completed = _run_guarded_rclone(args, self._env(), self.guard)
+        if missing and completed.returncode in (3, 4):
+            return False
+        if completed.returncode:
+            raise DayArchiveTransportError(f"day-archive transport failed: exit {completed.returncode}")
+        return True
+
+
+def _run_guarded_rclone(args, env, guard) -> subprocess.CompletedProcess:
+    diagnostic_limit = 256 * 1024
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        guard()
+        child = subprocess.Popen(args, stdout=out, stderr=err, env=env)
+        try:
+            while True:
+                result = child.poll()
+                guard()
+                if out.tell() + err.tell() > diagnostic_limit:
+                    raise DayArchiveTransportError("transport diagnostic size limit exceeded")
+                if result is not None:
+                    out.seek(0)
+                    err.seek(0)
+                    return subprocess.CompletedProcess(
+                        args, result, out.read(diagnostic_limit), err.read(diagnostic_limit),
+                    )
+                time.sleep(0.1)
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=10)
 
 
 def PureName(relative: str) -> str:

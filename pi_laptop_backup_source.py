@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import unicodedata
 import urllib.request
 from contextlib import closing
 from datetime import date, datetime, time, timedelta
@@ -385,6 +386,30 @@ def production_preflight(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def portable_path_identity(relative: str) -> str:
+    return unicodedata.normalize("NFC", relative).casefold()
+
+
+def create_recovery_path_index(db):
+    db.execute("CREATE TABLE recovery_paths (scope TEXT, path TEXT, is_file INTEGER NOT NULL, PRIMARY KEY(scope,path))")
+
+
+def register_recovery_path(db, scope, relative):
+    folded = portable_path_identity(relative)
+    parts = folded.split("/")
+    for index in range(1, len(parts)):
+        ancestor = "/".join(parts[:index])
+        db.execute("INSERT OR IGNORE INTO recovery_paths VALUES(?,?,0)", (scope, ancestor))
+        if db.execute("SELECT is_file FROM recovery_paths WHERE scope=? AND path=?",
+                      (scope, ancestor)).fetchone() == (1,):
+            raise ValueError("file and descendant recovery paths collide")
+    try:
+        db.execute("INSERT INTO recovery_paths VALUES(?,?,1)", (scope, folded))
+    except sqlite3.IntegrityError as error:
+        raise ValueError("duplicate, normalized, or ancestor recovery path collision") from error
+    return folded
+
+
 def validate_archive_path(relative: str, seen: dict[str, str]) -> None:
     path = PurePosixPath(relative)
     if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
@@ -394,7 +419,7 @@ def validate_archive_path(relative: str, seen: dict[str, str]) -> None:
             raise ValueError(f"path is invalid on Windows: {relative}")
         if part.endswith((" ", ".")) or part.split(".", 1)[0].upper() in WINDOWS_RESERVED:
             raise ValueError(f"path is invalid on Windows: {relative}")
-    folded = relative.casefold()
+    folded = portable_path_identity(relative)
     prior = seen.setdefault(folded, relative)
     if prior != relative:
         raise ValueError(f"case-insensitive path collision: {prior} / {relative}")

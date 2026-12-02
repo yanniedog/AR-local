@@ -11,8 +11,11 @@ import json
 import re
 from decimal import Decimal, InvalidOperation
 
+from cdr_term_deposit_normalize import PAYMENT_FREQUENCY_CADENCES
+
 RULE_VERSION = 'may13-embedded-taxonomy-v2'
 _DURATION = re.compile(r'P([1-9][0-9]*)(M|Y)')
+_COMPOUND_DURATION = re.compile(r'P([1-9][0-9]*)Y([0-9]+)M')
 _AMOUNT_NAME = re.compile(
     r'([1-9][0-9]*) (Month|Year) Term \$[0-9.]+ to less than \$[0-9.]+ '
     r'(Interest on Maturity|([1-9][0-9]*) Monthly Interest)')
@@ -33,6 +36,11 @@ _MORTGAGE_INFO = {
 }
 _NEW_ACCOUNTS_CONTEXT = {'additionalInfo': 'New business rate',
                          'rateApplicabilityType': 'NEW_ACCOUNTS'}
+_TD_PAYMENT_DISCLOSURES = {
+    'Interest paid 6 monthly': ('P6M', 'SEMI_ANNUALLY'),
+    'Interest Paid - Fortnightly or monthly as nominated and balance on maturity':
+        ('P14D', 'FORTNIGHTLY_OR_MONTHLY'),
+}
 
 
 def digest(value):
@@ -51,7 +59,13 @@ def decimal(value):
 
 
 def months(value):
-    match = _DURATION.fullmatch(value) if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    compound = _COMPOUND_DURATION.fullmatch(value)
+    if compound:
+        result = int(compound[1]) * 12 + int(compound[2])
+        return result if int(compound[2]) < 12 and result <= 1200 else None
+    match = _DURATION.fullmatch(value)
     if not match:
         return None
     result = int(match[1]) * (12 if match[2] == 'Y' else 1)
@@ -146,8 +160,9 @@ def _term(rate, prefix, raw, *, mortgage=False):
         pointers.append(f'{prefix}/tiers/{i}')
     # A duration mentioned in additionalInfo may be a different condition or a
     # range. This narrow rule deliberately refuses it rather than extracting it.
-    if re.search(r'\b\d+\s*[- ]?\s*(?:month|year|day|week)',
-                 str(rate.get('additionalInfo', '')), re.I):
+    additional_info = str(rate.get('additionalInfo', ''))
+    if (additional_info not in _TD_PAYMENT_DISCLOSURES
+            and re.search(r'\b\d+\s*[- ]?\s*(?:month|year|day|week)', additional_info, re.I)):
         return None, 'term_free_text_requires_review'
     return _proof('term_months', term, pointers, raw), None
 
@@ -210,7 +225,7 @@ def _td_tiers(rate, prefix, raw, term, payment):
         if match:
             named_months = int(match[1]) * (12 if match[2] == 'Year' else 1)
             named_payment = 'AT_MATURITY' if match[3] == 'Interest on Maturity' else {
-                '1': 'MONTHLY', '3': 'QUARTERLY', '12': 'ANNUALLY'}.get(match[4])
+                '1': 'MONTHLY', '3': 'QUARTERLY', '6': 'SEMI_ANNUALLY', '12': 'ANNUALLY'}.get(match[4])
             if term != named_months or payment != named_payment:
                 return None, 'term_or_payment_conflicts_with_tier_text'
         elif name.upper() not in {'AMOUNT', 'BALANCE'}:
@@ -235,20 +250,30 @@ def _td(raw, rate, prefix):
         evidence.append(term)
     payment = None
     pointers = [f'{prefix}/applicationType']
-    if rate.get('applicationType') == 'MATURITY':
+    additional_info = rate.get('additionalInfo')
+    reviewed_disclosure = (_TD_PAYMENT_DISCLOSURES.get(additional_info)
+                           if isinstance(additional_info, str) else None)
+    if (reviewed_disclosure is not None
+            and rate.get('applicationType') in {'MATURITY', 'PERIODIC'}
+            and rate.get('applicationFrequency') == reviewed_disclosure[0]):
+        payment = reviewed_disclosure[1]
+        pointers.extend([f'{prefix}/applicationFrequency', f'{prefix}/additionalInfo'])
+    elif rate.get('applicationType') == 'MATURITY':
         payment = 'AT_MATURITY'
     elif rate.get('applicationType') == 'PERIODIC':
-        payment = {'P1M': 'MONTHLY', 'P3M': 'QUARTERLY', 'P1Y': 'ANNUALLY',
-                   'P12M': 'ANNUALLY'}.get(rate.get('applicationFrequency'))
+        cadence = PAYMENT_FREQUENCY_CADENCES.get(rate.get('applicationFrequency'))
+        payment = cadence.upper() if cadence else None
         pointers.append(f'{prefix}/applicationFrequency')
     if payment is None:
         reasons.append('payment_type_or_frequency_unsupported_or_missing')
     else:
         evidence.append(_proof('interest_payment', payment, pointers, raw))
-    # Additional payment prose can describe exceptions to the enum (including
-    # annual payments on a MATURITY row). No such prose is auto-authorized.
-    if rate.get('additionalInfo') not in (None, ''):
+    # Exact reviewed payment prose corroborates the matching enum frequency.
+    # Other prose can describe exceptions and remains deliberately unclassified.
+    if additional_info not in (None, '') and reviewed_disclosure is None:
         reasons.append('deposit_additional_info_requires_review')
+    elif reviewed_disclosure is not None and payment != reviewed_disclosure[1]:
+        reasons.append('deposit_additional_info_conflicts_with_frequency')
     balance, reason = _td_tiers(rate, prefix, raw, term['value'] if term else None, payment)
     if reason:
         reasons.append(reason)
@@ -283,3 +308,4 @@ def classify(raw, family, index):
     return {'taxonomy_path': None if applicability_reasons else path,
             'dimensions': evidence + dimensions + applicability,
             'unresolved_reasons': sorted(set(reasons + applicability_reasons)), 'rule_version': RULE_VERSION}
+

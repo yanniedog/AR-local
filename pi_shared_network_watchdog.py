@@ -83,7 +83,6 @@ def command(args, *, timeout=5):
 
 def remote_sessions_active() -> bool:
     # Fail closed if either source of session evidence is unavailable.
-    ssh = command(['ss', '-Htn', 'state', 'established', '( sport = :22 )'])
     users = command(['who'])
     processes = command(['ps', '-eo', 'comm,args'])
     prefs = command(['tailscale', 'debug', 'prefs'])
@@ -97,12 +96,23 @@ def remote_sessions_active() -> bool:
     # visible in ss/who. Enabled or unknown SSH cannot prove session idleness.
     if not isinstance(settings, dict) or settings.get('RunSSH') is not False:
         return True
-    remote_process = any(
-        re.match(r'^\s*sshd\S*\s+sshd(?:-[A-Za-z0-9_-]+)?:', line)
-        or (line.split() and line.split()[0].startswith('tailscaled') and 'be-child' in line.split())
-        for line in processes.stdout.splitlines())
+    def live_remote_process(line: str) -> bool:
+        fields = line.split(maxsplit=1)
+        if len(fields) != 2:
+            return False
+        command_name, arguments = fields
+        if (command_name.startswith('sshd')
+                and re.match(r'^sshd(?:-[A-Za-z0-9_-]+)?:', arguments)):
+            # OpenSSH exposes its idle daemon as an sshd process too. It is not
+            # a live session and must not permanently suppress Wi-Fi recovery.
+            return re.search(r'\[listener\](?:\s|$)', arguments) is None
+        return command_name.startswith('tailscaled') and 'be-child' in arguments.split()
+
+    remote_process = any(live_remote_process(line)
+                         for line in processes.stdout.splitlines())
     remote_login = any(not re.fullmatch(r':\d+(?:\.\d+)?', host)
                        for host in re.findall(r'\(([^)]+)\)', users.stdout))
+    ssh = command(['ss', '-Htn', 'state', 'established', '( sport = :22 )'])
     return ssh.returncode != 0 or users.returncode != 0 or bool(ssh.stdout.strip()) or remote_login or remote_process
 
 
@@ -226,7 +236,7 @@ def recover(state: Path, data: Path, *, dry_run=False) -> str:
         states = units.stdout.splitlines()
         if len(states) != 3 or any(value not in {'inactive', 'failed'} for value in states):
             return 'recovery deferred: ingest active or unknown'
-        if remote_sessions_active() or default_route() != (gateway, interface):
+        if default_route() != (gateway, interface):
             return 'recovery deferred: activity or route changed'
         if recovery_window_blocked():
             return 'recovery deferred: protected ingest window'
@@ -234,6 +244,14 @@ def recover(state: Path, data: Path, *, dry_run=False) -> str:
         record['failures'] = 0
         temporary.write_text(json.dumps(record) + '\n')
         temporary.replace(state)
+        # Check sessions after all route and state I/O, immediately before reconnect.
+        active = remote_sessions_active()
+        if active or recovery_window_blocked():
+            record['failures'] = streak
+            temporary.write_text(json.dumps(record) + '\n')
+            temporary.replace(state)
+            return ('recovery deferred: remote session active' if active
+                    else 'recovery deferred: protected ingest window')
         # Never restart NetworkManager, tailscaled, Ethernet, or other profiles.
         result = command(['sudo', '-n', '/usr/bin/nmcli', '--wait', '20', 'device', 'connect', interface], timeout=25)
         if result.returncode:

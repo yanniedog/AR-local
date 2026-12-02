@@ -69,25 +69,47 @@
     return String(name || '').trim();
   }
 
+  var TD_PAYMENT_FREQUENCIES = Object.freeze({
+    P14D: 'fortnightly', P2W: 'fortnightly',
+    P28D: 'four_weekly', P4W: 'four_weekly',
+    P1M: 'monthly', P3M: 'quarterly', P6M: 'semi_annually',
+    P12M: 'annually', P1Y: 'annually',
+  });
+
+  function validTermMonths(value) {
+    return Number.isFinite(value) && value > 0 && value <= 1200 ? value : null;
+  }
+
+  function daysInMonths(days) {
+    if (!Number.isFinite(days) || days <= 0) return null;
+    return validTermMonths(days < 30 ? days / 30 : Math.round(days / 30));
+  }
+
   function parseTermMonths(duration) {
     var t = String(duration == null ? '' : duration).trim().toUpperCase();
+    var compound = t.match(/^P(\d{1,4})Y(\d{1,2})M$/);
+    if (compound) {
+      var years = Number(compound[1]);
+      var trailingMonths = Number(compound[2]);
+      return trailingMonths < 12 ? validTermMonths(years * 12 + trailingMonths) : null;
+    }
     var isoMatch = t.match(/^P(\d+)([DMYW])$/);
     if (isoMatch) {
       var n = Number(isoMatch[1]);
       var unit = isoMatch[2];
-      if (unit === 'M') return n;
-      if (unit === 'D') return Math.round(n / 30);
-      if (unit === 'Y' || unit === 'W') return unit === 'Y' ? n * 12 : Math.round((n * 7) / 30);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      if (unit === 'M') return validTermMonths(n);
+      if (unit === 'D') return daysInMonths(n);
+      if (unit === 'Y') return validTermMonths(n * 12);
+      if (unit === 'W') return daysInMonths(n * 7);
     }
     var monthMatch = t.match(/(\d+)\s*(?:MONTH|MTH|MO)/i);
-    if (monthMatch) return Number(monthMatch[1]);
+    if (monthMatch) return validTermMonths(Number(monthMatch[1]));
     var dayMatch = t.match(/(\d+)\s*DAY/i);
-    if (dayMatch) return Math.round(Number(dayMatch[1]) / 30);
+    if (dayMatch) return daysInMonths(Number(dayMatch[1]));
     var yearMatch = t.match(/(\d+)\s*YEAR/i);
-    if (yearMatch) return Number(yearMatch[1]) * 12;
-    var num = Number(t);
-    if (Number.isFinite(num) && num > 0 && num <= 1200) return num;
-    return null;
+    if (yearMatch) return validTermMonths(Number(yearMatch[1]) * 12);
+    return validTermMonths(Number(t));
   }
 
   function normalizeRepaymentType(text) {
@@ -451,20 +473,52 @@
     return 'base';
   }
 
-  function normalizeInterestPayment(text, applicationType, applicationFrequency, termMonths) {
-    var t = lower([text, applicationType, applicationFrequency].join(' '));
-    var appType = lower(applicationType);
-    var frequencyMonths = parseTermMonths(applicationFrequency || '');
-    if (appType.includes('maturity')) return 'at_maturity';
-    if (frequencyMonths != null && termMonths != null && frequencyMonths >= termMonths) return 'at_maturity';
-    if (t.includes('quarterly') || t.includes('quarter')) return 'quarterly';
-    if (t.includes('annual') || t.includes('yearly')) return 'annually';
-    if (frequencyMonths != null && frequencyMonths >= 12) return 'annually';
-    // Semi-annual (P6M → 6) is grouped as monthly for ribbon parity (see cdr_ribbon_normalize.normalize_interest_payment).
-    // If cadence facets split, update Python and this function together.
-    if (t.includes('monthly') || (frequencyMonths != null && (frequencyMonths === 1 || frequencyMonths === 6))) return 'monthly';
-    if (t.includes('at maturity')) return 'at_maturity';
-    return 'at_maturity';
+  function normalizeInterestPayment(item, termMonths) {
+    var appType = lower(item.applicationType);
+    var frequency = String(item.applicationFrequency || '').trim().toUpperCase();
+    var cadence = TD_PAYMENT_FREQUENCIES[frequency];
+    var labels = { fortnightly: 'fortnightly', 'every 14 days': 'fortnightly', 'four weekly': 'four_weekly',
+      'four-weekly': 'four_weekly', 'every 28 days': 'four_weekly', monthly: 'monthly', quarterly: 'quarterly', annually: 'annually', 'half yearly': 'semi_annually',
+      'half-yearly': 'semi_annually', 'semi-annually': 'semi_annually', '6 monthly': 'semi_annually', 'at maturity': 'at_maturity', 'on maturity': 'at_maturity' };
+    var texts = [item.additionalInfo].concat((Array.isArray(item.tiers) ? item.tiers : []).map(function (tier) { return tier && tier.additionalInfo; }));
+    var named = new Set();
+    var reviewedOverride = false;
+    var unreviewedPaymentProse = false;
+    texts.forEach(function (value) {
+      if (typeof value !== 'string') return;
+      var text = lower(value);
+      var exactDisclosure = {
+        '12 months - interest paid fortnightly (every 14 days)': 'fortnightly',
+        'interest paid - fortnightly or monthly as nominated and balance on maturity': 'fortnightly_or_monthly',
+      }[text];
+      if (exactDisclosure) {
+        named.add(exactDisclosure);
+        return;
+      }
+      var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(text);
+      if (/^(?:12 months?,\s*)?interest paid monthly\.?$/.test(text) && frequency === 'P6M' &&
+          Number(termMonths) === 12 && (appType === 'maturity' || appType === 'periodic')) {
+        named.add('monthly');
+        reviewedOverride = true;
+      } else if (match) named.add(labels[match[1]]);
+      else if (/\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)|(?:paid|payable)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|at maturity))\b/.test(text)) {
+        unreviewedPaymentProse = true;
+      }
+    });
+    if (unreviewedPaymentProse || named.size > 1) return 'unknown';
+    var label = named.values().next().value;
+    if (reviewedOverride) return label || 'unknown';
+    if (label === 'fortnightly_or_monthly') return appType === 'periodic' && (cadence === 'fortnightly' || cadence === 'monthly') ? label : 'unknown';
+    if (appType === 'maturity' || appType === 'at_maturity') {
+      if (label && label !== 'at_maturity') return label === cadence ? label : 'unknown';
+      return 'at_maturity';
+    }
+    if (label) {
+      if (appType === 'periodic' && cadence && label !== cadence &&
+          (label !== 'at_maturity' || !termMonths || parseTermMonths(frequency) !== termMonths)) return 'unknown';
+      return label;
+    }
+    return cadence || 'unknown';
   }
 
   function mortgageRibbonRow(rateRow, item) {
@@ -521,11 +575,11 @@
       parseTermMonths(rateRow.term || '') ||
       parseTermMonths(item.name || '') ||
       parseTermMonths(rateRow.product_name || '');
-    if (termMonths == null || !Number.isFinite(termMonths) || termMonths < 1) termMonths = 12;
+    if (termMonths == null || !Number.isFinite(termMonths) || termMonths < 1) termMonths = null;
 
     var bounds = parseTierBounds(item);
     var paymentText = [item.applicationFrequency, item.additionalInfo, item.applicationType].join(' ');
-    var interestPayment = normalizeInterestPayment(paymentText, item.applicationType, item.applicationFrequency, termMonths);
+    var interestPayment = normalizeInterestPayment(item, termMonths);
     var depositRateType = String(item.depositRateType || item.rateType || rateRow.rate_type || '').trim();
     var rateStructureText = [depositRateType, item.name || ''].filter(Boolean).join(' ');
     var depositKind = normalizeDepositRateType(depositRateType);
@@ -593,7 +647,7 @@
       };
     }
     var tm = Number(rateRow.term_months);
-    if (!Number.isFinite(tm) || tm < 1) tm = 12;
+    if (!Number.isFinite(tm) || tm < 1) tm = null;
     return {
       bank_name: bank,
       term_months: tm,

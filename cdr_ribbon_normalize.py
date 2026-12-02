@@ -14,11 +14,11 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from cdr_lvr import intersect_bounds, interval_tier, invalid_structured_bounds, minimum_inclusive, percent as lvr_percent
+from cdr_term_deposit_normalize import (
+    normalize_interest_payment as normalize_term_deposit_interest_payment,
+    parse_term_months,
+)
 
-_ISO_DURATION = re.compile(r"^P(\d+)([DMYW])$", re.IGNORECASE)
-_MONTH_RE = re.compile(r"(\d+)\s*(?:MONTH|MTH|MO)", re.IGNORECASE)
-_DAY_RE = re.compile(r"(\d+)\s*DAY", re.IGNORECASE)
-_YEAR_RE = re.compile(r"(\d+)\s*YEAR", re.IGNORECASE)
 _LVR_RANGE = re.compile(r"(\d{1,2}(?:\.\d+)?)\s*(?:-|to)\s*(\d{1,2}(?:\.\d+)?)\s*%")
 _LVR_LE = re.compile(r"(?:<=|under|up to|maximum|max)\s*(\d{1,2}(?:\.\d+)?)\s*%")
 _ANY_PCT_FOR_LVR = re.compile(r"(\d{1,2}(?:\.\d+)?)\s*%")
@@ -31,6 +31,24 @@ _BOUND_SINGLE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 _FIXED_TERM_YEARS = re.compile(r"fixed[^0-9]*(\d+)", re.IGNORECASE)
 _FIXED_TERM_ISO = re.compile(r"\bp(\d+)y\b", re.IGNORECASE)
 _BUNDLE_VARIABLE = re.compile(r"^bundle[_-]?discount[_-]?variable\b", re.IGNORECASE)
+
+
+def normalize_interest_payment(
+    payment_text: Any,
+    application_type: Any = "",
+    application_frequency: Any = "",
+    term_months: Optional[float] = None,
+) -> str:
+    """Compatibility seam for the former four-argument public helper."""
+    if isinstance(payment_text, Mapping):
+        normalized_term = application_type if isinstance(application_type, (int, float)) else term_months
+        return normalize_term_deposit_interest_payment(payment_text, normalized_term)
+    item = {
+        "additionalInfo": payment_text,
+        "applicationType": application_type,
+        "applicationFrequency": application_frequency,
+    }
+    return normalize_term_deposit_interest_payment(item, term_months)
 
 
 # --------------------------------------------------------------------------- #
@@ -209,43 +227,6 @@ def _lower_join(*parts: Any) -> str:
 
 def _lower(text: Any) -> str:
     return str(text or "").strip().lower()
-
-
-def parse_term_months(duration: Any) -> Optional[float]:
-    t = str(duration or "").strip().upper()
-    m = _ISO_DURATION.match(t)
-    if m:
-        n = float(m.group(1))
-        unit = m.group(2).upper()
-        if unit == "M":
-            return n
-        if unit == "D":
-            return round(n / 30)
-        if unit == "Y":
-            return n * 12
-        if unit == "W":
-            return round((n * 7) / 30)
-
-    tm = _MONTH_RE.search(t)
-    if tm:
-        return float(tm.group(1))
-
-    dm = _DAY_RE.search(t)
-    if dm:
-        return round(float(dm.group(1)) / 30)
-
-    ym = _YEAR_RE.search(t)
-    if ym:
-        return float(ym.group(1)) * 12
-
-    try:
-        num = float(t)
-    except ValueError:
-        return None
-    if math.isfinite(num) and 0 < num <= 1200:
-        return num
-
-    return None
 
 
 def extract_fixed_rate_term_years(text: str) -> str:
@@ -737,36 +718,6 @@ def normalize_deposit_rate_kind(raw: Any) -> str:
     return "base"
 
 
-def normalize_interest_payment(
-    payment_text: str,
-    application_type: str,
-    application_frequency: str,
-    term_months: float,
-) -> str:
-    t = _lower_join(payment_text, application_type, application_frequency)
-    app_type = _lower(application_type)
-
-    fq = parse_term_months(application_frequency or "")
-
-    if "maturity" in app_type:
-        return "at_maturity"
-    if fq is not None and math.isfinite(fq) and math.isfinite(term_months) and fq >= term_months:
-        return "at_maturity"
-    if "quarterly" in t or "quarter" in t:
-        return "quarterly"
-    if "annual" in t or "yearly" in t:
-        return "annually"
-    if fq is not None and fq >= 12:
-        return "annually"
-    # Parity with dashboard/cdr-ribbon-map.js normalizeInterestPayment: fq==6 (P6M) → monthly here.
-    # Canonical rules live in this module; mirror changes in JS when adjusting cadence buckets.
-    if "monthly" in t or (fq is not None and (fq == 1 or fq == 6)):
-        return "monthly"
-    if "at maturity" in t:
-        return "at_maturity"
-    return "at_maturity"
-
-
 def _num_or_empty(val: Optional[float]) -> str:
     if val is None or not math.isfinite(val):
         return ""
@@ -921,21 +872,11 @@ def ribbon_columns_for_bank_rate_row(
             flat_base.get("product_name") or ""
         )
         if term_m is None or not math.isfinite(term_m) or term_m < 1:
-            term_m = 12.0
+            term_m = None
 
         b_min, b_max = parse_tier_bounds(cleaned_item)
-        payment_parts = (
-            cleaned_item.get("applicationFrequency"),
-            cleaned_item.get("additionalInfo"),
-            cleaned_item.get("applicationType"),
-        )
-        payment_text = " ".join(str(p or "") for p in payment_parts)
-        interest_payment = normalize_interest_payment(
-            payment_text,
-            str(cleaned_item.get("applicationType") or ""),
-            str(cleaned_item.get("applicationFrequency") or ""),
-            term_m,
-        )
+        payment_text = str(cleaned_item.get("additionalInfo") or "")
+        interest_payment = normalize_interest_payment(cleaned_item, term_m)
         deposit_rate_display = str(
             cleaned_item.get("depositRateType")
             or cleaned_item.get("rateType")

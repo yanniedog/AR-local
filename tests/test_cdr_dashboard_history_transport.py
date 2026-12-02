@@ -94,3 +94,11 @@ def test_dashboard_decoder_failure_and_prototype_controls():
                             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "# pass 4" in result.stdout and "# fail 0" in result.stdout
+
+
+def test_browser_decoder_row_limit_matches_server_limit():
+    import re
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "dashboard" / "history-transport.js").read_text(encoding="utf-8")
+    match = re.search(r"observations\.length > (\d+)", source)
+    assert match and int(match.group(1)) == transport.MAX_ROWS
