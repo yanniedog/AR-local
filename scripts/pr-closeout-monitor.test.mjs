@@ -92,6 +92,7 @@ test('check run continuation is pinned to its suite and commit, including late f
   assert.deepEqual(redChecks(runs, cfg.ignored).map((r) => r.name), ['app-ci / last']);
   await assert.rejects(read({ node: { ...last.node, id: 'other' } }), /identity changed/);
   await assert.rejects(read({ node: { ...last.node, commit: { oid: 'other' } } }), /identity changed/);
+  await assert.rejects(fetchCommit(cfg, 'head', async () => ({ repository: { object: null } })), /could not read check suites/);
   await assert.rejects(read({ node: { ...last.node, checkRuns: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'page1' } } } }), /incomplete check runs/);
 });
 
@@ -298,9 +299,11 @@ test('Sourcery prompt copies are covered only by matching inline findings on the
   }] } }), cfg).map((item) => item.key);
   const resolved = thread(c, owner(102, '2026-11-29T04:00:00Z', 'Implemented in abc1234'));
   assert.deepEqual(evaluate(prompt(text), resolved), []);
+  assert.deepEqual(evaluate(prompt(text).replace('\n</details>', '  </details>'), resolved), []);
   assert.deepEqual(evaluate(prompt(text), openThread(c)), ['late:7:101']);
   assert.deepEqual(evaluate(prompt('Another problem.'), resolved), ['review:7:77']);
   assert.deepEqual(evaluate(prompt(text) + '\nSeparately, data is lost.', resolved), ['review:7:77']);
   assert.deepEqual(evaluate(prompt(text) + '\nBackups are public.', resolved), ['review:7:77']);
   assert.deepEqual(evaluate('Data is lost.', resolved, user('alice')), ['review:7:77']);
+  assert.deepEqual(evaluate('Verdict: approve', resolved, user('alice')), []);
 });

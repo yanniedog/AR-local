@@ -90,13 +90,14 @@ const isDisposition = (node, cfg) => isTrusted(node, cfg) && DISPOSITION_RE.test
 const withoutVerdict = (body) => plain(String(body || '').replace(/^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\s*(?:approved?|pass(?:ed)?|fail(?:ed)?|request(?:ed)? changes|changes requested|comment(?:ed)?|needs? (?:changes|work))(?:\s*\/\s*follow-up required)?\b[.!]?/i, ' '));
 
 // Restrict quote removal to Sourcery's generated prompt. Additional paragraphs stay findings.
-const SOURCERY_PROMPT = /^Hey - I've found \d+ issues?\s*<details>\s*<summary>Prompt for AI Agents<\/summary>[\s\S]*?\n<\/details>([\s\S]*)$/i;
+const SOURCERY_PROMPT = /^Hey - I've found \d+ issues?\s*<details>\s*<summary>Prompt for AI Agents<\/summary>[\s\S]*?<\/details>([\s\S]*)$/i;
 const SOURCERY_FOOTER = /<details>\s*<summary>Sourcery is free for open source[^\n]*<\/summary>\s*(?:- \[[^\n]+\]\(https:\/\/[^\n]+\)\s*)+<\/details>\s*$/i;
 const SOURCERY_ASSESSMENT = /^### Sourcery assessment\s*\n+\*\*(?:Needs a human reviewer|Approved)\.\*\*[^\n]*(?:\s*\nBlocking findings: [^\n]+)?\s*\n\*\*\*$/i;
 
 function reviewSummaryOnly(review, inlineBodies) {
-  if (!isBot(review.author)) return false;
   let body = (review.body || '').replace(/\r\n/g, '\n');
+  if (VERDICT_ONLY_RE.test(plain(body))) return true;
+  if (!isBot(review.author)) return false;
   if (/^sourcery-ai(?:\[bot\])?$/.test(login(review.author)) && /<issue_to_address>/i.test(body)) {
     const prompt = SOURCERY_PROMPT.exec(body);
     if (!prompt) return false;
@@ -106,7 +107,7 @@ function reviewSummaryOnly(review, inlineBodies) {
       (block, issue) => issue && inlineBodies.some((text) => text.includes(issue)) ? ' ' : block);
     if (/<issue_to_address>/i.test(body)) return false;
   }
-  return VERDICT_ONLY_RE.test(plain(body)) || (SUMMARY_RE.test(body) && !ACTIONABLE_RE.test(withoutVerdict(body)));
+  return SUMMARY_RE.test(body) && !ACTIONABLE_RE.test(withoutVerdict(body));
 }
 
 /** Short bot service notice or acknowledgement; never a human or substantive comment. */
