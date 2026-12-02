@@ -19,6 +19,7 @@ from cdr_compatibility import (
     HolderVersionCache, ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
     compact_failure_evidence,
 )
+from cdr_ingest_index_scope import IndexConflictScope
 from cdr_ingest_resume import existing_product_leaves, usable_cached_detail
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError, sanitize_url
 from cdr_ingest_support import (
@@ -359,6 +360,7 @@ def ingest_brand(
     preferred_version: Optional[int] = None
     detail_version_cache = HolderVersionCache(PRODUCT_DETAIL_VERSION_ORDER)
     index_tracker = ProductIndexTracker()
+    conflict_scope = IndexConflictScope() if attempt_journal is not None else None
     last_meta: Dict[str, Any] = {}
     accounting_error: Optional[str] = None
     partial_index_hashes: set[str] = set()
@@ -474,6 +476,8 @@ def ingest_brand(
             if not pid:
                 continue
             identity_state = index_tracker.observe(pid, product)
+            if conflict_scope is not None:
+                conflict_scope.observe(pid, identity_state, product, res.body_sha256)
             if identity_state != "new":
                 if identity_state == "conflicting":
                     append_failure(date_root, {
@@ -557,14 +561,29 @@ def ingest_brand(
 
     # ─── Phase 2: parallel detail fetches ────────────────────────────────────
 
-    diagnostics = index_tracker.summary(
-        pages=pages, raw_records=products_seen,
-        complete=not url and not capped and accounting_error is None and not partial_index_hashes, meta=last_meta,
-    )
+    index_complete = not url and not capped and accounting_error is None and not partial_index_hashes
+    diagnostics = index_tracker.summary(pages=pages, raw_records=products_seen, complete=index_complete, meta=last_meta)
     if partial_index_hashes:
         add_partial_index_diagnostics(diagnostics, partial_index_hashes)
     atomic_write_json(index_dir / "diagnostics.json", diagnostics)
+
+    def record_conflict_scopes() -> None:
+        if conflict_scope is None or not index_complete or breaker.is_open():
+            return
+
+        def fetch(url: str, context: dict, limit: float) -> FetchResult:
+            return _fetch_detail(
+                url, timeout=timeout, max_retries=0, sleep_ms=sleep_ms, version_cache=detail_version_cache,
+                deadline=limit, attempt_journal=attempt_journal, context=context,
+            )
+
+        scopes = conflict_scope.verify(endpoint_url, bank_dir_name, fetch, deadline=deadline, sleep_ms=sleep_ms)
+        if scopes:
+            diagnostics["verified_out_of_scope_conflicts"] = scopes
+            atomic_write_json(index_dir / "diagnostics.json", diagnostics)
+
     if not pending:
+        record_conflict_scopes()
         return
 
     n_workers = min(detail_workers, len(pending))
@@ -651,6 +670,7 @@ def ingest_brand(
                     )
                 if done % 50 == 0:
                     log(f"[banks] {bank_dir_name}: {done}/{len(pending)} details done")
+    record_conflict_scopes()
 
 
 # ─── CLI ──────────────────────────────────────────────────────────────────────
