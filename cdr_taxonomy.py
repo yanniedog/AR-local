@@ -139,8 +139,13 @@ _DEPOSIT_KIND_MAP: dict[str, str] = {
 
 _INTEREST_PAYMENT_MAP: dict[str, str] = {
     "at_maturity": "AT_MATURITY",
+    "fortnightly": "FORTNIGHTLY",
+    "four_weekly": "FOUR_WEEKLY",
+    "fortnightly_or_monthly": "FORTNIGHTLY_OR_MONTHLY",
     "monthly": "MONTHLY",
     "quarterly": "QUARTERLY",
+    "semi_annually": "SEMI_ANNUALLY",
+    "unknown": "UNKNOWN",
     "annually": "ANNUALLY",
 }
 
@@ -163,6 +168,11 @@ def classify_bank_rate_row(
 
         if is_savings_term_deposit_row(flat_base):
             pc = "TERM_DEPOSIT"
+    elif dataset == "Savings":
+        from cdr_product_classification import is_notice_saver_row
+
+        if is_notice_saver_row(flat_base):
+            pc = "SAVINGS"
 
     rate_raw = str(flat_base.get("rate_type") or "").strip().upper()
     rate_token = _RATE_TYPE_MAP.get(rate_raw, "OTHER")
@@ -204,7 +214,15 @@ def classify_bank_rate_row(
         parts.append("TIERED" if has_tier else "FLAT")
 
     elif pc == "TERM_DEPOSIT":
-        tm = _parse_term_months(ribbon, flat_base)
+        # TD normalization deliberately leaves sub-month or invalid durations
+        # without a whole-month facet. Do not reparse the raw exact term here.
+        tm = None
+        try:
+            parsed_tm = float(ribbon.get("term_months"))
+            if parsed_tm.is_integer() and 0 < parsed_tm <= 1200:
+                tm = int(parsed_tm)
+        except (TypeError, ValueError):
+            pass
         parts.append(f"{tm}M" if tm else "OTHER_TERM")
         ip = str(ribbon.get("interest_payment") or "").strip()
         parts.append(_INTEREST_PAYMENT_MAP.get(ip, "OTHER"))

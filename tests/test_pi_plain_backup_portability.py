@@ -69,3 +69,14 @@ def test_raw_transfer_cannot_bypass_destination_policy(direction, relative, loca
     with pytest.raises(ValueError):
         transport._copyto(direction, relative, Path(local))
     assert not hasattr(transport, 'command')
+
+
+@pytest.mark.parametrize('paths', [
+    ['data/runs/date/caf\u00e9.bin', 'data/runs/date/cafe\u0301.bin'],
+    ['data/runs/date/item', 'data/runs/date/item/value.bin'],
+    ['data/runs/date/item/value.bin', 'data/runs/date/item'],
+])
+def test_pack_index_rejects_normalized_and_ancestor_collisions(tmp_path, paths):
+    rows = [{'logical_path': name, 'size': 0} for name in paths]
+    with pytest.raises(ValueError, match='collision|collide'):
+        PackIndex(tmp_path / 'index.sqlite', rows, lambda: None)

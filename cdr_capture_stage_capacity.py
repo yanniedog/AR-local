@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 # A normal capture uses about 25,000 nodes and 300 MiB. Reserve headroom for
@@ -18,10 +19,10 @@ def select_capture_stage(ram_root: Path, runs_root: Path, run_date: str) -> Path
     the new attempt uses disk; archiving one day may not free enough RAM inodes.
     Unknown capacity fails toward disk. Explicit --ram-stage callers opt out.
     """
-    ram_root = ram_root.expanduser().resolve()
+    ram_root = Path(ram_root).expanduser().resolve()
     # runs-archive is included by the fail-closed backup scope. Retained raw
     # evidence belongs in preservation snapshots, unlike derived export staging.
-    disk_root = runs_root.expanduser().resolve().parent / "runs-archive" / ".daily-raw-stage"
+    disk_root = Path(runs_root).expanduser().resolve().parent / "runs-archive" / ".daily-raw-stage"
     if (disk_root / "runs" / run_date).exists():
         return disk_root
     probe = ram_root
@@ -35,5 +36,8 @@ def select_capture_stage(ram_root: Path, runs_root: Path, run_date: str) -> Path
             return ram_root
     except (AttributeError, OSError):
         pass
-    print(f"capture-stage: RAM capacity insufficient or unknown; preserving RAM evidence and staging at {disk_root}")
+    print(
+        f"capture-stage: RAM capacity insufficient or unknown; preserving RAM evidence and staging at {disk_root}",
+        file=sys.stderr,
+    )
     return disk_root

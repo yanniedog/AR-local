@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Drive open PR queue: oldest-first sync + auto-merge + gates. */
+/** Drive open PR queue: oldest-first sync, gates and guarded squash. */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,8 @@ function main() {
         try {
           const p = progressPullRequest(pr.number);
           if (p.sync) console.log(`  sync ${p.sync.action}: ${p.sync.detail}`);
-          if (p.autoMerge) console.log(`  auto-merge ${p.autoMerge.action}: ${p.autoMerge.detail}`);
+          if (p.merge) console.log(`  merge ${p.merge.action}: ${p.merge.detail}`);
+          if (p.merge?.action === 'merged') continue;
         } catch (e) { console.error(`  progression: ${e.message}`); }
       }
       const gates = evaluateGates(pr.number);

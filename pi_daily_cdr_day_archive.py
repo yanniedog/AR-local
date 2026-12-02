@@ -14,13 +14,15 @@ import shutil
 import tarfile
 import tempfile
 import time
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import zstandard
 
 from ar_local_ingest_schedule import DAILY_INGEST_TZ
+from ar_local_operation_lock import production_lock
 from cdr_daily_archive_gate import maybe_resume_job
 from cdr_file_lock import FileLock
 from pi_daily_cdr_day_archive_ingest import (
@@ -415,19 +417,44 @@ def ensure_sidecars_uploaded(transport: DayArchiveRclone, built: dict) -> None:
         transport.upload(Path(built["sha_path"]).name, Path(built["sha_path"]))
 
 
-def upload_and_verify(
-    transport: DayArchiveRclone,
-    built: dict,
-    scratch: Path,
-    *,
-    guard: Callable[[], None] = lambda: None,
+def ensure_verified_remote_archive(
+    transport: DayArchiveRclone, built: dict, spool: Path, guard: Callable[[], None],
 ) -> None:
     local = Path(built["local_path"])
     remote_name = built["remote_name"]
-    transport.upload(remote_name, local)
-    verify_uploaded_archive(transport, remote_name, local, built["sha256"], scratch, guard)
-    # Sidecar sha256/manifest are small; archive verify is the hard gate.
+    transport.ensure_folder()
+    if not transport.remote_exists(remote_name):
+        transport.upload(remote_name, local)
+    verify_uploaded_archive(transport, remote_name, local, built["sha256"], spool / "verify", guard)
+    # Reconcile sidecars even when the verified archive already exists.
     ensure_sidecars_uploaded(transport, built)
+
+
+@contextmanager
+def archive_drive_admission(
+    transport: DayArchiveRclone, spool: Path, guard: Callable[[], None],
+) -> Iterator[Callable[[], None]]:
+    local_backend = bool(getattr(transport, "local_backend", False))
+
+    def check() -> None:
+        guard()
+        require_day_archive_writes_allowed(spool, local_backend=local_backend)
+
+    check()
+    # The protected hold helper inventories this app-writable directory and
+    # coordinates through the same backup.lock before declaring the hold active.
+    lock_path = spool / "locks" / "backup.lock"
+    lock = nullcontext() if local_backend else production_lock(lock_path, "drive-day-archive")
+    with lock:
+        check()
+        original_guard = getattr(transport, "guard", None)
+        if original_guard is not None:
+            transport.guard = check
+        try:
+            yield check
+        finally:
+            if original_guard is not None:
+                transport.guard = original_guard
 
 
 def unlink_local_archive_only(built: dict) -> None:
@@ -520,8 +547,6 @@ def _process_day_locked(
     work = spool / "work" / "dry-run" / day if dry_run else spool / "work" / day
     work.mkdir(parents=True, exist_ok=True)
     combined_guard: Callable[[], None] = lambda: (quiet_window_guard(), guard())
-    if transport is not None and hasattr(transport, "guard"):
-        transport.guard = combined_guard
     # Dry-run skips journalctl; never reuse those bytes for a journals-enabled upload.
     build_journals = bool(include_journals) and not dry_run
 
@@ -610,10 +635,6 @@ def _process_day_locked(
 
     try:
         built = _reuse_or_build()
-        if generation_id:
-            bind_generation_remote(
-                day, built, generation_id, load_progress(spool).get(day), transport,
-            )
         if dry_run:
             row = {
                 "schema": SCHEMA,
@@ -636,57 +657,45 @@ def _process_day_locked(
             return row
         if transport is None:
             raise DayArchiveError("transport required unless --dry-run")
-        quiet_window_guard()
-        require_day_archive_writes_allowed(
-            spool, local_backend=bool(getattr(transport, "local_backend", False))
-        )
-        transport.ensure_folder()
-        if transport.remote_exists(built["remote_name"]):
-            # Idempotent: verify existing remote against local archive bytes,
-            # then reconcile sidecars that may have failed on a prior attempt.
-            verify_uploaded_archive(
-                transport,
-                built["remote_name"],
-                Path(built["local_path"]),
-                built["sha256"],
-                spool / "verify",
-                combined_guard,
-            )
-            ensure_sidecars_uploaded(transport, built)
-        else:
-            upload_and_verify(transport, built, spool / "verify", guard=combined_guard)
-        row = {
-            "schema": SCHEMA,
-            "series": SERIES,
-            "date": day,
-            "result": "PASS",
-            "coverage": built.get("coverage"),
-            "journal_status": built.get("journal_status"),
-            "journals_absent": built.get("journals_absent"),
-            "raw_banks_absent": built.get("raw_banks_absent"),
-            "kind": built.get("kind"),
-            "bytes": built.get("bytes"),
-            "sha256": built.get("sha256"),
-            "remote_name": built["remote_name"],
-            **({} if not generation_id else {
-                "generation_id": generation_id,
-                "source_fingerprint": source_fingerprint,
-            }),
-            "recorded_at": datetime.now(tz=DAILY_INGEST_TZ).isoformat(),
-        }
-        # Durable PASS before unlink so a crash still leaves retryable local bytes.
-        record_progress(spool, row)
-        try:
-            unlink_local_archive_only(built)
-            clear_archive_requests(spool, day, generation_id)
-        except Exception as cleanup_error:  # noqa: BLE001 — PASS already durable
-            # Do not rewrite PASS as FAIL; leftover local bytes are safe to clean later.
+        with archive_drive_admission(transport, spool, combined_guard) as drive_guard:
+            if generation_id:
+                bind_generation_remote(
+                    day, built, generation_id, load_progress(spool).get(day), transport,
+                )
+            ensure_verified_remote_archive(transport, built, spool, drive_guard)
+            drive_guard()
             row = {
-                **row,
-                "cleanup_warning": str(cleanup_error)[:300],
+                "schema": SCHEMA,
+                "series": SERIES,
+                "date": day,
+                "result": "PASS",
+                "coverage": built.get("coverage"),
+                "journal_status": built.get("journal_status"),
+                "journals_absent": built.get("journals_absent"),
+                "raw_banks_absent": built.get("raw_banks_absent"),
+                "kind": built.get("kind"),
+                "bytes": built.get("bytes"),
+                "sha256": built.get("sha256"),
+                "remote_name": built["remote_name"],
+                **({} if not generation_id else {
+                    "generation_id": generation_id,
+                    "source_fingerprint": source_fingerprint,
+                }),
+                "recorded_at": datetime.now(tz=DAILY_INGEST_TZ).isoformat(),
             }
+            # Durable PASS before unlink so a crash still leaves retryable local bytes.
             record_progress(spool, row)
-        return row
+            try:
+                unlink_local_archive_only(built)
+                clear_archive_requests(spool, day, generation_id)
+            except Exception as cleanup_error:  # noqa: BLE001 — PASS already durable
+                # Do not rewrite PASS as FAIL; leftover local bytes are safe to clean later.
+                row = {
+                    **row,
+                    "cleanup_warning": str(cleanup_error)[:300],
+                }
+                record_progress(spool, row)
+            return row
     except Exception as error:
         prior_day = load_progress(spool).get(day) or {}
         keep_date_pass = prior_day.get("result") == "PASS" and prior_day.get("generation_id") != generation_id
@@ -791,8 +800,6 @@ def _process_control_locked(
     if in_quiet_window():
         raise DayArchiveError("refusing control-archive work inside quiet window")
     combined_guard: Callable[[], None] = lambda: (quiet_window_guard(), guard())
-    if hasattr(transport, "guard"):
-        transport.guard = combined_guard
     prior = load_progress(spool).get("CONTROL")
     if prior and prior.get("result") == "PASS" and not dry_run:
         return prior
@@ -831,40 +838,27 @@ def _process_control_locked(
         if work.exists():
             shutil.rmtree(work)
         return {"result": "DRY_RUN", **{k: built[k] for k in ("sha256", "bytes", "remote_name")}}
-    require_day_archive_writes_allowed(
-        spool, local_backend=bool(getattr(transport, "local_backend", False))
-    )
-    transport.ensure_folder()
-    if transport.remote_exists(built["remote_name"]):
-        verify_uploaded_archive(
-            transport,
-            built["remote_name"],
-            Path(built["local_path"]),
-            built["sha256"],
-            spool / "verify",
-            combined_guard,
-        )
-        ensure_sidecars_uploaded(transport, built)
-    else:
-        upload_and_verify(transport, built, spool / "verify", guard=combined_guard)
-    row = {
-        "schema": SCHEMA,
-        "date": "CONTROL",
-        "result": "PASS",
-        "kind": "control",
-        "bytes": built["bytes"],
-        "sha256": built["sha256"],
-        "remote_name": built["remote_name"],
-        "recorded_at": datetime.now(tz=DAILY_INGEST_TZ).isoformat(),
-    }
-    # Durable PASS before unlink so CONTROL retries retain matching local bytes.
-    record_progress(spool, row)
-    try:
-        unlink_local_archive_only(built)
-    except Exception as cleanup_error:  # noqa: BLE001 — PASS already durable
-        row = {**row, "cleanup_warning": str(cleanup_error)[:300]}
+    with archive_drive_admission(transport, spool, combined_guard) as drive_guard:
+        ensure_verified_remote_archive(transport, built, spool, drive_guard)
+        drive_guard()
+        row = {
+            "schema": SCHEMA,
+            "date": "CONTROL",
+            "result": "PASS",
+            "kind": "control",
+            "bytes": built["bytes"],
+            "sha256": built["sha256"],
+            "remote_name": built["remote_name"],
+            "recorded_at": datetime.now(tz=DAILY_INGEST_TZ).isoformat(),
+        }
+        # Durable PASS before unlink so CONTROL retries retain matching local bytes.
         record_progress(spool, row)
-    return row
+        try:
+            unlink_local_archive_only(built)
+        except Exception as cleanup_error:  # noqa: BLE001 — PASS already durable
+            row = {**row, "cleanup_warning": str(cleanup_error)[:300]}
+            record_progress(spool, row)
+        return row
 
 
 def make_transport(args: argparse.Namespace) -> DayArchiveRclone:

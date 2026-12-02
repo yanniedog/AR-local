@@ -118,14 +118,20 @@ npm run pr:merge -- --pr <number>
 
 Run it from the reviewed topic checkout. It checks the PR against the repository
 default branch, promotes a draft only through this explicit CLI, and uses the
-existing branch-sync and squash auto-merge path. GitHub branch protection remains
+existing branch sync followed by a guarded direct squash. GitHub branch protection remains
 in force. `--dry-run` never promotes a draft. Do not substitute scripts from the
 dirty developer checkout, use direct `gh pr merge`, or bypass protection.
 
-The merge primitive independently rechecks applicable CI and required checks,
-then passes `--match-head-commit`. A requested branch update parks immediately;
-verify the new head in a later invocation. Missing CI, API errors and stale
-evidence never authorize auto-merge. Keep product path rules and expected job
+Guarded closeout disables any standing native auto-merge request. It independently
+rechecks applicable CI and gives reviewers ten minutes from the first trusted
+gate for this PR/head or a later ready, reopen, force-push or retarget event.
+Comments and repeated check runs leave the timer anchored. The latest passing
+feedback gate must have begun after the most recent lifecycle or review
+activity, and a fresh read must confirm that substantive threads are resolved.
+The final GitHub request pins the reviewed head SHA and performs a direct
+squash. A branch update parks closeout until a later invocation can verify the
+new head. Missing CI, API errors and stale evidence park closeout. Keep product
+path rules and expected job
 identities synchronized in `scripts/lib/pr-product-ci-policy.mjs`; the automation
 tests detect drift. GitHub's own path-filter limits may leave a large PR without
 an expected run; that PR stays blocked until the CI scope is corrected.
