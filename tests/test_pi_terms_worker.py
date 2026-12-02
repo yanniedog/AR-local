@@ -146,12 +146,27 @@ def test_resource_exception_does_not_strand_running_lease(setup, monkeypatch):
 
 
 def test_schema_validation_failure_is_blocked_without_publication(setup, monkeypatch):
-    setup[4]['terms'] = 'malformed'
+    setup[4]['terms'] = 'private model output'
     simulate(monkeypatch, setup)
     result = invoke(setup)
     assert result['result'] == 'BLOCKED' and result['reason'] == 'invalid_staging_schema'
     assert latest(setup)['status'] == 'blocked'
-    assert result['detail']
+    assert result['detail'] == 'Staged output failed JSON schema rule type'
+    assert 'private model output' not in json.dumps(result)
+
+
+def test_region_failure_stays_distinguishable_in_controller_result(setup, monkeypatch):
+    from cdr_terms.structured_admission import RegionDispositionError
+
+    def reject(*args, **kwargs):
+        raise RegionDispositionError('private clause contents')
+
+    monkeypatch.setattr(TermsQueue, '_validate_staging', reject)
+    simulate(monkeypatch, setup)
+    result = invoke(setup)
+    assert result['result'] == 'BLOCKED'
+    assert result['detail'] == 'Staged output must disposition every reviewed region exactly once'
+    assert 'private clause contents' not in json.dumps(result)
 
 
 def test_source_superseded_inside_save_is_not_overwritten_with_blocked(setup, monkeypatch):
