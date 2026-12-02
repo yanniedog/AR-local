@@ -46,6 +46,21 @@ def _lower(text: Any) -> str:
     return str(text or "").strip().lower()
 
 
+def _payment_text(value: str, duration: Any) -> str:
+    """Strip a term prefix only when it names this rate's exact duration."""
+    text = " ".join(value.lower().split())
+    prefix, separator, disclosure = text.partition(" interest paid ")
+    if not separator:
+        return text
+    years = re.fullmatch(r"(\d+) years?", prefix)
+    days = re.fullmatch(r"(\d+) - (\d+) days", prefix)
+    term = str(duration or "").strip().upper()
+    if ((years and term == f"P{years[1]}Y")
+            or (days and term == f"P{days[1]}D - P{days[2]}D")):
+        return f"interest paid {disclosure}"
+    return text
+
+
 def _valid_months(value: float) -> Optional[float]:
     return value if math.isfinite(value) and 0 < value <= 1200 else None
 
@@ -131,9 +146,13 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
     for value in text:
         if not isinstance(value, str):
             continue
+        confirmed = _confirmed_payment(value, item, app_type, frequency)
+        if confirmed:
+            explicit.add(confirmed)
+            continue
         lowered = _lower(value)
         exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered)
-        match = _PAYMENT_STATEMENT.fullmatch(lowered)
+        match = _PAYMENT_STATEMENT.fullmatch(_payment_text(value, item.get("additionalValue")))
         if (lowered in {"interest paid monthly", "12 months, interest paid monthly"}
                 and frequency == "P6M" and term_months == 12
                 and app_type in {"maturity", "periodic"}):
@@ -165,3 +184,51 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
                 return "unknown"
         return named
     return cadence or "unknown"
+
+
+_BALANCE_STATEMENT = re.compile(
+    r"balance \$[\d,]+ (?:or more|to \$[\d,]+) - i\d+ interest paid (every month|monthly|every 6 months|at maturity)"
+)
+_TERM_STATEMENT = re.compile(
+    r"(\d{1,4})(?: to less than (\d{1,4}))? months?(?: special)? - interest paid "
+    r"(on maturity|annually|6 monthly and on maturity)"
+)
+_RATE_BASIS = (
+    " interest rates expressed as annual percentage rates. the interest rates shown are for an amount of "
+    "$500 to $3,000,000 for personal customers. for commercial customers the interest rates shown are "
+    "for an amount of $500 to $1,000,000."
+)
+_CONFIRMED_PAYMENTS = {
+    "every month": "monthly", "monthly": "monthly", "every 6 months": "semi_annually",
+    "6 monthly and on maturity": "semi_annually", "annually": "annually",
+    "on maturity": "at_maturity", "at maturity": "at_maturity",
+}
+
+
+def _confirmed_payment(value: str, item: Mapping[str, Any], app_type: str, frequency: str) -> Optional[str]:
+    """Recognise complete disclosures only when the structured payment fields corroborate them."""
+    text = " ".join(value.lower().split())
+    term = re.fullmatch(r"P([1-9]\d{0,3})([MY])", str(item.get("additionalValue") or "").upper())
+    if not term:
+        return None
+    months = int(term[1]) * (12 if term[2] == "Y" else 1)
+    balance = _BALANCE_STATEMENT.fullmatch(text)
+    period = _TERM_STATEMENT.fullmatch(text)
+    if balance:
+        phrase = balance[1]
+    elif period and int(period[1]) == months and (not period[2] or months < int(period[2])):
+        phrase = period[3]
+    elif text.endswith(_RATE_BASIS):
+        clause = re.fullmatch(r"(?:(\d{1,4}) months )?interest paid (monthly|annually|at maturity)\.",
+                              text.removesuffix(_RATE_BASIS))
+        if not clause or (clause[1] and int(clause[1]) != months):
+            return None
+        phrase = clause[2]
+    else:
+        return None
+    label = _CONFIRMED_PAYMENTS[phrase]
+    if label == "at_maturity":
+        # Only calendar units are exact here; parse_term_months approximates days and weeks.
+        same_term = re.fullmatch(r"P\d+(?:M|Y(?:\d+M)?)", frequency) and parse_term_months(frequency) == months
+        return label if app_type in {"maturity", "at_maturity"} and (not frequency or same_term) else None
+    return label if app_type == "periodic" and PAYMENT_FREQUENCY_CADENCES.get(frequency) == label else None
