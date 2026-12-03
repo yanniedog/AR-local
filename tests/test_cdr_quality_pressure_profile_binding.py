@@ -59,7 +59,7 @@ def test_actual_caller_validation_forwards_its_requested_profile_before_writing(
     nodes = caller_validation_nodes(caller)
     writes = []; value = receipt()
     environment = {'args':SimpleNamespace(operation=Path('/bound-operation'),expected_commit='a'*40),
-                   'target':'a'*40,'pressure_profile':'allocation-v1',
+                   'target':'a'*40,'pressure_profile':'allocation-v1','minutes':90,
                    'canary_result':{'pressure_profile':'allocation-v1','resources':{'path':'/bound-operation/resources.json'}},
                    'checked':lambda entry:Path(entry['path']),
                    'read':lambda path:copy.deepcopy(value) if path.name == 'resources.json' else {'result':'PASS'},
