@@ -501,6 +501,7 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
     holders_root = banks_root / "_holders"
     if holders_root.exists():
         dataset["holder_attempts"] = [path.name for path in sorted(holders_root.iterdir()) if path.is_dir()]
+    status = {}
     status_path = banks_root / "ingest-status.json"
     if status_path.is_file():
         if status_path.stat().st_size > 32 * 1024**2:
@@ -527,6 +528,8 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
                 raise ValueError('inconsistent final gap pass provider attempts')
             dataset['same_day_attempts'] = {'retained_holders': sorted(eligible.difference(contacts))}
             dataset['holder_attempts'] = sorted(contacts)
+    from cdr_tcu_balance_scope import disclosures_for_run
+    disclosures = disclosures_for_run(run_root, status.get("raw_attempt_journal"))
     for path in sorted(banks_root.rglob("product-detail.json")):
         source = path.read_bytes()
         rec = inner_record(json.loads(source))
@@ -540,7 +543,13 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
             # Capture original pointers before clean_value compacts source arrays.
             product['rate_conditions_json'] = encode_rate_conditions(conditions).decode('utf-8')
         dataset["products"].append(product)
+        first_rate = len(dataset["rates"])
         append_bank_details(dataset, base, rec)
+        if base["provider"] == "Traditional Credit Union" and base["dataset"] == "Savings":
+            from cdr_tcu_balance_scope import annotate_rates
+            pricing_source = json.loads(product['public_pricing_source_json'])
+            annotate_rates(dataset["rates"][first_rate:], base, rec, source, pricing_source.get('sourceUrl'),
+                           run_root.name, disclosures)
         dataset["product_facts"].extend(clean_fact_rows(rec, base))
     return dataset
 

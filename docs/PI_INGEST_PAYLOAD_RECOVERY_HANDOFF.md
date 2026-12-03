@@ -38155,3 +38155,18 @@ trigger. Verify a natural dated claim, actual HTTP target set, preserved parent
 and selected generation, then run browser and HTTP dashboard acceptance. On a
 failed source or installation gate, preserve evidence and the existing deployed
 state. Roll back the idle evening timer separately. No catch-up after midnight.
+
+
+## December 4, 02:33 AEDT — daily Drive backup authority
+
+The operator confirmed that daily Drive backups are wanted. The documented
+September D-028 repair hold has ended for ordinary daily CDR archives and the
+specifically authorized pre-deployment backup and verification. Continue to
+preserve the accepted fallback and the existing ingest quiet period.
+
+At 02:33 AEDT the Pi reported the day-archive timer enabled and active, with a
+drain started at 02:22:39. The two global hold markers and the Drive backup spool
+hold marker were absent. The separate full-backup and retry timers were disabled.
+A running drain does not establish a verified December 4 archive. The previous
+guarded deployment run 47069033958 recorded a successful Drive backup gate and
+stopped at the missing exact-commit root-owned restore-helper stage.

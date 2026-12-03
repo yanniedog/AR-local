@@ -229,3 +229,17 @@ def test_exit_waits_share_one_deadline_for_entire_sample(tmp_path, monkeypatch, 
     assert len(waits) == len(closed) == count
     assert sum(waits) <= 250 and now[0] <= 0.250
     assert waits[0] == 250 and all(value == 0 for value in waits[1:])
+
+
+def test_unreadable_exit_handle_keeps_accounting_diagnostics(accounting, monkeypatch):
+    group, proc, closed = accounting
+    (proc / "101/smaps_rollup").unlink()
+
+    def unreadable(*_):
+        raise RuntimeError("process exit handle is not readable")
+
+    monkeypatch.setattr(resources, "pidfd_exited", unreadable)
+    with pytest.raises(resources.MemoryAccountingError) as caught:
+        resources.aggregate(group, proc=proc)
+    assert caught.value.details["pid"] == 101 and caught.value.details["error"] == "RuntimeError"
+    assert closed == [1101]
