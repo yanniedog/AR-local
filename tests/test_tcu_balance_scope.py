@@ -14,7 +14,8 @@ from cdr_clean_export import parse_banks_run
 from cdr_outputs import write_dashboard_cache
 import cdr_tcu_balance_scope as tcu
 
-FIXTURE = Path(__file__).parent / "fixtures/tcu004_cdr_2026-12-03.json"
+FIXTURES = Path(__file__).parent / "fixtures/tcu-savings-2026-12-03"
+FIXTURE = FIXTURES / "TCU004.json"
 DAY = "2026-12-03"
 NOW = DAY + "T02:00:00+00:00"
 LOAN = tcu.BASE + "2021/10/Loan-Interest-Fees-and-charges-Version-2-05102021.pdf"
@@ -138,3 +139,38 @@ def test_capture_uses_approved_bank_links_only_and_skips_historical_runs():
     links.append("https://tcu.com.au/other.pdf")
     tcu.capture_disclosures(DAY, None, now=now, request=request)
     assert calls == [tcu.INDEX]
+
+
+def test_all_retained_account_schedules_preserve_eligibility_and_each_quote(tmp_path, monkeypatch):
+    run = example(tmp_path, monkeypatch)
+    status_path = run / "banks/ingest-status.json"
+    status = json.loads(status_path.read_bytes())
+    summary = status["raw_attempt_journal"]
+    receipts = summary["resource_receipts"]
+    business_url = tcu.DOCUMENTS["business"][0]
+    content = b"business document transport control"
+    digest = sha256(content).hexdigest()
+    monkeypatch.setitem(tcu.DOCUMENTS, "business", (business_url, digest))
+    (run / summary["path"] / "bodies" / (digest + ".body")).write_bytes(content)
+    receipts[business_url] = {"status": 200, "body_sha256": digest, "completed_at": NOW}
+    for path in FIXTURES.glob("*.json"):
+        content = path.read_bytes()
+        key = path.stem
+        leaf = run / "banks/Savings/Traditional Credit Union" / key
+        leaf.mkdir(parents=True, exist_ok=True)
+        (leaf / "product-detail.json").write_bytes(content)
+        receipts[tcu.CDR_BASE + key] = {
+            "status": 200,
+            "body_sha256": sha256(content).hexdigest(),
+            "completed_at": NOW,
+        }
+    status_path.write_text(json.dumps(status))
+    banks = parse_banks_run(run)
+    proof = [row["balance_scope_evidence"] for row in banks["rates"]]
+    assert len(proof) == 24 and all("retail" in row for row in proof)
+    assert sum(row["status"] == "conflict" for row in proof) == 9
+    assert sum(row["status"] == "unverified" for row in proof) == 15
+    student = json.loads((FIXTURES / "TCU006.json").read_bytes())["data"]
+    assert tcu.reviewed_audience(student)
+    student["eligibility"][0]["additionalValue"] = "17"
+    assert not tcu.reviewed_audience(student)

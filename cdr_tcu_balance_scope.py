@@ -251,6 +251,32 @@ def effective_at(record, observed_at):
         return False
 
 
+def reviewed_audience(record):
+    # These named accounts are explicitly audience-specific in the same brochures.
+    # This verification describes the balance endpoints only, never membership eligibility.
+    if record.get("isTailored") is not True:
+        return record.get("isTailored") in (None, False)
+    rules = record.get("eligibility")
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
+        return False
+    audience = [
+        (rule.get("eligibilityType"), rule.get("additionalValue"), rule.get("additionalInfo"))
+        for rule in rules
+    ]
+    expected = {
+        "TCU0028": [("OTHER", None, "Benevolent Organisations")],
+        "TCU006": [
+            ("MAX_AGE", "18", "When the student turns 19 the account will default to a S1 Everyday account"),
+            ("MIN_AGE", "13", None),
+        ],
+        "TCU009": [
+            ("MAX_AGE", "12", "When the child turns 13 the account will default to a S6 Student account")
+        ],
+    }
+    permitted = expected.get(record.get("productId"), [])
+    return bool(permitted) and len(permitted) == len(audience) and all(item in audience for item in permitted)
+
+
 def comparable_tier(entry, method):
     """Unknown future tier/application qualifiers cannot inherit a reviewed scope."""
     if entry.get("depositRateType") != "VARIABLE" or set(entry) - {
@@ -320,6 +346,8 @@ def annotate_rates(rows, base, record, source, source_url, day, capture):
             max_kind = "open"
         elif cap is None or floor is None or cap < floor:
             max_kind = "unknown"
+        elif any(value is not None and floor < value < cap for value in floors):
+            max_kind = "unknown"
         elif cap > floor and cap in floors:
             max_kind = "exclusive"
         else:
@@ -349,7 +377,7 @@ def annotate_rates(rows, base, record, source, source_url, day, capture):
             or not current
             or not document
             or base.get("product_name") != account[0]
-            or record.get("isTailored") is True
+            or not reviewed_audience(record)
             or record.get("productId") != base["product_id"]
             or record.get("currency") not in (None, "AUD")
             or comparable_tier(entry, account[2]) is None
