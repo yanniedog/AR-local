@@ -691,9 +691,9 @@ jobs:
           VCACHE_SHA: ${{ inputs.verified_cache_sha256 }}
         run: |
           set -euo pipefail
-          ssh ar-local-pi5 bash -s -- "$TARGET_COMMIT" "$PY" "$DISP" "$PROFILE" "$OP_ID" "$DISP_SHA" "$VCACHE" "$VCACHE_SHA" "$MINUTES" <<'REMOTE'
+          ssh ar-local-pi5 bash -s -- "$TARGET_COMMIT" "$PY" "$DISP" "$PROFILE" "$OP_ID" "$DISP_SHA" "$MINUTES" "$VCACHE" "$VCACHE_SHA" <<'REMOTE'
           set -euo pipefail
-          COMMIT="$1"; PY="$2"; DISP="$3"; PROFILE="$4"; OP_ID="$5"; DISP_SHA="$6"; VCACHE="${7:-}"; VCACHE_SHA="${8:-}"; MINUTES="$9"
+          COMMIT="$1"; PY="$2"; DISP="$3"; PROFILE="$4"; OP_ID="$5"; DISP_SHA="$6"; MINUTES="$7"; VCACHE="${8:-}"; VCACHE_SHA="${9:-}"
           case "$MINUTES" in 90) QUEUE_SECONDS=6000 ;; 150) QUEUE_SECONDS=9600 ;; *) exit 1 ;; esac
           CTL=/srv/ar-local/quality-gh-control
           mkdir -p "$CTL"
@@ -703,7 +703,7 @@ jobs:
           test ! -e "$QS" || { echo "queued script $QS already exists"; exit 1; }
           (umask 077; cat > "$QS") <<'QUEUED'
           set -euo pipefail
-          COMMIT="$1"; PY="$2"; DISP="$3"; PROFILE="$4"; OP_ID="$5"; DISP_SHA="$6"; VCACHE="${7:-}"; VCACHE_SHA="${8:-}"; MINUTES="$9"
+          COMMIT="$1"; PY="$2"; DISP="$3"; PROFILE="$4"; OP_ID="$5"; DISP_SHA="$6"; MINUTES="$7"; VCACHE="${8:-}"; VCACHE_SHA="${9:-}"
           CTL=/srv/ar-local/quality-gh-control
           C="/srv/ar-local/quality-candidate-${COMMIT:0:12}"
           OP="/srv/ar-local/quality-operation-$OP_ID"
@@ -812,7 +812,7 @@ jobs:
           chmod 0500 "$QS"
           setsid /usr/local/bin/pi-shared-task --project ar-local --resource ar-local \
             --cpu-slots 2 --max-runtime "$QUEUE_SECONDS" --wait-timeout 1800 -- \
-            /bin/bash "$QS" "$COMMIT" "$PY" "$DISP" "$PROFILE" "$OP_ID" "$DISP_SHA" "$VCACHE" "$VCACHE_SHA" "$MINUTES" &
+            /bin/bash "$QS" "$COMMIT" "$PY" "$DISP" "$PROFILE" "$OP_ID" "$DISP_SHA" "$MINUTES" "$VCACHE" "$VCACHE_SHA" &
           SUB=$!
           echo "$SUB $OP_ID" > "$PIDF"
           trap 'kill -TERM "$SUB" 2>/dev/null || true' HUP TERM INT
