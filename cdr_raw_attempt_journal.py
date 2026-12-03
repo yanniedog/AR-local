@@ -335,7 +335,7 @@ class RawAttemptJournal:
             raise AttemptJournalError("attempt predecessor digest is invalid")
         return digest
 
-    def _verify_committed(self, current: Mapping[str, Any]) -> Optional[str]:
+    def _verify_committed(self, current: Mapping[str, Any], on_verified=None) -> Optional[str]:
         previous_digest: Optional[str] = None
         head_completed_at: Optional[str] = None
         observed_at: Optional[datetime] = None
@@ -395,6 +395,8 @@ class RawAttemptJournal:
                 raise AttemptJournalError(f"attempt body for sequence {sequence} is unreadable") from error
             if len(body) != response.get("body_bytes") or hashlib.sha256(body).hexdigest() != body_name:
                 raise AttemptJournalError(f"attempt body for sequence {sequence} does not match its event")
+            if on_verified is not None:
+                on_verified(event)
             checkpoint()
             previous_digest = str(event["event_digest"])
         if current.get("head_digest") != previous_digest:
@@ -576,13 +578,20 @@ class RawAttemptJournal:
             self._fault("after_current")
             return event
 
-    def summary(self, *, recover: bool = True) -> dict[str, Any]:
+    def summary(self, *, recover: bool = True, receipt_urls=()) -> dict[str, Any]:
         with self._thread_lock, FileLock(self.lock_path):
             current = self._read_current()
             if recover:
                 current = self._recover(current)
-            observed_at = self._verify_committed(current)
+            receipts = {}
+            def retain(event):
+                url = event['request']['url']
+                if url in receipt_urls:
+                    response = event['response']
+                    receipts[url] = {key: response[key] for key in ('status', 'body_sha256', 'completed_at')}
+            observed_at = self._verify_committed(current, retain if receipt_urls else None)
             return {
+                **({'resource_receipts': receipts} if receipt_urls else {}),
                 "schema_version": SCHEMA_VERSION,
                 "session_id": self.session_id,
                 "attempts": current["sequence"],

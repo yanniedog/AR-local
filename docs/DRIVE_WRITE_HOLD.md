@@ -1,10 +1,14 @@
 # Explicit Google Drive write hold
 
-On 14 September 2026 the operator required the accepted Google Drive backup to
-remain the fallback during product evidence and historical coverage repairs.
-All backup writes remain held until the operator explicitly approves resuming.
-This decision supersedes the daily-upload policy for this task; it does not
-relax source immutability, natural ingest, resource or reclaim safeguards.
+On December 4 the operator confirmed that daily Google Drive backups are wanted
+and authorized a verified Drive backup for the guarded producer deployment. Use
+the [daily CDR archive procedure](DAILY_CDR_DAY_ARCHIVES.md) for the ongoing
+daily series. A verified day archive and a pre-deployment rollback backup serve
+different purposes. Check the receipt for the operation being accepted.
+
+The September 14 hold preserved the accepted fallback during product-evidence
+and historical-coverage work. Its activation procedure remains available for a
+future explicitly requested stop.
 
 The root-owned marker `/etc/ar-local/drive-write-hold.json` and the global intent
 record `/etc/ar-local/.drive-write-hold-activation.lock` each block the systemd
