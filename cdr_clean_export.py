@@ -515,8 +515,8 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
         dataset['prd_unavailable'] = [
             {key: row[key] for key in ('provider_uid', 'provider_dir', 'brand_name', 'population_known', 'prd_availability')}
             for row in unavailable]
-    from cdr_tcu_balance_scope import edition_disclosures
-    disclosures = edition_disclosures(run_root, status.get("raw_attempt_journal"))
+    from cdr_tcu_balance_scope import disclosures_for_run
+    disclosures = disclosures_for_run(run_root, status.get("raw_attempt_journal"))
     for path in sorted(banks_root.rglob("product-detail.json")):
         source = path.read_bytes()
         rec = inner_record(json.loads(source))

@@ -1,5 +1,7 @@
 """TCU source scope, edition binding and actual v1 asset projection."""
 
+import copy
+import os
 import gzip
 import json
 from hashlib import sha256
@@ -72,6 +74,11 @@ def example(tmp_path, monkeypatch, *, converge=False, missing=False, stale=False
 def test_retained_cdr_to_v1_assets(tmp_path, monkeypatch, converge):
     run = example(tmp_path, monkeypatch, converge=converge)
     banks = parse_banks_run(run)
+    previous = copy.deepcopy(banks)
+    for row in previous["rates"]:
+        row["rate"] = str(float(row["rate"]) / 2)
+        row.pop("balance_scope_evidence")
+    write_dashboard_cache(run / "_exports", "2026-12-02", previous)
     write_dashboard_cache(run / "_exports", DAY, banks)
     monkeypatch.setenv("AR_LOCAL_RBA_OFFICIAL_FETCH", "0")
     output = run / "payload"
@@ -82,12 +89,16 @@ def test_retained_cdr_to_v1_assets(tmp_path, monkeypatch, converge):
 
     core = asset("core")
     rows = core["sections"]["Savings"]["rates"]
-    from app_payload_bank_rates import embed_bank_rate_history
-    embed_bank_rate_history(core, run / "_exports")
-    history = core["bank_rate_history"]
+    from app_payload_bank_history_asset import decode_envelope
+
+    archive = manifest["bank_rate_history_catalogue"]["file"]
+    history = decode_envelope(
+        (output / archive["name"]).read_bytes(), run_date=DAY, core_sha256=manifest["files"]["core"]["sha256"]
+    )
     spans = history["sections"]["Savings"]
-    for row, tier in zip(rows, history["row_tiers"]["Savings"], strict=True):
-        assert spans[tier] == [[0, 1, [float(row["rate"]) * 100]]]
+    assert len(spans) == 2 and all(len(series["spans"]) == 2 for series in spans)
+    moves = core["exact_rate_moves"]["Savings"][rows[0]["product_key"]]
+    assert set(moves) == {str(row["rate_index"]) for row in rows}
 
     assert len(rows) == 2 and rows[0]["product_key"] in asset("details")["products"]
     low, high = (row["balance_scope_evidence"] for row in sorted(rows, key=lambda r: r["rate_index"]))
@@ -182,3 +193,113 @@ def test_all_retained_account_schedules_preserve_eligibility_and_each_quote(tmp_
     assert tcu.reviewed_audience(student)
     student["eligibility"][0]["additionalValue"] = "17"
     assert not tcu.reviewed_audience(student)
+    leaf = run / "banks/Savings/Traditional Credit Union/TCU006/product-detail.json"
+    altered = json.dumps({"data": student}).encode()
+    leaf.write_bytes(altered)
+    receipts[tcu.CDR_BASE + "TCU006"]["body_sha256"] = sha256(altered).hexdigest()
+    status_path.write_text(json.dumps(status))
+    affected = [
+        r["balance_scope_evidence"] for r in parse_banks_run(run)["rates"] if r["product_id"] == "TCU006"
+    ]
+    assert len(affected) == 2 and all(p["status"] == "unverified" and "retail" not in p for p in affected)
+
+
+def test_unknown_overlapping_sibling_cannot_certify_a_ceiling(tmp_path, monkeypatch):
+    run = example(tmp_path, monkeypatch, converge=True)
+    product = next(run.glob("banks/Savings/*/*/product-detail.json"))
+    source = json.loads(product.read_bytes())
+    third = copy.deepcopy(source["data"]["depositRates"][0])
+    third["tiers"][0].update(minimumValue=8000, maximumValue=10000, newQualifier="other eligibility")
+    third["rate"] = "1.10"
+    source["data"]["depositRates"].append(third)
+    body = json.dumps(source).encode()
+    product.write_bytes(body)
+    status_path = run / "banks/ingest-status.json"
+    status = json.loads(status_path.read_bytes())
+    status["raw_attempt_journal"]["resource_receipts"][tcu.CDR_BASE + "TCU004"]["body_sha256"] = sha256(
+        body
+    ).hexdigest()
+    status_path.write_text(json.dumps(status))
+    lower = parse_banks_run(run)["rates"][0]["balance_scope_evidence"]
+    assert lower["minimumStatus"] == "verified" and lower["maximumStatus"] == "unverified"
+    assert lower["status"] == "unverified"
+
+
+def test_standalone_utc_edition_keeps_utc_receipts_at_local_midnight(tmp_path, monkeypatch):
+    run = example(tmp_path, monkeypatch, converge=True)
+    status_path = run / "banks/ingest-status.json"
+    status = json.loads(status_path.read_bytes())
+    journal = status["raw_attempt_journal"]
+    journal["edition_time_zone"] = "UTC"
+    for receipt in journal["resource_receipts"].values():
+        receipt["completed_at"] = DAY + "T22:00:00Z"
+    status_path.write_text(json.dumps(status))
+    assert all(r["balance_scope_evidence"]["status"] == "verified" for r in parse_banks_run(run)["rates"])
+    journal["edition_time_zone"] = "Australia/Hobart"
+    status_path.write_text(json.dumps(status))
+    assert all(r["balance_scope_evidence"]["status"] == "unverified" for r in parse_banks_run(run)["rates"])
+
+
+@pytest.mark.skipif(
+    not os.environ.get("AR_TCU_REVIEWED_CAPTURE"), reason="requires separately retained bank HTTP bodies"
+)
+def test_real_pinned_bank_pdf_bytes_and_observations():
+    run = Path(os.environ["AR_TCU_REVIEWED_CAPTURE"])
+    rows = parse_banks_run(run)["rates"]
+    evidence = [r["balance_scope_evidence"] for r in rows if r.get("balance_scope_evidence")]
+    assert len(evidence) == 24
+    assert {row["retail"]["sha256"] for row in evidence} == {
+        "9b8019b09b8ef50ea46a4057b28b0430dfc73346b38053e4546eaff4197dd5e2",
+        "c81d1618752f1837b9a176152b74e56de77e61365ab6f949fdc0c8e27e944d8a",
+    }
+    assert sum(row["status"] == "conflict" for row in evidence) == 9
+    assert sum(row["status"] == "unverified" for row in evidence) == 15
+
+
+def test_failed_supplemental_storage_keeps_status_explicitly_unverified(tmp_path, monkeypatch):
+    def failed(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tcu, "capture_disclosures", failed)
+    code = tcu.capture_for_status(DAY, None, timeout=1, date_zone="UTC")
+    assert code == "OSError"
+    run = example(tmp_path, monkeypatch)
+    status_path = run / "banks/ingest-status.json"
+    status = json.loads(status_path.read_bytes())
+    status["raw_attempt_journal"]["disclosure_error"] = code
+    status_path.write_text(json.dumps(status))
+    assert all("retail" not in r["balance_scope_evidence"] for r in parse_banks_run(run)["rates"])
+
+
+def test_promoted_journal_replays_same_evidence_after_source_body_unavailable(tmp_path, monkeypatch):
+    from cdr_attempt_evidence_promotion import promote_attempt_evidence
+    from cdr_raw_attempt_journal import RawAttemptJournal
+
+    run = example(tmp_path, monkeypatch)
+    path = run / "banks/ingest-status.json"
+    status = json.loads(path.read_bytes())
+    previous = status["raw_attempt_journal"]
+    journal = RawAttemptJournal(run / "_raw-attempt-journals-v1", "session")
+    for url, receipt in previous["resource_receipts"].items():
+        source = journal.bodies / (receipt["body_sha256"] + ".body")
+        journal.record(
+            url,
+            request_url=url,
+            status=200,
+            outcome="success",
+            body=source.read_bytes(),
+            started_at=NOW,
+            completed_at=NOW,
+        )
+    status["raw_attempt_journal"] = {
+        **journal.summary(receipt_urls=tcu.receipt_urls()),
+        "path": previous["path"],
+        "path_resolution": "relative_to_ingest_run_root",
+        "retention": "follows_ingest_run_root",
+    }
+    path.write_text(json.dumps(status))
+    original = [r["balance_scope_evidence"] for r in parse_banks_run(run)["rates"]]
+    assert all("retail" in r for r in original)
+    promote_attempt_evidence(run, run / "_exports")
+    journal.bodies.rename(journal.root / "unavailable")
+    assert [r["balance_scope_evidence"] for r in parse_banks_run(run)["rates"]] == original

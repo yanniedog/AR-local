@@ -64,7 +64,9 @@ class PdfLinks(HTMLParser):
             self.urls.add(href)
 
 
-def capture_disclosures(run_date, journal, *, timeout=8, now=None, request=None):
+def capture_disclosures(
+    run_date, journal, *, timeout=8, now=None, request=None, date_zone="Australia/Hobart"
+):
     """Use the normal HTTPS client and raw attempt journal once per current-day capture."""
     from cdr_ingest_support import http_request
 
@@ -72,7 +74,7 @@ def capture_disclosures(run_date, journal, *, timeout=8, now=None, request=None)
     request = request or http_request
 
     def today():
-        return now().astimezone(ZoneInfo("Australia/Hobart")).date().isoformat()
+        return now().astimezone(ZoneInfo(date_zone)).date().isoformat()
 
     if today() != run_date:
         return
@@ -97,6 +99,17 @@ def capture_disclosures(run_date, journal, *, timeout=8, now=None, request=None)
         get(url, "application/pdf")
 
 
+def capture_for_status(run_date, journal, *, timeout, date_zone):
+    from cdr_raw_attempt_journal import AttemptJournalError
+
+    try:
+        capture_disclosures(run_date, journal, timeout=timeout, date_zone=date_zone)
+    except (OSError, AttemptJournalError) as error:
+        # The main journal must still independently verify before finalization.
+        return type(error).__name__
+    return None
+
+
 def current_links(text):
     links = PdfLinks()
     try:
@@ -118,18 +131,38 @@ def receipt_urls():
     return {INDEX, *(url for url, _ in DOCUMENTS.values()), *(CDR_BASE + pid for pid in ACCOUNTS)}
 
 
-def edition_disclosures(root, summary):
+def edition_disclosures(root, summary, *, day=None):
     """Read only the current edition's hash-bound journal receipts and retained index."""
     if not isinstance(summary, dict) or summary.get("verified") is not True:
         return {}
+    if summary.get("disclosure_error"):
+        return {}
+    day = day or root.name
+    zone = summary.get("edition_time_zone", "Australia/Hobart")
+    if zone not in {"Australia/Hobart", "UTC"}:
+        return {}
     receipts = summary.get("resource_receipts") or {}
+    if not receipts:
+        return {}
     session = summary.get("session_id")
     if not isinstance(receipts, dict) or not re.fullmatch(
         r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", str(session or "")
     ):
         return {}
     journal = Path("_raw-attempt-journals-v1") / session
-    if summary.get("path") != journal.as_posix():
+    if summary.get("path_resolution") == "relative_to_finalized_export_root":
+        from cdr_attempt_evidence_promotion import (
+            verify_promoted_attempt_evidence,
+            AttemptEvidencePromotionError,
+        )
+
+        try:
+            verified = verify_promoted_attempt_evidence(root, summary, expected_session_id=session)
+        except (OSError, ValueError, AttemptEvidencePromotionError):
+            return {}
+        journal = verified.root.relative_to(root.absolute())
+        receipts = verified.summary(recover=False, receipt_urls=receipt_urls())["resource_receipts"]
+    elif summary.get("path") != journal.as_posix():
         return {}
 
     def digest(url):
@@ -138,10 +171,7 @@ def edition_disclosures(root, summary):
             return None
         try:
             observed = datetime.fromisoformat(receipt["completed_at"].replace("Z", "+00:00"))
-            if (
-                not observed.tzinfo
-                or observed.astimezone(ZoneInfo("Australia/Hobart")).date().isoformat() != root.name
-            ):
+            if not observed.tzinfo or observed.astimezone(ZoneInfo(zone)).date().isoformat() != day:
                 return None
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
@@ -153,7 +183,7 @@ def edition_disclosures(root, summary):
         for pid in ACCOUNTS
         if (sha := digest(CDR_BASE + pid))
     }
-    capture = {"schemaVersion": 1, "observedOn": root.name, "products": products, "documents": {}}
+    capture = {"schemaVersion": 1, "observedOn": day, "products": products, "documents": {}}
     index_sha = digest(INDEX)
     if not index_sha:
         return capture
@@ -174,6 +204,33 @@ def edition_disclosures(root, summary):
         if digest(url) == sha and retained(sha):
             capture["documents"][kind] = sha
     return capture
+
+
+def disclosures_for_run(root, journal):
+    direct = edition_disclosures(root, journal)
+    if (
+        not isinstance(journal, dict)
+        or not journal.get("resource_receipts")
+        or journal.get("disclosure_error")
+        or direct.get("documents")
+    ):
+        return direct
+    promoted = root / "_exports" / "ingest-status.json"
+    try:
+        if not promoted.is_file() or promoted.stat().st_size > 32 * 1024**2:
+            return direct
+        status = json.loads(promoted.read_bytes())
+    except (ValueError, OSError):
+        return direct
+    sealed = status.get("raw_attempt_journal") if isinstance(status, dict) else None
+    if (
+        isinstance(sealed, dict)
+        and sealed.get("path_resolution") == "relative_to_finalized_export_root"
+        and sealed.get("head_digest") == journal.get("head_digest")
+        and sealed.get("session_id") == journal.get("session_id")
+    ):
+        return edition_disclosures(promoted.parent, sealed, day=root.name)
+    return direct
 
 
 def decimal_value(value):
@@ -300,6 +357,91 @@ def comparable_tier(entry, method):
     return tier
 
 
+def unknown_ranges(raw, method):
+    ranges = []
+    for entry in raw if isinstance(raw, list) else [None]:
+        if isinstance(entry, dict) and comparable_tier(entry, method) is not None:
+            continue
+        tiers = entry.get("tiers") if isinstance(entry, dict) else None
+        for tier in tiers if isinstance(tiers, list) and tiers else [None]:
+            if not isinstance(tier, dict) or tier.get("unitOfMeasure") != "DOLLAR":
+                ranges.append((None, None))
+                continue
+            lo, hi = decimal_value(tier.get("minimumValue")), decimal_value(tier.get("maximumValue"))
+            ranges.append((lo, hi if lo is not None and hi is not None and hi >= lo else None))
+    return ranges
+
+
+def source_bounds(entry, floors, unknown, prefix, raw_pos, source_url, digest, day, observed):
+    tiers = entry.get("tiers") or []
+    single = (
+        isinstance(tiers, list)
+        and len(tiers) == 1
+        and isinstance(tiers[0], dict)
+        and tiers[0].get("unitOfMeasure") == "DOLLAR"
+    )
+    tier = tiers[0] if single else {}
+    floor, cap = decimal_value(tier.get("minimumValue")), decimal_value(tier.get("maximumValue"))
+    min_kind = "inclusive" if floor is not None else "unknown"
+    upper = cap if cap is not None and floor is not None and cap >= floor else None
+    overlaps = any(
+        (upper is None or lo is None or lo <= upper) and (floor is None or hi is None or floor <= hi)
+        for lo, hi in unknown
+    )
+    if overlaps:
+        max_kind = "unknown"
+    elif single and "maximumValue" not in tier:
+        max_kind = "open"
+    elif cap is None or floor is None or cap < floor:
+        max_kind = "unknown"
+    elif any(value is not None and floor < value < cap for value in floors):
+        max_kind = "unknown"
+    elif cap > floor and cap in floors:
+        max_kind = "exclusive"
+    else:
+        max_kind = "inclusive"
+    cdr = {
+        "minimum": amount_text(floor),
+        "maximum": amount_text(cap),
+        "minimumKind": min_kind,
+        "maximumKind": max_kind,
+        "sourceSha256": digest,
+        "sourcePointer": f"{prefix}/depositRates/{raw_pos}/tiers/0" if single else None,
+        **({"observedOn": day} if observed else {}),
+    }
+    if source_url:
+        cdr["url"] = source_url
+    return cdr, floor, cap
+
+
+def attach_retail(proof, cdr, row, entry, entries, account, document, floor, cap):
+    rate, quoted = decimal_value(row.get("rate")), decimal_value(entry.get("rate"))
+    bands = [band for band in account[3] if rate is not None and decimal_value(band[2]) == rate * 100]
+    duplicates = sum(1 for _, item in entries if decimal_value(item.get("rate")) == quoted)
+    if rate is None or quoted not in (rate, rate * 100) or len(bands) != 1 or duplicates != 1:
+        return
+    low, high, percent = bands[0]
+    precision = "whole_dollar" if account[1] == "business" else "cent"
+    top = "open" if high is None else "inclusive"
+    proof["retail"] = {
+        **document,
+        "minimum": low,
+        "maximum": high,
+        "minimumKind": "inclusive",
+        "maximumKind": top,
+        "precision": precision,
+        "quotedPercent": percent,
+    }
+    proof["minimumStatus"] = endpoint_status(
+        floor, cdr["minimumKind"], decimal_value(low), "inclusive", "cent"
+    )
+    proof["maximumStatus"] = endpoint_status(cap, cdr["maximumKind"], decimal_value(high), top, precision)
+    statuses = (proof["minimumStatus"], proof["maximumStatus"])
+    proof["status"] = (
+        "conflict" if "conflict" in statuses else "unverified" if "unverified" in statuses else "verified"
+    )
+
+
 def annotate_rates(rows, base, record, source, source_url, day, capture):
     """Append evidence only to the matching producer-owned account and source tier."""
     account = ACCOUNTS.get(base.get("product_id"))
@@ -327,42 +469,25 @@ def annotate_rates(rows, base, record, source, source_url, day, capture):
     receipt = capture.get("products", {}).get(base["product_id"], {}) if capture else {}
     observed = receipt.get("sha256") == digest
     current = observed and effective_at(record, receipt["observedAt"])
+    comparable = [comparable_tier(entry, account[2]) for _, entry in entries]
+    unknown = unknown_ranges(raw, account[2])
+    product_verified = (
+        current
+        and document
+        and base.get("product_name") == account[0]
+        and reviewed_audience(record)
+        and record.get("productId") == base["product_id"]
+        and record.get("currency") in (None, "AUD")
+        and source_url == CDR_BASE + base["product_id"]
+    )
     for row in rows:
         pos = row["rate_index"] - 1
         if pos < 0 or pos >= len(entries) or row.get("rate_family") != "deposit":
             continue
         raw_pos, entry = entries[pos]
-        tiers = entry.get("tiers") or []
-        single = (
-            isinstance(tiers, list)
-            and len(tiers) == 1
-            and isinstance(tiers[0], dict)
-            and tiers[0].get("unitOfMeasure") == "DOLLAR"
+        cdr, floor, cap = source_bounds(
+            entry, floors, unknown, prefix, raw_pos, source_url, digest, day, observed
         )
-        tier = tiers[0] if single else {}
-        floor, cap = decimal_value(tier.get("minimumValue")), decimal_value(tier.get("maximumValue"))
-        min_kind = "inclusive" if floor is not None else "unknown"
-        if single and "maximumValue" not in tier:
-            max_kind = "open"
-        elif cap is None or floor is None or cap < floor:
-            max_kind = "unknown"
-        elif any(value is not None and floor < value < cap for value in floors):
-            max_kind = "unknown"
-        elif cap > floor and cap in floors:
-            max_kind = "exclusive"
-        else:
-            max_kind = "inclusive"
-        cdr = {
-            "minimum": amount_text(floor),
-            "maximum": amount_text(cap),
-            "minimumKind": min_kind,
-            "maximumKind": max_kind,
-            "sourceSha256": digest,
-            "sourcePointer": f"{prefix}/depositRates/{raw_pos}/tiers/0" if single else None,
-            **({"observedOn": day} if observed else {}),
-        }
-        if source_url:
-            cdr["url"] = source_url
         proof = {
             "schemaVersion": 1,
             "status": "unverified",
@@ -371,46 +496,14 @@ def annotate_rates(rows, base, record, source, source_url, day, capture):
             "cdr": cdr,
         }
         row["balance_scope_evidence"] = proof
-        expected_url = CDR_BASE + base["product_id"]
         if (
-            not observed
-            or not current
-            or not document
-            or base.get("product_name") != account[0]
-            or not reviewed_audience(record)
-            or record.get("productId") != base["product_id"]
-            or record.get("currency") not in (None, "AUD")
-            or comparable_tier(entry, account[2]) is None
-            or decimal_value(row.get("balance_min")) != floor
-            or decimal_value(row.get("balance_max")) != cap
-            or source_url != expected_url
-            or not single
-            or row.get("rate_type") != "VARIABLE"
+            product_verified
+            and comparable[pos] is not None
+            and floor is not None
+            and decimal_value(row.get("balance_min")) == floor
+            and decimal_value(row.get("balance_max")) == cap
         ):
-            continue
-        rate, quoted = decimal_value(row.get("rate")), decimal_value(entry.get("rate"))
-        bands = [band for band in account[3] if rate is not None and decimal_value(band[2]) == rate * 100]
-        duplicates = sum(1 for _, item in entries if decimal_value(item.get("rate")) == quoted)
-        if rate is None or quoted not in (rate, rate * 100) or len(bands) != 1 or duplicates != 1:
-            continue
-        low, high, percent = bands[0]
-        precision = "whole_dollar" if account[1] == "business" else "cent"
-        top = "open" if high is None else "inclusive"
-        proof["retail"] = {
-            **document,
-            "minimum": low,
-            "maximum": high,
-            "minimumKind": "inclusive",
-            "maximumKind": top,
-            "precision": precision,
-            "quotedPercent": percent,
-        }
-        proof["minimumStatus"] = endpoint_status(floor, min_kind, decimal_value(low), "inclusive", "cent")
-        proof["maximumStatus"] = endpoint_status(cap, max_kind, decimal_value(high), top, precision)
-        statuses = (proof["minimumStatus"], proof["maximumStatus"])
-        proof["status"] = (
-            "conflict" if "conflict" in statuses else "unverified" if "unverified" in statuses else "verified"
-        )
+            attach_retail(proof, cdr, row, entry, entries, account, document, floor, cap)
 
 
 def mark_missing_evidence(row):
