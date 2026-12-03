@@ -17,7 +17,7 @@ from app_payload_bank_rate_source import historical_banks
 
 OBSERVATION_FIELDS = frozenset({
     "rate", "comparison_rate", "ongoing_rate", "last_updated", "rate_index",
-    "exact_alert_eligible", "bank_rate_tier",
+    "exact_alert_eligible", "bank_rate_tier", "balance_scope_evidence",
 })
 
 
