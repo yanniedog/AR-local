@@ -260,3 +260,18 @@ def test_canary_monitor_records_over_budget_host_swap_in_and_completes(monkeypat
     assert value["cold_swap_in_bytes"] == over * 16384
     with pytest.raises(RuntimeError, match="host_cold_swap_in_budget"):
         resources.monitor(child, Path("unused"), resources.Limits(), host(), {**receipt(), "samples": 0, "peak_processes": 0})
+
+def test_extended_duration_requires_explicit_canary_and_bound_receipt():
+    resources.Limits(runtime_seconds=9000, canary_minutes=150).validate()
+    with pytest.raises(ValueError):
+        resources.Limits(runtime_seconds=9001, canary_minutes=150).validate()
+    value = receipt()
+    del value["limits"]["canary_minutes"]
+    resources.require_receipt(value)
+    value["limits"].update(canary_minutes=150, runtime_seconds=8985)
+    with pytest.raises(ValueError, match="selected"):
+        resources.require_receipt(value)
+    with pytest.raises(ValueError, match="canary unit"):
+        resources.require_receipt(value, expected_canary_minutes=150)
+    value["cgroup"] = "/sys/fs/cgroup/system.slice/ar-local-quality-canary-123abc.service"
+    resources.require_receipt(value, expected_canary_minutes=150)
