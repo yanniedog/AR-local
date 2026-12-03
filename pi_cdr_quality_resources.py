@@ -42,11 +42,13 @@ class Limits:
     runtime_seconds: float = 5400.0
     cold_swap_in_bytes: int = 16 * 1024**2
 
+    canary_minutes: int = 90
+
     def validate(self) -> None:
         if (not 0 < self.margin_bytes < self.workload_bytes <= 3 * GIB
                 or self.reserve_bytes < 2 * GIB or not 0 < self.address_space_bytes <= 3 * GIB
                 or not 0.01 <= self.sample_seconds <= 0.1 or not 0.2 <= self.max_sample_gap_seconds <= 2
-                or not 0 < self.runtime_seconds <= 5400
+                or self.canary_minutes not in (90, 150) or not 0 < self.runtime_seconds <= self.canary_minutes * 60
                 or type(self.cold_swap_in_bytes) is not int or not 0 <= self.cold_swap_in_bytes <= 16 * 1024**2):
             raise ValueError("resource limits exceed the reviewed maximum or weaken the host reserve")
 
@@ -223,7 +225,12 @@ def process_memory(pid: int, cgroup: Path, proc: Path, *, exit_deadline: float |
             # After it expires, poll without waiting: omission still requires
             # kernel exit proof; unreadable accounting on a live handle fails.
             wait_ms = max(0, min(250, int((exit_deadline - time.monotonic()) * 1000)))
-            if descriptor is not None and not pidfd_exited(descriptor, wait_ms):
+            try:
+                exited = descriptor is not None and pidfd_exited(descriptor, wait_ms)
+            except RuntimeError as exit_error:
+                # An unreadable exit handle still fails, with PID/state diagnostics.
+                raise MemoryAccountingError(pid, proc, exit_error) from exit_error
+            if descriptor is not None and not exited:
                 raise MemoryAccountingError(pid, proc, error) from error
         except (OSError, KeyError, ValueError) as error:
             raise MemoryAccountingError(pid, proc, error) from error
@@ -376,6 +383,8 @@ def supervise(command: list[str], output: Path, limits: Limits, *,
     pressure_context = None
     try:
         cgroup = own_cgroup()
+        if limits.canary_minutes == 150 and not re.fullmatch(r"ar-local-quality-canary-[a-z0-9]+\.service", cgroup.name):
+            raise ValueError("extended runtime requires a quality canary unit")
         if members(cgroup) != {os.getpid()}:
             raise RuntimeError("new workload cgroup already contains another process")
         owned = True
@@ -452,7 +461,7 @@ def supervise(command: list[str], output: Path, limits: Limits, *,
 
 
 def require_receipt(receipt: dict, *, expected_operation=None, expected_commit=None,
-                    expected_profile=None, record_host_swap_out: bool = False) -> None:
+                    expected_profile=None, expected_canary_minutes=90, record_host_swap_out: bool = False) -> None:
     if expected_profile is not None:
         if expected_profile not in ("legacy", "allocation-v1"):
             raise ValueError("unsupported expected pressure profile")
@@ -462,6 +471,11 @@ def require_receipt(receipt: dict, *, expected_operation=None, expected_commit=N
     if "failed_pressure_capture" in receipt:
         raise ValueError("failed pressure capture cannot be accepted")
     limits = Limits(**receipt["limits"])
+    if limits.canary_minutes != expected_canary_minutes:
+        raise ValueError("resource receipt differs from selected canary duration")
+    if expected_canary_minutes == 150 and not re.fullmatch(
+            r"ar-local-quality-canary-[a-z0-9]+\.service", Path(receipt.get("cgroup", "")).name):
+        raise ValueError("extended receipt requires a quality canary unit")
     limits.validate()
     progress = swap_progress(receipt["last_host_sample"], receipt["baseline"], receipt["baseline"].get("admission_sample"))
     pressure_verified = False
@@ -495,6 +509,7 @@ def require_receipt(receipt: dict, *, expected_operation=None, expected_commit=N
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--canary-minutes", type=int, choices=(90, 150), default=90)
     parser.add_argument("--runtime-seconds", type=float, default=5400)
     parser.add_argument("--workload-mib", type=int, default=3072)
     parser.add_argument("--margin-mib", type=int, default=512)
@@ -505,7 +520,7 @@ def main(argv=None) -> int:
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     result = supervise(command, args.output, Limits(workload_bytes=args.workload_mib * 1024**2,
         margin_bytes=args.margin_mib * 1024**2, address_space_bytes=args.address_space_mib * 1024**2,
-        runtime_seconds=args.runtime_seconds), pressure_binding_sha256=args.pressure_binding_sha256,
+        runtime_seconds=args.runtime_seconds, canary_minutes=args.canary_minutes), pressure_binding_sha256=args.pressure_binding_sha256,
         # This CLI is the quality-canary supervisor (pi_cdr_quality_activate).
         record_host_swap_out=True)
     print(json.dumps({"result": result["result"], "resource_receipt": str(args.output)}), flush=True)

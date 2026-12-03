@@ -10,11 +10,12 @@ from typing import Any, Callable, Mapping
 from jsonschema import Draft202012Validator
 
 from .identity import canonical_json, digest, exact_value, timestamp, utc_now
-from .historical import build_historical_target, historical_scope, validate_historical_target
+from .historical import build_historical_target, historical_scope
 from .incorporated import validate_target, output_scope
 from .observation_checks import context_document_state
 from .parameter_registry import validate_parameter_terms, validate_registry_context
 from .store import EvidenceStore, validate_clause_locator
+from .worker_input import worker_input
 
 STAGING_SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "product_terms" / "analysis-staging-v1.schema.json"
 
@@ -52,8 +53,10 @@ class EmptyAnalysisText(ValueError):
 
 def require_analysis_text(store, text_sha256):
     # Only test content; do not change retained bytes or source span offsets.
-    if not store.read_blob(text_sha256).decode('utf-8').strip():
+    text = store.read_blob(text_sha256).decode('utf-8')
+    if not text.strip():
         raise EmptyAnalysisText('empty_extracted_text')
+    return text
 
 
 class TermsQueue:
@@ -66,7 +69,6 @@ class TermsQueue:
         """Context binds product keys, source snapshots, registry and validator."""
         validate_registry_context(context, new_job=True)
         from .structured_admission import validate_context
-        validate_context(self.store, extraction_id, context)
         if priority not in (0, 1, 2):
             raise ValueError("Priorities are 0 changed current, 1 current, 2 historical")
         if not isinstance(context.get("product_keys"), list) or not context["product_keys"]:
@@ -74,14 +76,13 @@ class TermsQueue:
         if any(not isinstance(key, str) or not key for key in context["product_keys"]):
             raise ValueError("Every analysis product key must be nonempty text")
         exact_value(context)
-        if "historical_target" in context:
-            if priority != 2:
-                raise ValueError("Historical-only targets cannot become current jobs")
-            validate_historical_target(self.store, extraction_id, context)
+        if "historical_target" in context and priority != 2:
+            raise ValueError("Historical-only targets cannot become current jobs")
         if "incorporated_target" in context:
             if priority == 2:
                 raise ValueError("Incorporated candidates cannot become historical jobs")
             validate_target(self.store, extraction_id, context)
+        validate_context(self.store, extraction_id, context)
         context_sha = digest(context)
         identity = digest([extraction_id, context_sha])
         body_sha = self.store.put_blob(canonical_json(context).encode("utf-8"))
@@ -89,24 +90,25 @@ class TermsQueue:
         with self.store.db:
             if not self.store.db.in_transaction:
                 self.store.db.execute('BEGIN IMMEDIATE')
-            validate_context(self.store, extraction_id, context)
+            structure = validate_context(self.store, extraction_id, context)
             if completion_guard:
                 # Context blob I/O is outside the transaction. An orphan blob
                 # is retained evidence, not authority to admit an analysis job.
                 completion_guard()
-            self._insert_job(identity, extraction_id, context_sha, body_sha, priority, observed)
+            self._insert_job(identity, extraction_id, context_sha, body_sha, priority, observed, context, structure)
             if completion_guard:
                 # Wall-clock lease expiry can occur while SQLite is writing.
                 # Refusal rolls back all job/event/priority writes together.
                 completion_guard()
         return identity
 
-    def _insert_job(self, identity, extraction_id, context_sha, body_sha, priority, observed):
+    def _insert_job(self, identity, extraction_id, context_sha, body_sha, priority, observed, context, structure=None):
         extraction = self.store.db.execute('SELECT text_sha256 FROM extractions WHERE extraction_id=?',
                                            (extraction_id,)).fetchone()
         if not extraction:
             raise ValueError('Analysis job has no retained extraction')
-        require_analysis_text(self.store, extraction['text_sha256'])
+        text = require_analysis_text(self.store, extraction['text_sha256'])
+        worker_input(extraction_id, context_sha, context, text, structure)
         self.store.db.execute("INSERT OR IGNORE INTO analysis_jobs VALUES (?,?,?,?,?,?)",
                               (identity, extraction_id, context_sha, body_sha, priority, observed))
         if not self.store.db.execute("SELECT 1 FROM job_events WHERE job_id=?", (identity,)).fetchone():
@@ -120,14 +122,14 @@ class TermsQueue:
             raise ValueError("Incorporated enqueue requires a live guarded current transaction")
         completion_guard()
         from .structured_admission import validate_context
-        validate_context(self.store, extraction_id, context)
+        structure = validate_context(self.store, extraction_id, context)
         validate_target(self.store, extraction_id, context)
         exact_value(context)
         context_sha = digest(context)
         identity = digest([extraction_id, context_sha])
         body_sha = self.store.put_blob(canonical_json(context).encode('utf-8'))
         completion_guard()
-        self._insert_job(identity, extraction_id, context_sha, body_sha, priority, timestamp(utc_now()))
+        self._insert_job(identity, extraction_id, context_sha, body_sha, priority, timestamp(utc_now()), context, structure)
         completion_guard()
         return identity
 
@@ -285,10 +287,8 @@ class TermsQueue:
         validate_context(self.store, job['extraction_id'], context)
         require_analysis_text(self.store, job["text_sha256"])
         self.store.read_blob(job["content_sha256"])
-        if "historical_target" in context:
-            if job["priority"] != 2:
-                raise ValueError("Historical-only target was assigned current priority")
-            validate_historical_target(self.store, job["extraction_id"], context)
+        if "historical_target" in context and job["priority"] != 2:
+            raise ValueError("Historical-only target was assigned current priority")
         if "incorporated_target" in context:
             if job['priority'] == 2:
                 raise ValueError('Incorporated candidate was assigned historical priority')

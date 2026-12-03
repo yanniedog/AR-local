@@ -13,6 +13,7 @@ import math
 import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
 from cdr_lvr import intersect_bounds, interval_tier, invalid_structured_bounds, minimum_inclusive, percent as lvr_percent
 from cdr_term_deposit_normalize import (
     normalize_interest_payment as normalize_term_deposit_interest_payment,
@@ -775,6 +776,9 @@ def ribbon_columns_for_bank_rate_row(
         eligibility=product_eligibility,
     )
 
+    if flat_base.get("public_rate_disposition") == WITHDRAWAL_PENALTY_DISPOSITION:
+        return defaults
+
     if dataset == "Mortgage" and rate_family == "lending":
         structured = _lower_join(flat_base.get("loan_purpose") or "", str(cleaned_item.get("loanPurpose") or ""))
         security_purpose = "investment" if "invest" in structured else "owner_occupied"
@@ -876,7 +880,9 @@ def ribbon_columns_for_bank_rate_row(
 
         b_min, b_max = parse_tier_bounds(cleaned_item)
         payment_text = str(cleaned_item.get("additionalInfo") or "")
-        interest_payment = normalize_interest_payment(cleaned_item, term_m)
+        interest_payment = normalize_term_deposit_interest_payment(
+            cleaned_item, term_m, product_description=flat_base.get("description") or "",
+        )
         deposit_rate_display = str(
             cleaned_item.get("depositRateType")
             or cleaned_item.get("rateType")

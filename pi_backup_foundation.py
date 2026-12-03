@@ -14,7 +14,7 @@ import stat
 import sys
 import time
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -488,7 +488,40 @@ def _verify_restored_manifest_files(
     return verify_restored_manifest_files(manifest, destination)
 
 
-def _prepare_restore_destination(policy, scratch_root, snapshot_id):
+def _create_restore_directory(scratch_root: Path, destination_name: str) -> Path:
+    """Create the destination relative to validated, no-follow directory handles."""
+    owner = os.geteuid()
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(scratch_root.anchor, flags)
+    try:
+        for part in scratch_root.parts[1:]:
+            checkpoint()
+            parent = os.fstat(directory)
+            if parent.st_uid not in {0, owner}:
+                raise ValueError("scratch restore parent is not trusted")
+            # Sticky parents (such as /tmp) protect entries owned by this account or root.
+            if parent.st_mode & 0o022 and not parent.st_mode & stat.S_ISVTX:
+                raise ValueError("scratch restore parent is writable by another account")
+            try:
+                child = os.open(part, flags, dir_fd=directory)
+            except FileNotFoundError:
+                try:
+                    os.mkdir(part, mode=0o700, dir_fd=directory)
+                except FileExistsError:
+                    pass  # A concurrent creator won. Open and validate its directory.
+                child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        info = os.fstat(directory)
+        if info.st_uid != owner or info.st_mode & 0o077:
+            raise ValueError("scratch restore root must be owned by and private to this account")
+        os.mkdir(destination_name, mode=0o700, dir_fd=directory)
+        return scratch_root / destination_name
+    finally:
+        os.close(directory)
+
+
+def _prepare_restore_destination(policy, scratch_root, snapshot_id, custody):
     checkpoint()
     configured = scratch_root.expanduser()
     if not configured.is_absolute():
@@ -500,13 +533,11 @@ def _prepare_restore_destination(policy, scratch_root, snapshot_id):
         checkpoint()
         if scratch_root == forbidden or forbidden in scratch_root.parents or scratch_root in forbidden.parents:
             raise ValueError("scratch restore must be outside backup storage")
-    scratch_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    checkpoint()
-    if not scratch_root.is_dir() or scratch_root.is_symlink():
-        raise ValueError("scratch restore root is not a real directory")
-    destination = scratch_root / f"restore-{snapshot_id}-{uuid.uuid4().hex[:8]}"
-    destination.mkdir()
-    return destination
+    destination_name = f"restore-{snapshot_id}-{uuid.uuid4().hex[:8]}"
+    if os.name == "nt":
+        from pi_backup_restore_windows import create_restore_directory
+        return create_restore_directory(scratch_root, destination_name, custody)
+    return _create_restore_directory(scratch_root, destination_name)
 
 
 def _restore_payload(verified, snapshot, destination, deadline):
@@ -570,6 +601,7 @@ def restore_drill(
     snapshot = policy.backup_dir / "snapshots" / snapshot_id
     verified: dict = {"manifest": {}}
     destination = None
+    custody = ExitStack()
     failure: Exception | None = None
     result: dict[str, object] = {"ok": False, "findings": []}
     try:
@@ -577,7 +609,7 @@ def restore_drill(
             verified.update(verify_snapshot(snapshot, evidence=verified))
             if not verified["ok"]:
                 raise ValueError(f"snapshot verification failed: {verified['findings']}")
-            destination = _prepare_restore_destination(policy, scratch_root, snapshot_id)
+            destination = _prepare_restore_destination(policy, scratch_root, snapshot_id, custody)
             result = _restore_payload(verified, snapshot, destination, deadline)
     except Exception as exc:
         failure = exc
@@ -589,6 +621,8 @@ def restore_drill(
         except OSError as exc:
             result["ok"] = False
             result["findings"].append(f"scratch_cleanup_failed:{type(exc).__name__}")
+        finally:
+            custody.close()
     receipt = {**policy.plan_identity(), "schema_version": 1, "restore_acceptance_version": 1, "snapshot_id": snapshot_id, "created_at": utc_now(), "started_at": started_at, "completed_at": utc_now(), "operator": operator, "candidate_code_sha": verified["manifest"].get("candidate_code_sha"), "manifest_sha256": verified.get('manifest_sha256'), "scratch_path": str(destination) if destination else None, "scratch_retained": destination is not None and destination.exists(), "exact_commands": exact_commands, "deviations": [], "deviation_authorization": None, "checks": result, "result": "PASS" if result["ok"] else "FAIL"}
     receipt_name = f"{snapshot_id}.restore.{uuid.uuid4().hex}.json"
     receipt_path = policy.backup_dir / "receipts" / receipt_name

@@ -294,3 +294,19 @@ def test_ready_time_recomputes_workload_and_cleanup_window(monkeypatch, remainin
     else:
         assert activate.pressure_launch_budget(command, now+timedelta(seconds=remaining)) == expected
         assert command == [f'--property=RuntimeMaxSec={expected}s','--runtime-seconds',str(expected-15)]
+
+@pytest.mark.parametrize("remaining,maximum,reserve,expected", [
+    (12000, 5400, 76, 5400), (12000, 9000, 76, 9000), (900, 9000, 76, 824),
+    (900, 9000, 180, 720)])
+def test_selected_ceiling_keeps_cleanup_reserve(monkeypatch, remaining, maximum, reserve, expected):
+    now = datetime(2026, 12, 3, 17, 0, tzinfo=activate.TZ)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(activate, "datetime", Clock)
+    command = ["--property=RuntimeMaxSec=0s", "--runtime-seconds", "0"]
+    assert activate.pressure_launch_budget(command, now + timedelta(seconds=remaining), maximum, reserve) == expected
+    assert command == [f"--property=RuntimeMaxSec={expected}s", "--runtime-seconds", str(expected - 15)]

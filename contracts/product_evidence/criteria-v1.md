@@ -30,7 +30,7 @@ decoded in aggregate. Exhaustion refuses optional preparation without truncation
 
 ## Facts and sources
 
-Existing conservative feature facts remain unchanged. Additional criteria retain
+Feature facts use the primary detail projection for the same edition. Additional criteria retain
 the existing fact fields plus `criteriaVersion:1`, `valueType`, `evidenceState`,
 `sourcePath`, and `sourcePathBasis`. Decimal values/bounds are exact strings.
 Source code, units, fee cadence, parent groups and condition text remain separate.
@@ -58,11 +58,17 @@ current document checks. No fetch, interpretation or writable evidence-store
 initialization occurs during optional packaging. Corrupt optional archives fail
 only that optional attempt. Captured availability is distinct from applicability.
 
-Optional feature facts preserve the legacy ID and every semantic field. Only a
+Optional feature facts carry the primary detail fact ID and every semantic field for that edition. Only a
 unique exact featureType match with an existing raw `_sourcePaths` entity
 locator gains sourcePath/sourcePathBasis metadata. Repeated feature types and
-legacy exports without the map remain unannotated. The primary detail asset
-and its conservative feature-presence guards remain unchanged.
+legacy exports without the map remain unannotated.
+
+Across editions, IDs identify the projected evidence. A change from unknown to
+affirmative produces a different ID. Consumers compare evidence within the pinned
+edition and revalidate saved fact identities when the edition changes. A structured
+card or BPAY declaration can carry its recognised payment method name. An exact
+raw feature document locator qualifies its own feature type. Unmapped or malformed
+locators retain an unknown scope. Historical editions retain their published IDs.
 
 ## Version 2 lossless wire encoding
 

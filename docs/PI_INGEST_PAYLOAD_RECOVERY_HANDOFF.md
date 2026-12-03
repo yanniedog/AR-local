@@ -38039,3 +38039,91 @@ Production remains unchanged and clean at 8590e238d00f093e7f6d20fccfc2377c7abf1a
 - Under exclusive pi-shared-task admission (ar-local-queue-task-1c7fb50cd3a04592b4657a7b76669af2.service), Pi candidate /srv/ar-local/quality-candidate-b783b5663d52 prepared cleanly at b783b566 / fe551c2175d341255ccc2f732413b6f1c180f451 (PREPARED) and passed VerifiedAuditCache validation against /srv/ar-local/quality-audit-cache-gh-43544626096-1/manifest.json (SHA 257e9a428019fe8fad7a3057078721c40cc827e1ee24af4d3d22fbffa40b7478, 210 entries, origin 6c26aecdd334afe782dc78ec759365a1c209fa56).
 - Full D027 dispatch 43592587955 (11:59:27Z / 22:59:27 AEDT) was held in queue as ar-local-queue-task-ca0ab013d50d4a41acbc4c5229694643.service (seq 559, wait-timeout 1800s) and denied admission (would-cross-ingest-start) because pi-quality-canary.yml requests --max-runtime 6000 plus 60s stop grace, crossing the 00:30 AEDT ingest quiet window. Wait-timeout terminated cleanly at 12:29:45Z; step 16 cleanup succeeded at 12:29:47Z. Recheck at 23:31:25 AEDT confirms empty queue, zero canary units or operation directory on Pi, 996841533440B free, and unrelated avalon-monitor-zpool/cycle jobs observed.
 - Next (2026-11-15 03:30 AEDT post-quiet window after 01:00 natural ingest): verify natural ingest completion, dispatch D027 per d027-dispatch-b783b566-0330-plan.json on exact b783b566, pull D027 payload -> shipping bf28a0c0 audit -> app-binding -> stage v2 -> seal -> dry-run/activate -> manual 00:30 install & postapply verification -> live Pi dashboard & verify:local -> verify public assets, Drive archive, and fresh remote restore. PR1162 and held consumer branches remain held; SMTP deferred.
+
+
+## Checkpoint 80 — 2026-12-02, intermediate D-027 cold audit and producer reconciliation
+
+Created 2026-12-02 23:08 AEDT (12:08 UTC) by Codex for the AR-local operator. Result `RUNNING`. Previous entry: Checkpoint 79 (2026-11-14). December readbacks supersede its production and candidate pointers. Root is the sole Pi operator. The user authorized clearing the producer queue and bringing the Pi to its verified head. No deviation or new Drive authority was granted.
+
+**Controlled identity.** ARL-OPS-001 v1.5, document commit `9094a8e115958fcaf2cb36525736bd5e297e6b04`, controlled SHA-256 `a512b7424de16dabf7d0b71db00539b4b0b653d1239749bceda6b27e05bd7ada`. Raw Git blob SHA-256 (LF) `f83e32f11f409bdae401dd8d736d11d93e1f190d72f8f7631bec18ff263a7684`; Windows checkout (CRLF) `d7be2c8a437baba8babc4f777cd3022c004a5e1a08b8c41edba6d3e8e0a226a4`. D-027 governs this private qualification. No older execution is being resumed under a substituted plan identity.
+
+**Production and observation.** The Pi checkout `/srv/ar-local/AR-local` was reported clean at `3e99a6d4835e6059bdc2c63b7be91f5664e2dfa7`. Hosted preflight independently read that HEAD at 22:42 AEDT. The December 2 natural service finished successfully at 02:02:41 AEDT. Root read `/srv/ar-local/data/state/observation-pointers-v2/latest-observation.json` (300 bytes, SHA-256 `d67e4e1ec97ab731ab064c9da84893c1d9f2a3b152b2915071b0b73819e77143`), schema 2, generation `obs-2026-12-02-0bb3e4e262b937d5`. The pointer contains no catalog sequence. The retained capture journal head is `30ee31d3add4db6cf4e85bed7d6c213544a3554fdfd4a126f4308a8661b21ac0`. The immutable public edition `app-payload-2026-12-02-r000001` was published at 14:53:14 UTC on December 1, with decoded core SHA-256 `1baf20d0cd403c207127a7d6aae910e7c277fd1a2386827362e8a3b97318bb08`. Finalization by the corrected producer, a new public edition, its consumer retest and post-deployment dashboard acceptance remain open. [Public manifest](https://ar-app-data.jkokavec.workers.dev/v1/release/app-payload-2026-12-02-r000001/manifest.json)
+
+**Producer and app evidence.** The refreshed AR-app #666 check flagged 84 numeric absences, 134 payment frequencies and seven scope differences. All 84 numeric values matched their originally captured source rows. All 134 cadence flags were traced to the captured offer; the joined fixes matched 132 later schedules, while both Judo two-year offers retained their captured monthly cadence. The scope cases were five Rabobank Notice Saver savings rates, a Great Southern product-level five-month term and TCU0030's early-withdrawal penalty. The private replay of 28 retained bodies produced 992 source rates, 991 catalogue programmes, 1,151 evidence entries and zero comparable TCU0030 penalty facts. #1209, #1211, #1223, #1227 and #1224 had merged by this checkpoint; the last of those brought upstream to `57c969b419cb7f95f2824022bc1705418c06b808`. The complete tested private composition includes still-open work such as #1225. The released AR-app 1.0.443 source at `1424310308a89bb48e20271364f0cf00045693d4` passed 29 revision-reader assertions. Actual final candidate compatibility remains open. [Consumer evidence](https://github.com/yanniedog/AR-app/blob/108c977a909fa94df015d824a0623a2a2fb21bc1/rate-evidence.json) · [Producer investigation #1208](https://github.com/yanniedog/AR-local/issues/1208#issuecomment-7344752152)
+
+**D-027.** Earlier operations for `6324579828f78fc0741d557fbf49bf9d569cb17b` timed out in the historical audit. Their sealed complete calculations progressed from 161 to 210 to 226 entries, each with zero rejected and original result FAIL. The last 226-entry seal has SHA-256 `a71acda8db567e90c3557d7556467c1ba47d465de71fe8b7219945445152ad8c`. The auditor hashes the complete requirements file, so the patched pins invalidate that seal on #1227. The three guarded steps took 89m50s, 89m54s and 89m54s. [Cold run](https://github.com/yanniedog/AR-local/actions/runs/46801497502) · [Second run](https://github.com/yanniedog/AR-local/actions/runs/46814227167) · [Third run](https://github.com/yanniedog/AR-local/actions/runs/46826594390) · [Last seal](https://github.com/yanniedog/AR-local/actions/runs/46839606070)
+
+The matched interpreter preparation passed for intermediate candidate `6a157208cb865e20cc1d894b48ef45d8f5c6cd95` (Python 3.13.5, Pillow 13.0.0, pypdf 6.21.4). The clean-candidate gate admitted `/srv/ar-local/quality-candidate-6a157208cb86`. The guarded step of `gh-46874158820-1` started at 22:45:02 AEDT on the prepared interpreter, with no imported cache. At this checkpoint the hosted run was in progress. The final queue head is still unqualified. [Preparation](https://github.com/yanniedog/AR-local/actions/runs/46873672056) · [Intermediate canary](https://github.com/yanniedog/AR-local/actions/runs/46874158820)
+
+**Independent backup state.** Preserve the accepted fallback and operator Drive write hold D-028. The observed Drive service and timer were inactive; the service had no recorded main-exit timestamp. No December 2 backup, independent restore, catalog sequence or fresh hold-installation proof was observed. Preserve original receipts and selections. [Drive hold](DRIVE_WRITE_HOLD.md)
+
+**Private evidence.** Relative paths under the operator's `~/.codex/audit-evidence/ar-local-pipeline-20261202/`. Sizes are bytes and digests are SHA-256.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `cold-audit-admission-6a157208.json` | 3946 | `dda4e3fbbe4b11ebf8a314ad803bca2e9869c5aba92accca48430da01939c193` |
+| `retained-666-bodies.json` | 920959 | `85e9a3a79e4ec73ecbb59c368eabac0addae3a43ed739db857bc357cfc0afa09` |
+| `dec02-666-numeric-reconciliation.json` | 107532 | `e8999a7b3c1bda35617a10893d8808b54abd94fc8212ba15c42745b66e295139` |
+| `dec02-td-cadence-joined-replay.json` | 119453 | `1f002f8c720e5d977f3428e780ec0a1e67ffa56010c947454364fee34d60701c` |
+| `full-28-replay-63a350d66a03.json` | 21971 | `3744386ee1bc2b3f83d2697c99f0bef35d7d56277760931a9bb1021cc4b34ff0` |
+| `d027-app-443-source/source-receipt.json` | 1600 | `a7d597b5c09276c00c384599595d20815ff11becd236eecafe7a5db7a234843d` |
+
+**Next action.** Root may inspect the existing operation now with `gh run view 46874158820 --repo yanniedog/AR-local`. Recover its original terminal resource, suite, source-audit and service evidence and verify queue/cgroup cleanup. Stop on ambiguous ownership, source/runtime drift or a missing receipt. A failed operation with a clean group, completed exact-suite proof, unchanged original checkout/runtime and completed audit entries is eligible for a separate sealed calculation cache under the [reuse procedure](CDR_QUALITY_AUDIT_REUSE.md). Recheck content, complete audit closure, runtime and manifest hash on the final candidate before reuse. Preserve the original FAIL. The intermediate run, including a potential PASS, cannot authorize activation of a later SHA.
+
+Protect the 00:30–03:30 Hobart quiet period and the natural 01:00 ingest. At this checkpoint another full guarded operation cannot fit before 00:30 with its 6,000-second queue claim and cleanup reserve. Earliest next full admission is 03:30 on December 3 after fresh idle-ingest, queue, resource, runtime and source checks. Finish applicable exact-head CI, dispositions and merges; bind the final producer and released app, run and pass the complete final-commit canary, audit its actual payload against the shipping app, then follow controlled seal, dry-run and activation gates. Preserve production on any missing or failing gate. On approved activation verify the Pi dashboard in the browser and run `npm run verify:pi`. Use the first naturally dated, finalized and selected observation generated by the deployed producer for immutable publication and public readback. Record its actual tag, decoded core digest and consumer reconciliation on #1208.
+
+
+### Checkpoint 80a — historical dispatch commands and suite receipt
+
+Recorded 2026-12-02 23:23 AEDT (12:23 UTC), Codex for the AR-local operator. Result `RUNNING`. Previous entry: Checkpoint 80. This addendum supplies its missing command provenance. The plan, protected production checkout, candidate, Drive hold, acceptance and stop conditions in Checkpoint 80 still apply. Both commands below describe existing attempt 1 runs. Resume by reading run 46874158820; a duplicate dispatch would create a different operation.
+
+The preparation run recorded `main`, target commit, mode, confirmation, Python path and the default reviewed dispositions path. The optional dispositions digest, operation ID and both cache inputs were empty. This is the equivalent dispatch rendered from the workflow evidence; the operator's original shell token order was not retained. The immutable workflow contains the exact queue invocation, venv creation and package install commands. [Preparation log](https://github.com/yanniedog/AR-local/actions/runs/46873672056) · [Preparation commands](https://github.com/yanniedog/AR-local/blob/6a157208cb865e20cc1d894b48ef45d8f5c6cd95/.github/workflows/pi-quality-canary.yml#L417-L450)
+
+```text
+gh workflow run pi-quality-canary.yml -R yanniedog/AR-local --ref main -f target_commit=6a157208cb865e20cc1d894b48ef45d8f5c6cd95 -f mode=prepare-python -f confirm=PREPARE_PYTHON -f python=/usr/bin/python3
+```
+
+The operator confirmed the following canary dispatch arguments. The prepared interpreter, legacy pressure profile and empty cache options bound operation `gh-46874158820-1`. [Canary run](https://github.com/yanniedog/AR-local/actions/runs/46874158820) · [Worker and queue commands](https://github.com/yanniedog/AR-local/blob/6a157208cb865e20cc1d894b48ef45d8f5c6cd95/.github/workflows/pi-quality-canary.yml#L789-L805)
+
+```text
+gh workflow run pi-quality-canary.yml -R yanniedog/AR-local --ref main -f target_commit=6a157208cb865e20cc1d894b48ef45d8f5c6cd95 -f mode=canary -f confirm=RUN_GUARDED_CANARY -f python=/srv/ar-local/quality-python-6a157208cb86-20261202/bin/python3 -f pressure_profile=legacy
+```
+
+At 23:13:28 AEDT, the original suite JUnit contained 10,962 tests, 60 skips, zero failures and zero errors (2,607,786 bytes, SHA-256 `12dfa87c65ab4a67dc519053ec2998963fc28f8106dbbd1c322a549bbad57a8c`). The source audit had started. Terminal canary acceptance remained open. Private evidence in the directory identified in Checkpoint 80: `intermediate-canary-46874158820-junit.json`, 347 bytes, SHA-256 `d63a84838f97e594f410098c08ffcdfeb1037571a002a35b0a994892a44115a2`.
+
+
+## Checkpoint 81 — 2026-12-02, terminal interruption of intermediate D-027
+
+Recorded 2026-12-02 23:36 AEDT (12:36 UTC) by Codex for the AR-local operator. Result `FAIL`. Previous entry: Checkpoint 80a. This terminal receipt supersedes the `RUNNING` state for `gh-46874158820-1`. The ARL-OPS-001 v1.5 identities, exact dispatch commands, observation, public edition, independent backup state and D-028 hold in Checkpoints 80 and 80a still apply. No deviation or activation was authorized by this result.
+
+The guarded GitHub step was cancelled at 23:31:36 AEDT (12:31:36 UTC). Under `/srv/ar-local/quality-operation-gh-46874158820-1/`, `resources.json` recorded `FAIL`, `RuntimeError: supervisor_interrupted`, `group_clean=true` and a null workload exit code. The private historical audit last reached 2026-08-21. The completed JUnit recorded 10,962 tests, 60 skips, zero failures and zero errors. No terminal `canary.json` was present. Candidate `6a157208cb865e20cc1d894b48ef45d8f5c6cd95` did not qualify for activation. [Guarded run](https://github.com/yanniedog/AR-local/actions/runs/46874158820)
+
+After 23:33 AEDT, the sole Pi operator observed a separate exclusive AR-local queue operation, sequence 662, running `pi_daily_sync.py` and `cdr_daily.py` from production `/srv/ar-local/AR-local` at unchanged SHA `3e99a6d4835e6059bdc2c63b7be91f5664e2dfa7`. The 23:35:46 readback recorded that queue claim as running. Its completion, observation selection and publication were unverified. Sequence 662 identifies the queue claim; it supplies no backup or publication catalog sequence.
+
+Private source records under `~/.codex/audit-evidence/ar-local-pipeline-20261202/` are `interrupted-46874158820-20261202.json` (1,142 bytes, SHA-256 `04ebb7c36220250c49b953b8370bdde5266f17b7c110d1cffaa40e2e56880cad`) and `intermediate-canary-46874158820-junit.json` (347 bytes, SHA-256 `d63a84838f97e594f410098c08ffcdfeb1037571a002a35b0a994892a44115a2`). The former pins all five original operation files, including `resources.json` (10,586 bytes, SHA-256 `f41b1a225f8665c40689749a90ef2127bdd1dcdb432444702ff2d1369c6f5d13`).
+
+**Resume.** Preserve the original failed operation, checkout and interpreter. Respect sequence 662 and the 00:30–03:30 quiet period. At the next independently admitted opportunity, verify closed ownership, completed reusable entries and the unchanged original source/runtime before using the guarded `seal-cache` procedure for this specific operation. Record the resulting manifest path, digest and entry counts if sealing succeeds. Stop on a missing receipt, drift or ambiguous ownership. A fresh complete D-027 on the final merged source remains mandatory before activation. The dated public comparison on #1208 remains open. [Guarded sealing procedure](CDR_QUALITY_AUDIT_REUSE.md)
+
+
+## Checkpoint 82 — December 2, 23:59 AEDT, cache-seal admission refused
+
+Result `BLOCKED`. Previous entry: Checkpoint 81. Codex recorded this event on December 3 at 00:08 AEDT (December 2, 13:08 UTC). The root operator requested sealing of interrupted operation `gh-46874158820-1`, original candidate `6a157208cb865e20cc1d894b48ef45d8f5c6cd95` and unchanged preparatory interpreter path from Checkpoint 80a. Dispatch used the then-current workflow commit `67c7f1e05b7f4021b0daa769765245e8b049653f`. The controlled plan, production, observation, publication and backup evidence in Checkpoints 80–81 remain the recorded baseline.
+
+Hosted attempt 1 started the seal step at 23:55:10 AEDT. At 23:59:07 the shared queue returned `would-cross-ingest-start` for claim `94ea3092c2d343c28b5e7e021198cdf3` (one AR-local CPU slot, 1,800-second runtime, 600-second wait). The step ended at 00:02:01 AEDT on December 3 with exit 143 and workflow result failure. The run yielded no verified cache manifest or digest. The original resource result remains FAIL. [Seal attempt and execution log](https://github.com/yanniedog/AR-local/actions/runs/46885310885)
+
+Preserve the original private checkout, operation and interpreter. The earliest next eligible seal is 03:30 AEDT on December 3 after the natural 01:00 ingest, once fresh checks establish idle ingest, queue ownership, resources and cleanup reserve. Verify original source/runtime custody and the current workflow target before a newly admitted seal. Retain the resulting manifest and independently verify its hash and audit closure if the seal succeeds. No fallback cache, timer change, schedule commissioning or deployment follows from the refusal. [Guarded sealing procedure](CDR_QUALITY_AUDIT_REUSE.md)
+
+
+## December 4, 02:33 AEDT — daily Drive backup authority
+
+The operator confirmed that daily Drive backups are wanted. The documented
+September D-028 repair hold has ended for ordinary daily CDR archives and the
+specifically authorized pre-deployment backup and verification. Continue to
+preserve the accepted fallback and the existing ingest quiet period.
+
+At 02:33 AEDT the Pi reported the day-archive timer enabled and active, with a
+drain started at 02:22:39. The two global hold markers and the Drive backup spool
+hold marker were absent. The separate full-backup and retry timers were disabled.
+A running drain does not establish a verified December 4 archive. The previous
+guarded deployment run 47069033958 recorded a successful Drive backup gate and
+stopped at the missing exact-commit root-owned restore-helper stage.

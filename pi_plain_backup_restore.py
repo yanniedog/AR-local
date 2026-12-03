@@ -440,8 +440,11 @@ def materialize(db, work, guard, apply_metadata):
     return count
 
 
-def windows_private_directory(path):
-    """Atomically create only this new directory with a protected user/SYSTEM DACL."""
+def windows_private_directory(path, *, create_relative=None):
+    """Create a new directory with a protected user/SYSTEM DACL.
+
+    A handle-relative creator receives the same live security descriptor.
+    """
     import ctypes as ct
     from ctypes import wintypes as wt
     kernel, security = ct.WinDLL('kernel32', use_last_error=True), ct.WinDLL('advapi32', use_last_error=True)
@@ -480,6 +483,8 @@ def windows_private_directory(path):
         sddl = f'D:P(A;OICI;FA;;;{text.value})(A;OICI;FA;;;SY)'
         if not descriptor(sddl, 1, ct.byref(sd), None):
             raise ct.WinError(ct.get_last_error())
+        if create_relative is not None:
+            return create_relative(sd)
         attributes = Attributes(ct.sizeof(Attributes), sd, False)
         if not create(str(path), ct.byref(attributes)):
             raise ct.WinError(ct.get_last_error())

@@ -271,10 +271,10 @@ def canary_worker(args) -> dict:
             "completed_at": datetime.now(timezone.utc).isoformat()}
 
 
-def pressure_launch_budget(command, closing) -> int:
+def pressure_launch_budget(command, closing, maximum_seconds=5400, cleanup_reserve=76) -> int:
     # Retain the original 45-second unit-stop/controller margin and reserve
     # the companion's additional bounded 31-second exit. Startup has elapsed.
-    runtime = min(5400, int((closing - datetime.now(TZ)).total_seconds()) - 76)
+    runtime = min(maximum_seconds, int((closing - datetime.now(TZ)).total_seconds()) - cleanup_reserve)
     if runtime < 300:
         raise ValueError("insufficient time after service readiness for canary and cleanup")
     for index, item in enumerate(command):
@@ -307,7 +307,10 @@ def canary(args) -> dict:
     margin = 108 if pressure_profile == "allocation-v1" else 45
     if extension is not None:
         margin = max(margin, 180)  # Preserve cleanup time before the one-off hard cutoff.
-    runtime = min(5400, int((closing - current).total_seconds()) - margin)
+    minutes = getattr(args, "canary_minutes", 90)
+    if minutes not in (90, 150):
+        raise ValueError("unsupported canary duration")
+    runtime = min(minutes * 60, int((closing - current).total_seconds()) - margin)
     if runtime < 300:
         raise ValueError("insufficient time for canary before recovery cutoff")
     args.operation.mkdir(parents=True, exist_ok=False)
@@ -341,7 +344,7 @@ def canary(args) -> dict:
         properties.append(f"ReadOnlyPaths={args.operation / 'pressure'}")
     command += [f"--property={p}" for p in properties]
     command += [args.python, "-B", args.source / "pi_cdr_quality_resources.py",
-                "--output", args.operation / "resources.json", "--runtime-seconds", str(runtime - 15), "--",
+                "--output", args.operation / "resources.json", "--canary-minutes", str(minutes), "--runtime-seconds", str(runtime - 15), "--",
                 args.python, "-B", args.source / "pi_cdr_quality_activate.py", "canary-worker",
                 "--source", args.source, "--production", args.production, "--data-root", args.data_root,
                 "--operation", args.operation, "--python", args.python]
@@ -369,13 +372,14 @@ def canary(args) -> dict:
         if service is not None:
             position = command.index("--")
             command[position:position] = ["--pressure-binding-sha256", service.binding_sha256]
-            runtime = pressure_launch_budget(command, closing)
+            runtime = pressure_launch_budget(command, closing, minutes * 60, 180 if extension is not None else 76)
         run(command, timeout=runtime + 60, output=args.operation / "canary-service.txt")
     from pi_cdr_quality_resources import require_receipt
     require_receipt(read(args.operation / "resources.json"),
                     expected_operation=args.operation, expected_commit=args.expected_commit,
-                    expected_profile=pressure_profile, record_host_swap_out=True)
+                    expected_profile=pressure_profile, expected_canary_minutes=minutes, record_host_swap_out=True)
     result = read(args.operation / "canary-worker.json")
+    result["canary_minutes"] = minutes
     result["pressure_profile"] = pressure_profile
     result["resources"] = record(args.operation / "resources.json")
     if authorization is not None:
@@ -398,7 +402,8 @@ def seal(args) -> dict:
         raise ValueError("recorded pressure profile must not be null")
     require_receipt(read(checked(canary_result["resources"])),
                     expected_operation=args.operation, expected_commit=target,
-                    expected_profile=recorded_profile, record_host_swap_out=True)
+                    expected_profile=recorded_profile, expected_canary_minutes=canary_result.get("canary_minutes", 90),
+                    record_host_swap_out=True)
     ci_binding(read(args.ci_binding), target)
     app_binding(read(args.app_acceptance), target, canary_result)
     if canary_test_result(args.operation, args.source, target, canary_result["source_files"],
@@ -517,7 +522,7 @@ def activate(args) -> dict:
         manifest = validate_manifest(args.manifest, args.manifest_sha256)
     from pi_cdr_quality_resources import require_receipt
     canary = read(checked(manifest["evidence"]["canary"]))
-    require_receipt(read(checked(canary["resources"])),
+    require_receipt(read(checked(canary["resources"])), expected_canary_minutes=canary.get("canary_minutes", 90),
                     expected_operation=manifest["operation_root"], expected_commit=manifest["target_commit"], record_host_swap_out=True)
     source, production, data, operation = (Path(manifest[key]) for key in
                                          ("source_root", "production_root", "data_root", "operation_root"))
@@ -558,7 +563,7 @@ def activate(args) -> dict:
             current_state(data)
             with require_dropbehind_reads():
                 validate_manifest(args.manifest, args.manifest_sha256)
-            require_receipt(read(checked(canary["resources"])),
+            require_receipt(read(checked(canary["resources"])), expected_canary_minutes=canary.get("canary_minutes", 90),
                             expected_operation=operation, expected_commit=manifest["target_commit"], record_host_swap_out=True)
             with require_dropbehind_reads():
                 if (main_commit(source) != manifest["target_commit"] or clean_commit(production) != manifest["previous_commit"]
@@ -647,6 +652,7 @@ def main(argv=None) -> int:
     parser.add_argument("--verified-cache", type=Path)
     parser.add_argument("--verified-cache-sha256")
     parser.add_argument("--pressure-profile", choices=("legacy", "allocation-v1"), default="legacy")
+    parser.add_argument("--canary-minutes", type=int, choices=(90, 150), default=90)
     parser.add_argument("--ci-binding", type=Path)
     parser.add_argument("--app-acceptance", type=Path)
     parser.add_argument("--manifest", type=Path)

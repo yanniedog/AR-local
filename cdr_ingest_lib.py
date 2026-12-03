@@ -680,6 +680,8 @@ def _persist_ingest_status(
     snapshot: RegisterSnapshot,
     bank_work: List[Tuple[Dict[str, str], str]],
     attempt_journal: RawAttemptJournal,
+    disclosure_zone: str = "Australia/Hobart",
+    disclosure_error: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Publish a discoverable evidence pointer on success and every early exit."""
     banks_root.mkdir(parents=True, exist_ok=True)
@@ -728,7 +730,14 @@ def _persist_ingest_status(
         status["providers_prd_unavailable"] = unavailable_count
     status["incomplete"] |= bool(unavailable_count)
     status["provider_states"] = provider_states
-    attempt_summary = attempt_journal.summary()
+    if any(directory == "Traditional Credit Union" for _, directory in bank_work):
+        from cdr_tcu_balance_scope import receipt_urls
+        attempt_summary = attempt_journal.summary(receipt_urls=receipt_urls())
+        attempt_summary["edition_time_zone"] = disclosure_zone
+        if disclosure_error:
+            attempt_summary["disclosure_error"] = disclosure_error
+    else:
+        attempt_summary = attempt_journal.summary()
     attempt_summary["path"] = attempt_journal.root.relative_to(run_root).as_posix()
     attempt_summary["path_resolution"] = "relative_to_ingest_run_root"
     attempt_summary["retention"] = "follows_ingest_run_root"
@@ -982,12 +991,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         banks_root, bank_work, run_one, log=log_ts,
         budget_seconds=0 if args.max_pages is not None or args.max_products is not None else 180.0,
     )
+    disclosure_error = None
+    disclosure_zone = "Australia/Hobart" if args.date else "UTC"
+    # Record the independent disclosures inside the same raw attempt journal
+    # before it is finalized. Historical export/replay never fetches live terms.
+    if any(directory == "Traditional Credit Union" for _, directory in bank_work):
+        from cdr_tcu_balance_scope import capture_for_status
+        disclosure_error = capture_for_status(run_date, attempt_journal, timeout=args.timeout, date_zone=disclosure_zone)
+        if disclosure_error:
+            log_ts(f"Supplemental TCU disclosure capture incomplete: {disclosure_error}")
     status = _persist_ingest_status(
         banks_root=banks_root,
         run_root=run_root,
         snapshot=snap,
         bank_work=bank_work,
         attempt_journal=attempt_journal,
+        disclosure_zone=disclosure_zone,
+        disclosure_error=disclosure_error,
     )
     status["recovery"] = recovery
     atomic_write_json(banks_root / "ingest-status.json", status)
