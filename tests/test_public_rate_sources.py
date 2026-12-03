@@ -1,6 +1,7 @@
 """Independent acceptance against retained public lender responses."""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -19,7 +20,10 @@ PROFILES = json.loads((Path(__file__).parents[1] / "contracts/public_rates/revie
 def capture(key):
     source = next(item for item in reviewed_register()["sources"] if item["sourceId"] == key)
     profile = PROFILES["sources"][key]
-    body = (ROOT / profile["fixture"]).read_bytes()
+    fixture = ROOT / profile["fixture"]
+    body = fixture.read_bytes()
+    if fixture.suffix == ".gz":
+        body = gzip.decompress(body)
     assert hashlib.sha256(body).hexdigest() == profile["sha256"]
     context = {**source, "providerId": source["legalLender"], "sourceUrl": source["url"],
                "sourceSha256": profile["sha256"], "checkedAt": "2026-10-14T11:50:00Z"}

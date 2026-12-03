@@ -81,7 +81,3 @@ deploy/windows/ingest-observer-context.patch -text
 tests/fixtures/cdr-official-single-page-2026-11-04/*.json -text whitespace=cr-at-eol
 tests/fixtures/cdr-bom-page100-2026-11-04/*.json -text whitespace=cr-at-eol
 scripts/pi_*.sh text eol=lf
-
-# Preserve the exact captured Bank of China response bytes, including whitespace.
-tests/fixtures/public_rates/boc-*-20261203.html binary
-tests/fixtures/public_rates/commfcu-rates-index-20261203.html -text
