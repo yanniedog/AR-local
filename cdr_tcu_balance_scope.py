@@ -212,7 +212,7 @@ def disclosures_for_run(root, journal):
         not isinstance(journal, dict)
         or not journal.get("resource_receipts")
         or journal.get("disclosure_error")
-        or direct.get("documents")
+        or set(direct.get("documents", {})) == set(DOCUMENTS)
     ):
         return direct
     promoted = root / "_exports" / "ingest-status.json"
@@ -229,7 +229,9 @@ def disclosures_for_run(root, journal):
         and sealed.get("head_digest") == journal.get("head_digest")
         and sealed.get("session_id") == journal.get("session_id")
     ):
-        return edition_disclosures(promoted.parent, sealed, day=root.name)
+        recovered = edition_disclosures(promoted.parent, sealed, day=root.name)
+        if set(recovered.get("documents", {})) > set(direct.get("documents", {})):
+            return recovered
     return direct
 
 
