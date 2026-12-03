@@ -38112,3 +38112,18 @@ Result `BLOCKED`. Previous entry: Checkpoint 81. Codex recorded this event on De
 Hosted attempt 1 started the seal step at 23:55:10 AEDT. At 23:59:07 the shared queue returned `would-cross-ingest-start` for claim `94ea3092c2d343c28b5e7e021198cdf3` (one AR-local CPU slot, 1,800-second runtime, 600-second wait). The step ended at 00:02:01 AEDT on December 3 with exit 143 and workflow result failure. The run yielded no verified cache manifest or digest. The original resource result remains FAIL. [Seal attempt and execution log](https://github.com/yanniedog/AR-local/actions/runs/46885310885)
 
 Preserve the original private checkout, operation and interpreter. The earliest next eligible seal is 03:30 AEDT on December 3 after the natural 01:00 ingest, once fresh checks establish idle ingest, queue ownership, resources and cleanup reserve. Verify original source/runtime custody and the current workflow target before a newly admitted seal. Retain the resulting manifest and independently verify its hash and audit closure if the seal succeeds. No fallback cache, timer change, schedule commissioning or deployment follows from the refusal. [Guarded sealing procedure](CDR_QUALITY_AUDIT_REUSE.md)
+
+
+## December 4, 02:33 AEDT — daily Drive backup authority
+
+The operator confirmed that daily Drive backups are wanted. The documented
+September D-028 repair hold has ended for ordinary daily CDR archives and the
+specifically authorized pre-deployment backup and verification. Continue to
+preserve the accepted fallback and the existing ingest quiet period.
+
+At 02:33 AEDT the Pi reported the day-archive timer enabled and active, with a
+drain started at 02:22:39. The two global hold markers and the Drive backup spool
+hold marker were absent. The separate full-backup and retry timers were disabled.
+A running drain does not establish a verified December 4 archive. The previous
+guarded deployment run 47069033958 recorded a successful Drive backup gate and
+stopped at the missing exact-commit root-owned restore-helper stage.
