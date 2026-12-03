@@ -92,3 +92,16 @@ fixtures, details/optional/provenance-only changes, interrupted uploads,
 interrupted index promotion, collision handling, downgrade refusal, and byte
 preservation. These are protocol regression checks, not proof of a live Pi
 deployment, public publication, installed consumer, or natural daily execution.
+## Traditional Credit Union Savings balance scope
+
+Current v1 Savings rate rows for TCU001, TCU002, TCU003, TCU004, TCU006, TCU009, TCU0024 and TCU0028 carry an additive `balance_scope_evidence` object. Its `schemaVersion` is 1. The current core owns the rate and exact tier index. Its `product_key` identifies the product in details.
+
+The producer records the bank's disclosure index and its two reviewed PDFs in the same raw HTTP attempt journal as product details. At export, the latest verified HTTP receipts for those resources must fall on the edition's Hobart date. The retained index must still list the reviewed documents, the retained PDFs must match their reviewed digests, and the CDR hash and registered product URL must match the selected source record. Historical reprocessing reads the retained evidence. An edition without the required observations keeps its source values unverified.
+
+The `cdr` and `retail` objects separately identify source URLs, content digests, bounds and boundary kinds. CDR identifies the original JSON pointer. Retail identifies the PDF page, printed precision, quoted percentage, effective date and index digest. The row records separate `minimumStatus` and `maximumStatus` values. A proven disagreement makes the overall `status` **conflict**. With no disagreement, an unresolved endpoint makes it **unverified**. Both endpoints must agree for **verified**. Each edition recomputes these fields.
+
+The reviewed personal rates appear on page 2 of [Savings and Investment Accounts, version 26, 1 November 2025](https://tcu.com.au/wp-content/uploads/2025/10/Savings-and-Investment-accounts-IFC-v26-011125.pdf). The business rates appear on page 2 of [Business Accounts, version 11, 17 March 2026](https://tcu.com.au/wp-content/uploads/2026/05/Business-Account-IFC-11-1703.pdf). Both are linked from the [TCU disclosure index](https://tcu.com.au/interest-fees-and-charges/). Each new document version requires a fresh field-level review before use.
+
+The [CDR banking rate tier standard](https://consumerdatastandardsaustralia.github.io/standards/#bankingproductratetierv4) defines omitted upper limits and shared tier boundaries. An invalid literal zero below the floor remains visible. A brochure upper bound printed in whole dollars leaves the treatment of additional cents unresolved. A cent-precise inclusive ceiling can agree with the immediately following exclusive CDR boundary.
+
+The checked-in December 3 TCU004 CDR body and `tests/test_tcu_balance_scope.py` exercise publication through the real core, details and history packaging. Current sources list its second tier at AUD 1,000 in CDR and AUD 10,000 in the personal brochure. The test also changes the CDR inputs to demonstrate how independently agreeing endpoints retire the conflict.

@@ -728,7 +728,11 @@ def _persist_ingest_status(
         status["providers_prd_unavailable"] = unavailable_count
     status["incomplete"] |= bool(unavailable_count)
     status["provider_states"] = provider_states
-    attempt_summary = attempt_journal.summary()
+    if any(directory == "Traditional Credit Union" for _, directory in bank_work):
+        from cdr_tcu_balance_scope import receipt_urls
+        attempt_summary = attempt_journal.summary(receipt_urls=receipt_urls())
+    else:
+        attempt_summary = attempt_journal.summary()
     attempt_summary["path"] = attempt_journal.root.relative_to(run_root).as_posix()
     attempt_summary["path_resolution"] = "relative_to_ingest_run_root"
     attempt_summary["retention"] = "follows_ingest_run_root"
@@ -982,6 +986,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         banks_root, bank_work, run_one, log=log_ts,
         budget_seconds=0 if args.max_pages is not None or args.max_products is not None else 180.0,
     )
+    # Record the independent disclosures inside the same raw attempt journal
+    # before it is finalized. Historical export/replay never fetches live terms.
+    if any(directory == "Traditional Credit Union" for _, directory in bank_work):
+        from cdr_tcu_balance_scope import capture_disclosures
+        capture_disclosures(run_date, attempt_journal, timeout=args.timeout)
     status = _persist_ingest_status(
         banks_root=banks_root,
         run_root=run_root,
