@@ -80,7 +80,15 @@ def test_retained_cdr_to_v1_assets(tmp_path, monkeypatch, converge):
     def asset(key):
         return json.loads(gzip.decompress((output / manifest["files"][key]["name"]).read_bytes()))
 
-    rows = asset("core")["sections"]["Savings"]["rates"]
+    core = asset("core")
+    rows = core["sections"]["Savings"]["rates"]
+    from app_payload_bank_rates import embed_bank_rate_history
+    embed_bank_rate_history(core, run / "_exports")
+    history = core["bank_rate_history"]
+    spans = history["sections"]["Savings"]
+    for row, tier in zip(rows, history["row_tiers"]["Savings"], strict=True):
+        assert spans[tier] == [[0, 1, [float(row["rate"]) * 100]]]
+
     assert len(rows) == 2 and rows[0]["product_key"] in asset("details")["products"]
     low, high = (row["balance_scope_evidence"] for row in sorted(rows, key=lambda r: r["rate_index"]))
     assert low["retail"]["maximum"] == "9999.99" and high["retail"]["minimum"] == "10000"
