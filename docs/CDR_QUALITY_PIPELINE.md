@@ -111,6 +111,12 @@ PASS. See GOOGLE_DRIVE_BACKUP.md for the implementation and restore commands.
 
 ## Acceptance
 
+Mortgage, Savings and Term Deposits all require the same source coverage and
+verification. For every date and section, account for providers and products,
+and trace available records through capture, normalization and delivery.
+Keep upstream failures, confirmed scope exclusions and missing or unverified
+evidence visible. Coverage in one section cannot satisfy another section's check.
+
 The optional v2 standard-cohort product history reapplies explicit savings
 winner restrictions from each day's retained product detail. Stable exported
 rate fields and any retained array index must agree before a rate is excluded;

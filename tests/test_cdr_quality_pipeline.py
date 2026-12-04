@@ -137,6 +137,91 @@ def test_history_ignores_capture_date_but_preserves_changed_product_details():
     assert not context["same_day_revision_comparisons"][0]["changed_in_selected"]
 
 
+def _westpac_source(public, day, generation, omitted=(), *, bound=True):
+    rates = [r for r in source_rows(public[0]) if r["provider"] == "Westpac" and r["dataset"] not in omitted]
+    products = {
+        r["product_key"]: {k: r[k] for k in ("dataset", "provider", "product_id", "product_key")}
+        for r in rates
+    }
+    result = audit_rows(list(products.values()), rates)
+    return {**result, "run_date": day, "key": generation, "generation_id": generation,
+            "binding": {"contract_bound": bound}, "status": {}, "observation_state": "partial"}
+
+
+@pytest.mark.parametrize("missing_section", ["Mortgage", "Savings", "TD"])
+def test_section_membership_reports_provider_still_present_elsewhere(public, missing_section):
+    captured = _westpac_source(public, "2026-09-11", "primary")
+    current = _westpac_source(public, "2026-09-12", "selected", (missing_section,))
+    report = history_context([captured, current], current)["section_coverage"]
+    comparison, = report["comparisons"]
+    assert report["status"] == "COMPARED"
+    assert comparison["generation_id"] == "primary"
+    for section, coverage in report["current"]["sections"].items():
+        if section == missing_section:
+            assert coverage == {"observed_products": 0, "observed_providers": 0,
+                                "source_rate_rows": 0, "eligible_rate_rows": 0}
+            prior_count = comparison["sections"][section]["observed_products"]
+            assert prior_count > 0
+            assert comparison["membership_gaps"][section] == [{
+                "provider": "Westpac", "previous_products": prior_count, "current_products": 0,
+                "prior_products_absent": prior_count, "section_absent": True,
+                "provider_observed_other_sections": True,
+            }]
+        else:
+            assert coverage["observed_products"] > 0
+            assert coverage["source_rate_rows"] > 0
+            assert comparison["membership_gaps"][section] == []
+
+
+def test_section_membership_reports_partial_td_product_loss(public):
+    prior = _westpac_source(public, "2026-09-11", "primary")
+    current = _westpac_source(public, "2026-09-12", "selected")
+    one_td = next(key for key, item in current["products"].items() if item["dataset"] == "TD")
+    del current["products"][one_td]  # Simulate one lost membership in the retained source.
+    report = history_context([prior, current], current)["section_coverage"]
+    gap, = report["comparisons"][0]["membership_gaps"]["TD"]
+    assert gap["prior_products_absent"] == 1
+    assert gap["current_products"] == gap["previous_products"] - 1
+    assert gap["current_products"] > 0
+    assert not gap["section_absent"]
+
+
+@pytest.mark.parametrize("section", ["Mortgage", "Savings", "TD"])
+def test_section_rate_comparison_detects_changes_without_product_membership_loss(public, section):
+    prior = _westpac_source(public, "2026-09-11", "primary")
+    current = _westpac_source(public, "2026-09-12", "selected")
+    current["published_rate_digests"][section] = "a" * 64
+    comparison = history_context([prior, current], current)["section_coverage"]["comparisons"][0]
+    assert not comparison["membership_gaps"][section]
+    assert comparison["rate_comparisons"][section] == {
+        "source_rate_rows_delta": 0, "eligible_rate_rows_delta": 0, "eligible_rate_fingerprint_changed": True,
+    }
+    current["accounting"]["sections"][section]["published_rates"] -= 1
+    comparison = history_context([prior, current], current)["section_coverage"]["comparisons"][0]
+    assert comparison["rate_comparisons"][section]["eligible_rate_rows_delta"] == -1
+    del current["accounting"]["sections"][section]["published_rates"]
+    comparison = history_context([prior, current], current)["section_coverage"]["comparisons"][0]
+    assert comparison["rate_comparisons"][section]["eligible_rate_rows_delta"] is None
+
+
+def test_section_membership_keeps_verified_sources_separate_and_missing_days_unknown(public):
+    primary = _westpac_source(public, "2026-09-11", "primary")
+    revision = _westpac_source(public, "2026-09-11", "revision", ("TD",))
+    legacy = _westpac_source(public, "2026-09-11", "legacy", bound=False)
+    current = _westpac_source(public, "2026-09-12", "selected", ("TD",))
+    report = history_context([primary, legacy, revision, current], current)["section_coverage"]
+    assert report["unverified_previous_sources"] == ["legacy"]
+    first, second = report["comparisons"]
+    assert first["generation_id"] == "primary" and first["membership_gaps"]["TD"]
+    assert second["generation_id"] == "revision" and not second["membership_gaps"]["TD"]
+    later = {**current, "run_date": "2026-09-14"}
+    missing = history_context([primary, legacy, revision, current, later], later)["section_coverage"]
+    assert missing["status"] == "UNKNOWN"
+    assert missing["previous_day"] == "2026-09-13"
+    assert missing["comparisons"] == []
+    assert missing["current"]["sections"]["TD"]["observed_products"] == 0
+
+
 def test_read_database_is_read_only_and_recovers_retained_wal_in_private_copy(tmp_path):
     product = real_product()
     day = product["run_date"]

@@ -71,7 +71,7 @@ def reference(context: dict, key: str, name: str, value, locator: dict,
     return rate, evidence
 
 
-def pdf_pages(body: bytes) -> list[str]:
+def pdf_pages(body: bytes, *, expected_pages: int = 4) -> list[str]:
     if len(body) > 16 * 1024**2 or not body.startswith(b"%PDF-"):
         raise AdapterUnresolved("invalid_pdf")
     try:
@@ -79,7 +79,7 @@ def pdf_pages(body: bytes) -> list[str]:
         reader = PdfReader(io.BytesIO(body))
         # Some publicly downloadable PDFs have an empty user password and copy
         # permissions. No authenticated document or nonempty password is used.
-        if (reader.is_encrypted and not reader.decrypt("")) or len(reader.pages) != 4:
+        if (reader.is_encrypted and not reader.decrypt("")) or len(reader.pages) != expected_pages:
             raise AdapterUnresolved("pdf_structure_changed")
         texts = [page.extract_text() or "" for page in reader.pages]
     except AdapterUnresolved:

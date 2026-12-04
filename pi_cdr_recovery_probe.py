@@ -8,13 +8,17 @@ import time
 from dataclasses import replace
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from cdr_compatibility import classify_fetch_failure, parse_supported_versions, response_shape_error
+from cdr_compatibility import (
+    ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
+    parse_supported_versions, response_shape_error,
+)
 from cdr_http_policy import (
-    DEFAULT_HTTP_POLICY, HttpPolicyError, canonical_https_url, pagination_next_url,
+    DEFAULT_HTTP_POLICY, DNS_TEMPORARY_FAILURE, HttpPolicyError, canonical_https_url, pagination_next_url,
     request_https, sanitize_url,
 )
 from cdr_ingest_support import (
-    DEFAULT_USER_AGENT, REGISTER_URL_SUMMARY, has_cdr_errors,
+    DEFAULT_USER_AGENT, PRODUCT_DETAIL_VERSION_ORDER, PRODUCT_INDEX_VERSION_ORDER,
+    REGISTER_URL_SUMMARY, extract_products, has_cdr_errors, pick_text,
     allocate_bank_dir, iter_banking_brands_from_payload,
     product_index_request_url,
 )
@@ -25,17 +29,21 @@ PROBE_HTTP_POLICY = replace(
     max_compressed_bytes=2 * 1024 * 1024, max_inflated_bytes=2 * 1024 * 1024,
     max_body_bytes=2 * 1024 * 1024,
 )
+PROBE_DNS_RETRY_DELAY_SECONDS = 0.25
 
 
 def probe_request(url: str, *, phase: str, product_id: str = "", deadline: float,
                   version_offset: int = 0, allow_partial_index: bool = False) -> dict:
-    versions = [2, 1] if phase == "register_discovery" else ([6, 5, 4, 3, 2, 1] if phase == "products_index" else [7, 6, 5, 4, 3, 2, 1])
+    versions = {
+        "register_discovery": [2, 1],
+        "products_index": PRODUCT_INDEX_VERSION_ORDER,
+    }.get(phase, PRODUCT_DETAIL_VERSION_ORDER)
     offset = version_offset % len(versions)
     versions = versions[offset:] + versions[:offset]
     stop = min(deadline, time.monotonic() + PROBE_HTTP_POLICY.max_logical_fetch_seconds)
     attempts = []
     attempted_versions = set()
-    while versions and len(attempts) < 2 and time.monotonic() < stop:
+    while versions and len(attempts) < PROBE_HTTP_POLICY.max_total_attempts and time.monotonic() < stop:
         version = versions.pop(0)
         if version in attempted_versions:
             continue
@@ -81,7 +89,13 @@ def probe_request(url: str, *, phase: str, product_id: str = "", deadline: float
         except HttpPolicyError as error:
             attempts.append({"status": error.status, "version": version,
                              "failure_category": error.code, "valid": False})
-            break
+            if (error.code != DNS_TEMPORARY_FAILURE or len(attempts) >= PROBE_HTTP_POLICY.max_total_attempts
+                    or time.monotonic() + PROBE_DNS_RETRY_DELAY_SECONDS >= stop):
+                break
+            # A DNS failure precedes HTTP and tells us nothing about CDR version support.
+            time.sleep(PROBE_DNS_RETRY_DELAY_SECONDS)
+            attempted_versions.remove(version)
+            versions.insert(0, version)
     return {"ok": False, "url": sanitize_url(url), "attempts": attempts,
             "complete_capture": False}
 
@@ -93,6 +107,24 @@ def probe_register(*, deadline: float) -> tuple[dict, list[dict]]:
     if not brands:
         report.update(ok=False, failure_category="register_population_unavailable")
     return report, brands
+
+
+def index_identity_conflict_cleared(data: object, product_id: str) -> bool:
+    if not product_id or not isinstance(data, dict) or response_shape_error(data, phase="products_index"):
+        return False
+    products = extract_products(data)
+    if (not products or data.get("links", {}).get("next")
+            or pagination_accounting_error(data, pages=1, products=len(products), has_next=False)):
+        return False
+    tracker = ProductIndexTracker()
+    observed = False
+    for product in products:
+        if pick_text(product, ("productId", "id")) != product_id:
+            continue
+        observed = True
+        if tracker.observe(product_id, product) == "conflicting":
+            return False
+    return observed
 
 
 def current_target_url(request: dict, provider: dict, brands: list[dict]) -> str:
@@ -118,6 +150,11 @@ def current_target_url(request: dict, provider: dict, brands: list[dict]) -> str
         return base + "/" + quote(request["product_id"], safe="")
     prior = canonical_https_url(str(provider["endpoint_url"])).url.rstrip("/")
     original = pagination_next_url(prior, str(request.get("url") or prior))
+    if request.get("status") in ("conflicting_product_identity", "resume_identity_conflict"):
+        product_id = str(request.get("product_id") or "")
+        if product_id and original == prior + "/" + quote(product_id, safe=""):
+            # Older queues used the implicated ID to construct a detail URL.
+            original = prior
     old_parts, original_parts, new_parts = urlsplit(prior), urlsplit(original), urlsplit(base)
     if not original_parts.path.startswith(old_parts.path):
         if base != prior:

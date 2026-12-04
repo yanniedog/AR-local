@@ -4,6 +4,26 @@
   "publicOnly": true,
   "sources": [
     {
+      "sourceId": "banksyd-foreign-currency",
+      "url": "https://www.banksyd.com.au/foreign-currency-account",
+      "legalLender": "Bank of Sydney Limited",
+      "providerAliases": ["Bank of Sydney", "Bank of Sydney Limited"],
+      "officialDomains": ["www.banksyd.com.au"],
+      "allowedHosts": ["www.banksyd.com.au"],
+      "adapterId": "banksyd_foreign_currency",
+      "adapterVersion": "1",
+      "profileId": "banksyd-foreign-currency",
+      "sections": ["Savings"],
+      "dependencies": [],
+      "supportedPricingStructures": ["reference_only"],
+      "productBindings": [
+        {
+          "aliases": ["USD Foreign Currency Account"],
+          "referenceNamePrefixes": ["USD Foreign Currency Account"]
+        }
+      ]
+    },
+    {
       "sourceId": "nab-indicator",
       "url": "https://www.nab.com.au/content/dam/nabrwd/documents/rates-and-fees/loans/indicator-rates-for-home-lending.pdf",
       "legalLender": "National Australia Bank Limited",
@@ -332,6 +352,304 @@
           ]
         }
       ]
+    },
+    {
+      "sourceId": "boc-owner-mortgage-index",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/index.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "profileId": "boc-owner-mortgage-index",
+      "sections": [
+        "Mortgage"
+      ],
+      "dependencies": [],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "owner",
+      "bocDatedSourceUrl": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261116_25705289.html",
+      "bocEffectiveDate": "2026-11-16"
+    },
+    {
+      "sourceId": "boc-owner-mortgage",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261116_25705289.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_mortgage",
+      "adapterVersion": "1",
+      "profileId": "boc-owner-mortgage",
+      "sections": [
+        "Mortgage"
+      ],
+      "dependencies": [
+        "boc-owner-mortgage-index"
+      ],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "owner",
+      "bocEffectiveDate": "2026-11-16"
+    },
+    {
+      "sourceId": "boc-investment-mortgage-index",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/index.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "profileId": "boc-investment-mortgage-index",
+      "sections": [
+        "Mortgage"
+      ],
+      "dependencies": [],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "investment",
+      "bocDatedSourceUrl": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261116_25705290.html",
+      "bocEffectiveDate": "2026-11-16"
+    },
+    {
+      "sourceId": "boc-investment-mortgage",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261116_25705290.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_mortgage",
+      "adapterVersion": "1",
+      "profileId": "boc-investment-mortgage",
+      "sections": [
+        "Mortgage"
+      ],
+      "dependencies": [
+        "boc-investment-mortgage-index"
+      ],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "investment",
+      "bocEffectiveDate": "2026-11-16"
+    },
+    {
+      "sourceId": "boc-savings-index",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/index.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "profileId": "boc-savings-index",
+      "sections": [
+        "Savings"
+      ],
+      "dependencies": [],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "deposits",
+      "bocDatedSourceUrl": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261104_25702225.html",
+      "bocEffectiveDate": "2026-11-04"
+    },
+    {
+      "sourceId": "boc-savings",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261104_25702225.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_deposit",
+      "adapterVersion": "1",
+      "profileId": "boc-savings",
+      "sections": [
+        "Savings"
+      ],
+      "dependencies": [
+        "boc-savings-index"
+      ],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "deposits",
+      "bocEffectiveDate": "2026-11-04"
+    },
+    {
+      "sourceId": "boc-term-deposits-index",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/index.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_latest",
+      "adapterVersion": "1",
+      "profileId": "boc-term-deposits-index",
+      "sections": [
+        "TD"
+      ],
+      "dependencies": [],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "deposits",
+      "bocDatedSourceUrl": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261104_25702225.html",
+      "bocEffectiveDate": "2026-11-04"
+    },
+    {
+      "sourceId": "boc-term-deposits",
+      "url": "https://www.bankofchina.com/au/en/bocinfo/bi5/202611/t20261104_25702225.html",
+      "legalLender": "Bank of China (Australia) Limited",
+      "providerAliases": [
+        "Bank of China",
+        "Bank of China (Australia) Limited"
+      ],
+      "officialDomains": [
+        "www.bankofchina.com"
+      ],
+      "allowedHosts": [
+        "www.bankofchina.com"
+      ],
+      "adapterId": "boc_deposit",
+      "adapterVersion": "1",
+      "profileId": "boc-term-deposits",
+      "sections": [
+        "TD"
+      ],
+      "dependencies": [
+        "boc-term-deposits-index"
+      ],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "bocTopic": "deposits",
+      "bocEffectiveDate": "2026-11-04"
+    },
+    {
+      "sourceId": "commfcu-mortgage-index",
+      "url": "https://communityfirst.com.au/tools/rates-and-fees/",
+      "legalLender": "Community First Credit Union Limited",
+      "providerAliases": [
+        "CommFCU",
+        "Community First Bank",
+        "Community First Credit Union",
+        "Community First Credit Union Limited"
+      ],
+      "officialDomains": [
+        "communityfirst.com.au",
+        "cms.communityfirst.com.au"
+      ],
+      "adapterVersion": "1",
+      "sections": [
+        "Mortgage"
+      ],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "allowedHosts": [
+        "communityfirst.com.au"
+      ],
+      "adapterId": "commfcu_latest",
+      "profileId": "commfcu-mortgage-index",
+      "dependencies": [],
+      "commfcuDatedSourceUrl": "https://cms.communityfirst.com.au/wp-content/uploads/2026/12/CFB_Loan-Interest-Rate-Schedule_20261201.pdf"
+    },
+    {
+      "sourceId": "commfcu-investment-fixed",
+      "url": "https://cms.communityfirst.com.au/wp-content/uploads/2026/12/CFB_Loan-Interest-Rate-Schedule_20261201.pdf",
+      "legalLender": "Community First Credit Union Limited",
+      "providerAliases": [
+        "CommFCU",
+        "Community First Bank",
+        "Community First Credit Union",
+        "Community First Credit Union Limited"
+      ],
+      "officialDomains": [
+        "communityfirst.com.au",
+        "cms.communityfirst.com.au"
+      ],
+      "adapterVersion": "1",
+      "sections": [
+        "Mortgage"
+      ],
+      "supportedPricingStructures": [
+        "reference_only"
+      ],
+      "productBindings": [],
+      "allowedHosts": [
+        "cms.communityfirst.com.au"
+      ],
+      "adapterId": "commfcu_mortgage",
+      "profileId": "commfcu-investment-fixed",
+      "dependencies": [
+        "commfcu-mortgage-index"
+      ],
+      "commfcuEffectiveDate": "2026-12-01"
     }
   ]
 }

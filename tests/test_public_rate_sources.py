@@ -1,6 +1,7 @@
 """Independent acceptance against retained public lender responses."""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ import pytest
 from cdr_domain.public_pricing_validation import validate_wire
 from cdr_public_rates_reference import extract_reference
 from cdr_public_rates_reference_dynamic import _jsonp
-from cdr_public_rates_sources import reviewed_register
+from cdr_public_rates_sources import reviewed_register, source_inventory
 
 ROOT = Path(__file__).parent / "fixtures" / "public_rates"
 PROFILES = json.loads((Path(__file__).parents[1] / "contracts/public_rates/reviewed-source-shapes-v1.json").read_bytes())
@@ -19,7 +20,10 @@ PROFILES = json.loads((Path(__file__).parents[1] / "contracts/public_rates/revie
 def capture(key):
     source = next(item for item in reviewed_register()["sources"] if item["sourceId"] == key)
     profile = PROFILES["sources"][key]
-    body = (ROOT / profile["fixture"]).read_bytes()
+    fixture = ROOT / profile["fixture"]
+    body = fixture.read_bytes()
+    if fixture.suffix == ".gz":
+        body = gzip.decompress(body)
     assert hashlib.sha256(body).hexdigest() == profile["sha256"]
     context = {**source, "providerId": source["legalLender"], "sourceUrl": source["url"],
                "sourceSha256": profile["sha256"], "checkedAt": "2026-10-14T11:50:00Z"}
@@ -49,6 +53,26 @@ def test_independent_nab_and_cba_reference_values_and_scope():
     fixed = next(rate for rate in cba if rate["name"] == "1 year fixed reference - owner occupied - principal and interest")
     assert standard["value"] == "9.05"
     assert fixed["value"] == "6.93"  # Reference column, not 6.78 package/net column.
+
+
+def test_banksyd_currency_and_balance_bands_remain_reference_only():
+    body, context = capture("banksyd-foreign-currency")
+    result = extract_reference(body, context)
+    assert [row["value"] for row in result["referenceRates"]] == ["0", "0", "0", "0", "0", "0.05"]
+    top = result["referenceRates"][-1]
+    assert top["role"] == "reference" and "effectiveFrom" not in top
+    assert {term["field"]: term["value"] for term in top["conditions"]} == {
+        "custom": "currency=USD", "balance": "$1,000,000+",
+    }
+    from cdr_domain.public_pricing_validation import validate_wire
+    for rate in result["referenceRates"]:
+        validate_wire(rate, "Reference")
+    changed_band = body.replace(b"$1,000,000+", b"$1,100,000+")
+    assert extract_reference(changed_band, context)["status"] == "review_required"
+    inventory = [{"providerId": "sydney", "providerName": "Bank of Sydney", "section": section}
+                 for section in ("Mortgage", "Savings", "TD")]
+    sources = source_inventory(inventory)["sources"]
+    assert [row["sections"] for row in sources] == [["Savings"]]
 
 
 def test_public_dynamic_feed_values_units_dates_and_blank_rows():
