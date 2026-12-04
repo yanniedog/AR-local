@@ -93,6 +93,30 @@ const botEvents = collectBotEvents(
 if (botEvents.length !== 1 || botEvents[0].login !== 'google-github-actions-bot[bot]') {
   failures.push('Gemini workflow marker was not classified narrowly as Gemini bot activity');
 }
+const reactionEvents = collectBotEvents(
+  {
+    reactions: { nodes: [{ user: { login: 'chatgpt-codex-connector[bot]' }, content: 'THUMBS_UP', createdAt: T1 }] },
+    comments: {
+      nodes: [
+        {
+          author: { login: 'yanniedog' },
+          body: '@codex review',
+          createdAt: T1,
+          reactions: { nodes: [
+            { user: { login: 'chatgpt-codex-connector[bot]' }, content: 'THUMBS_UP', createdAt: T1 },
+            { user: { login: 'chatgpt-codex-connector[bot]' }, content: 'EYES', createdAt: T1 },
+          ] },
+        },
+      ],
+    },
+  },
+  allKnownBotLogins(['codex']),
+  T0,
+  T0,
+);
+if (reactionEvents.length !== 2) {
+  failures.push(`thumbs-up reactions were not counted as bot completion: got ${reactionEvents.length}, expected 2`);
+}
 for (const [name, t, expected] of cases) {
   const got = classifyThreads([t]).length;
   if (got !== expected) failures.push(`${name}: got ${got} violations, expected ${expected}`);
