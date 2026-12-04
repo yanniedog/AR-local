@@ -62,8 +62,11 @@ def test_banksyd_currency_and_balance_bands_remain_reference_only():
     top = result["referenceRates"][-1]
     assert top["role"] == "reference" and "effectiveFrom" not in top
     assert {term["field"]: term["value"] for term in top["conditions"]} == {
-        "currency": "USD", "balanceBand": "$1,000,000+",
+        "custom": "currency=USD", "balance": "$1,000,000+",
     }
+    from cdr_domain.public_pricing_validation import validate_wire
+    for rate in result["referenceRates"]:
+        validate_wire(rate, "Reference")
     changed_band = body.replace(b"$1,000,000+", b"$1,100,000+")
     assert extract_reference(changed_band, context)["status"] == "review_required"
     inventory = [{"providerId": "sydney", "providerName": "Bank of Sydney", "section": section}

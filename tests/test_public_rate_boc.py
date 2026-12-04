@@ -41,6 +41,21 @@ def test_retained_explicit_values_and_scopes():
         validate_wire(rate, "Reference")
 
 
+def test_discount_offers_keep_footnote_eligibility_restrictions():
+    result = extract_reference(*capture("boc-owner-mortgage"))
+    mortgage = result["referenceRates"]
+    discount = [rate for rate in mortgage if rate["name"].startswith("Discount")]
+    assert discount
+    for rate in discount:
+        fields = {c["field"]: c.get("value") for c in rate["conditions"]}
+        assert "New borrowers only" in fields["customerCategory"]
+        assert "settled before 31 March 2027" in fields["qualification"]
+        assert rate["effectiveTo"] == "2027-01-01T00:00:00+11:00"
+    assert sum("offerNote" in item["locator"] for item in result["evidence"]) == len(discount)
+    standard = next(rate for rate in mortgage if rate["name"] == "Standard Variable Rate Home Loan")
+    assert "effectiveTo" not in standard
+
+
 def test_replaced_latest_notice_invalidates_only_its_topic():
     old = b"t20261104_25702225.html"
     new = b"t20261104_25702226.html"

@@ -29,7 +29,7 @@ def banksyd_foreign_currency(body: bytes, context: dict) -> dict:
             raise AdapterUnresolved("foreign_currency_reference_rate_unresolved")
         rate, source = reference(context, "usd_foreign_currency_account", PRODUCT, values[0][1],
                                  {"table": HEADING, "row": index, "column": HEADER[1], "balanceBand": band},
-                                 scope={"currency": "USD", "balanceBand": band})
+                                 scope={"custom": "currency=USD", "balance": band})
         rates.append(rate)
         evidence.append(source)
 

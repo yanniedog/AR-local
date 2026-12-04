@@ -153,7 +153,7 @@ def boc_mortgage(body, context):
     topic = context["bocTopic"]
     if topic not in {"owner", "investment"} or context["sections"] != ["Mortgage"]:
         raise AdapterUnresolved("boc_reference_mortgage_scope_changed")
-    rows, _, effective, shape = _dated(body, topic, context)
+    rows, notes, effective, shape = _dated(body, topic, context)
     rates, evidence = [], []
     lvr = repayment = ""
     for ordinal, row in enumerate(rows):
@@ -180,10 +180,24 @@ def boc_mortgage(body, context):
                  "repayment": repayment, "lvr": lvr, "qualification": "Australian income assessment applies"}
         if fixed := re.fullmatch(r"([1-5]) Year Fixed Rate", name):
             scope["termMonths"] = str(int(fixed[1]) * 12)
-        rate, source = reference(context, name, name, _quote(quote), {
-            "tableRow": ordinal, "column": "Annual percentage rate",
-            "sourceCell": quote, "comparisonRateCell": comparison, "otherBenefits": benefit,
-        }, effective_from=effective, scope=scope)
+        locator = {"tableRow": ordinal, "column": "Annual percentage rate",
+                   "sourceCell": quote, "comparisonRateCell": comparison, "otherBenefits": benefit}
+        offer_end = None
+        if "3" in (QUOTE.fullmatch(quote) or [None, None, ""])[2]:
+            # Footnote 3 restricts the discount offers; keep it with the rate.
+            offer = re.search(rf"Rates available for applications received from ({DATE}) to ({DATE}) "
+                              rf"and settled before ({DATE})\. These rates are available for new borrowers only "
+                              r"and are not available to applicants wanting to switch from their existing home loan "
+                              r"with the Bank", notes.replace(" ", " "))
+            if not offer:
+                raise AdapterUnresolved("boc_reference_discount_offer_scope_changed")
+            offer_end = _offer_expiry(offer[1], offer[2], effective)
+            scope["customerCategory"] = "New borrowers only; not available to switch an existing Bank of China home loan"
+            scope["qualification"] += (f"; applications received {offer[1]} to {offer[2]}; "
+                                       f"settled before {offer[3]}")
+            locator["offerNote"] = offer[0]
+        rate, source = reference(context, name, name, _quote(quote), locator,
+                                 effective_from=effective, effective_to=offer_end, scope=scope)
         _bounded_condition(rate, "lvr", maximum="80" if lvr == "at most 80%" else "90", maximumInclusive=True,
                            **({} if lvr == "at most 80%" else {"minimum": "80", "minimumInclusive": False}))
         rates.append(rate)
