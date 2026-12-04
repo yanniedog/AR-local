@@ -11,6 +11,19 @@ from cdr_ingest_support import FetchResult
 ENDPOINT = "http://holder/products"
 
 
+def test_explicit_buy_now_pay_later_cannot_be_inferred_as_a_mortgage(monkeypatch):
+    def unexpected_request(*args, **kwargs):
+        raise AssertionError("explicitly excluded products do not need a classification probe")
+
+    monkeypatch.setattr(lib, "_fetch_detail", unexpected_request)
+    listed = {"productId": "pay-in-4", "name": "Pay in 4", "productCategory": "BUY_NOW_PAY_LATER"}
+    detail = {**listed, "lendingRates": [{"lendingRateType": "FIXED", "loanPurpose": "OTHER"}]}
+    assert lib.infer_cdr_dataset(detail) is None
+    assert lib.classify_product_for_ingest(
+        listed, fetch_unknown_detail=True, endpoint_url=ENDPOINT, timeout=1, max_retries=0, sleep_ms=0,
+    ) == (None, None)
+
+
 def _snapshot(*, ok=True, complete=True, brands=None):
     return cis.RegisterSnapshot(
         register_ok=ok,

@@ -66,8 +66,8 @@ def test_ingest_brand_caches_holder_version(tmp_path, monkeypatch):
 
 
 def test_version_list_helper():
-    assert lib._index_version_list(None) == [6, 5, 4, 3, 2, 1]
-    assert lib._index_version_list(4) == [4, 6, 5, 3, 2, 1]
+    assert lib._index_version_list(None) == [5, 6, 4, 3, 2, 1]
+    assert lib._index_version_list(4) == [4, 5, 6, 3, 2, 1]
     assert lib._detail_version_list() == [7, 6, 5, 4, 3, 2, 1]
 
 
@@ -86,5 +86,5 @@ def test_product_index_fallback_never_spends_attempt_on_detail_v7(monkeypatch):
         max_retries=0,
         sleep_ms=0,
     )
-    assert seen == [4, 6, 5, 3, 2, 1]
+    assert seen == [4, 5, 6, 3, 2, 1]
     assert 7 not in seen

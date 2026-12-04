@@ -556,15 +556,29 @@ def test_raw_fallback_and_finalized_export_use_the_same_normalized_shape(tmp_pat
     assert report["change_count"] == 0
 
 
-def test_previous_finalized_run_ignores_partial_sibling(tmp_path: Path) -> None:
+def test_previous_finalized_run_stops_at_newest_compatible_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older = tmp_path / "2026-08-10"
     finalized = tmp_path / "2026-08-11"
     partial = tmp_path / "2026-08-12"
     current = tmp_path / "2026-08-13"
+    write_finalized_export(older, [fact("access", "Older text")])
     write_finalized_export(finalized, [fact("access", "Text")])
     (partial / "banks").mkdir(parents=True)
-    current.mkdir()
+    (current / "_exports").mkdir(parents=True)
 
-    assert changes.previous_finalized_run(current) == finalized
+    checked = []
+    completed_export_file = cdr_product_change_runs._completed_export_file
+
+    def record_check(path: Path) -> Path | None:
+        checked.append(path)
+        return completed_export_file(path)
+
+    monkeypatch.setattr(cdr_product_change_runs, "_completed_export_file", record_check)
+
+    assert changes.previous_finalized_run(current / "_exports") == finalized
+    assert checked == [partial, finalized]
 
 
 def test_previous_finalized_run_requires_completion_manifest_and_artifacts(tmp_path: Path) -> None:

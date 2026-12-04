@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, timedelta
 
+from cdr_quality_section_coverage import section_coverage_context
+
 
 def history_context(results: list[dict], current: dict | None) -> dict:
     by_date: dict[str, list[dict]] = defaultdict(list)
@@ -51,5 +53,6 @@ def history_context(results: list[dict], current: dict | None) -> dict:
         "absent_since_previous_observed_day": sorted(set(previous_products) - set(membership)),
         "providers_ever": {p: {"days": len(ds), "first": min(ds), "last": max(ds)} for p, ds in provider_days.items()},
         "failure_recurrence": dict(failures), "same_day_revision_comparisons": revisions,
+        "section_coverage": section_coverage_context(by_date, current),
         "absence_semantics": "Unconfirmed: investigate expiry, provider/category changes, request failures and register history before calling this lost coverage.",
     }

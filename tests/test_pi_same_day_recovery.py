@@ -222,6 +222,45 @@ def test_probe_negotiates_advertised_version_with_small_budget(monkeypatch):
     assert result["complete_capture"] is False
 
 
+@pytest.mark.parametrize("fixture", [
+    "cdr-canary-2026-09-07/Police Bank-null-detail.json",
+    "public_rates/anz-progress-saver-cdr-20261014.json",
+    "public_rates/newcastle-td-cdr-20261129.json",
+], ids=["mortgage", "savings", "term-deposit"])
+def test_probe_retries_temporary_dns_on_the_same_version(monkeypatch, fixture):
+    body = (Path(__file__).parent / "fixtures" / fixture).read_bytes()
+    product_id = json.loads(body)["data"]["productId"]
+    url = "https://bank.example/products/" + product_id
+    fetch = Mock(side_effect=[probe.HttpPolicyError(probe.DNS_TEMPORARY_FAILURE, "temporary", status=599),
+                              SimpleNamespace(status=200, body=body)])
+    monkeypatch.setattr(probe, "request_https", fetch)
+    monkeypatch.setattr(probe.time, "sleep", Mock())
+    result = probe.probe_request(url, phase="product_detail", product_id=product_id,
+                                 deadline=probe.time.monotonic() + 60)
+    assert result["ok"] is True
+    assert [(row["status"], row["version"]) for row in result["attempts"]] == [(599, 7), (200, 7)]
+    assert fetch.call_args_list[0].args == fetch.call_args_list[1].args
+    assert fetch.call_args_list[0].kwargs["deadline"] == fetch.call_args_list[1].kwargs["deadline"]
+
+
+@pytest.mark.parametrize("code,status,remaining", [
+    ("dns_name_unavailable", 599, 10),
+    ("ssrf_address_forbidden", 495, 10),
+    ("dns_temporary_failure", 599, 0.1),
+])
+def test_probe_does_not_retry_permanent_dns_policy_rejections_or_an_expired_budget(monkeypatch, code, status, remaining):
+    fetch = Mock(side_effect=probe.HttpPolicyError(code, "resolution failed", status=status))
+    sleep = Mock()
+    monkeypatch.setattr(probe, "request_https", fetch)
+    monkeypatch.setattr(probe.time, "monotonic", lambda: 10.0)
+    monkeypatch.setattr(probe.time, "sleep", sleep)
+    result = probe.probe_request(PROVIDER["endpoint_url"], phase="products_index", deadline=10 + remaining)
+    assert result["ok"] is False
+    assert result["attempts"] == [{"status": status, "version": 5, "failure_category": code, "valid": False}]
+    fetch.assert_called_once()
+    sleep.assert_not_called()
+
+
 @pytest.mark.parametrize("body", [b'{"data":{"productId":"wrong"}}', b'{"errors":[{"code":"bad"}]}', b'null'])
 def test_probe_never_accepts_wrong_identity_or_error_envelope(monkeypatch, body):
     monkeypatch.setattr(probe, "request_https", lambda *a, **k: SimpleNamespace(status=200, body=body))
@@ -234,3 +273,17 @@ def test_fresh_register_endpoint_change_preserves_failed_page_and_identity():
     assert probe.current_target_url(request, PROVIDER, [fresh]) == "https://new-bank.example/products?page=2"
     with pytest.raises(ValueError, match="ambiguous"):
         probe.current_target_url(request, PROVIDER, [fresh, fresh])
+
+
+def test_index_conflict_routes_new_and_retained_work_to_the_index(tmp_path):
+    row = {"bank": "Provider", "phase": "products_index", "product_id": "a/b",
+           "status": "conflicting_product_identity"}
+    (tmp_path / "failures.jsonl").write_text(json.dumps(row) + "\n")
+    status = {"provider_states": [dict(PROVIDER)]}
+    add_recovery_requests(status, tmp_path, [])
+    request, = status["unresolved_requests"]
+    assert request["url"] == PROVIDER["endpoint_url"]
+    assert request["product_id"] == "a/b"
+    legacy = dict(request, url=PROVIDER["endpoint_url"] + "/a%2Fb")
+    fresh = dict(PROVIDER, endpoint_url="https://new-bank.example/products")
+    assert probe.current_target_url(legacy, PROVIDER, [fresh]) == fresh["endpoint_url"]
