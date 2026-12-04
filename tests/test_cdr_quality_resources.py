@@ -260,3 +260,30 @@ def test_canary_monitor_records_over_budget_host_swap_in_and_completes(monkeypat
     assert value["cold_swap_in_bytes"] == over * 16384
     with pytest.raises(RuntimeError, match="host_cold_swap_in_budget"):
         resources.monitor(child, Path("unused"), resources.Limits(), host(), {**receipt(), "samples": 0, "peak_processes": 0})
+
+def test_extended_duration_requires_explicit_canary_and_bound_receipt():
+    resources.Limits(runtime_seconds=9000, canary_minutes=150).validate()
+    with pytest.raises(ValueError):
+        resources.Limits(runtime_seconds=9001, canary_minutes=150).validate()
+    value = receipt()
+    del value["limits"]["canary_minutes"]
+    resources.require_receipt(value)
+    value["limits"].update(canary_minutes=150, runtime_seconds=8985)
+    with pytest.raises(ValueError, match="selected"):
+        resources.require_receipt(value)
+    with pytest.raises(ValueError, match="canary unit"):
+        resources.require_receipt(value, expected_canary_minutes=150)
+    value["cgroup"] = "/sys/fs/cgroup/system.slice/ar-local-quality-canary-123abc.service"
+    resources.require_receipt(value, expected_canary_minutes=150)
+
+def test_canary_dispatch_preserves_duration_and_trailing_optional_parameters():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pi-quality-canary.yml").read_text()
+    assert 'default: "90"\n        options:\n          - "90"\n          - "150"' in workflow
+    assert "inputs.mode == 'canary' && inputs.canary_minutes == '150' && 210 || 150" in workflow
+    launch = workflow.split("- name: Run guarded canary under shared-queue admission", 1)[1]
+    assert 'MINUTES: ${{ inputs.canary_minutes }}' in launch
+    assert launch.count('"$DISP_SHA" "$MINUTES" "$VCACHE" "$VCACHE_SHA"') == 2
+    assert launch.count('MINUTES="$7"; VCACHE="${8:-}"; VCACHE_SHA="${9:-}"') == 2
+    assert '90) QUEUE_SECONDS=6000 ;; 150) QUEUE_SECONDS=9600 ;; *) exit 1' in launch
+    assert '--max-runtime "$QUEUE_SECONDS" --wait-timeout 1800' in launch
+    assert '--pressure-profile "$PROFILE" --canary-minutes "$MINUTES"' in launch

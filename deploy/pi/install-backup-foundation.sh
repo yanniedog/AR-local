@@ -438,6 +438,7 @@ for name in \
   cdr_compatibility.py \
   cdr_contracts.py \
   cdr_http_policy.py \
+  cdr_tls_context.py \
   cdr_ingest_support.py \
   cdr_register_validation.py \
   cdr_journal_evidence.py \
@@ -492,6 +493,7 @@ done
     cdr_compatibility.py \
     cdr_contracts.py \
     cdr_http_policy.py \
+    cdr_tls_context.py \
     cdr_ingest_support.py \
     cdr_register_validation.py \
     cdr_journal_evidence.py \

@@ -56,9 +56,11 @@ FINANCIAL_PRD_INDUSTRIES = frozenset({"banking", "non-bank-lending"})
 
 # Bank PRD endpoints often negotiate newer x-v; CDR register currently responds at v2 in practice.
 REGISTER_FETCH_VERSIONS = [2, 1, 6, 5, 4, 3]
-# Get Product Detail moved to v7 in August 2026. Keep the newest known version
-# first, while still negotiating advertised versions that land after this code.
-CDR_VERSION_ORDER = [7, 6, 5, 4, 3, 2, 1]
+# Get Products v5 and Get Product Detail v7 are independent binding versions.
+# Retain compatibility fallbacks and negotiate newer versions advertised by holders.
+PRODUCT_INDEX_VERSION_ORDER = [5, 6, 4, 3, 2, 1]
+PRODUCT_DETAIL_VERSION_ORDER = [7, 6, 5, 4, 3, 2, 1]
+CDR_VERSION_ORDER = PRODUCT_DETAIL_VERSION_ORDER
 DEFAULT_LOGICAL_FETCH_ATTEMPTS = 8
 
 # WAFs in front of ~40 mutual-bank PRD endpoints reject urllib's default
@@ -110,24 +112,23 @@ def normalize_banking_products_url(endpoint_raw: str) -> str:
 
 
 def product_index_request_url(url: str) -> str:
-    """Use the documented index route without changing registered identity.
-
-    These two providers publish a terminal-slash product-index endpoint. Keep
-    the normalized register endpoint (and derived provider UID) unchanged;
-    this compatibility rule applies only to the actual index request path.
-    An unqualified request uses an explicit first page because their default
-    pagination has returned invalid/repeated second pages. Melbourne uses 100
-    after a later 1000 request failed; St.George retains its observed 1000. Preserve
-    explicit queries and all other hosts/paths, including details.
-    """
+    """Apply provider-specific catalogue pagination without changing registered identity."""
     parts = urllib.parse.urlsplit(url)
-    if (parts.scheme == "https" and not parts.fragment
-            and parts.netloc.lower() in {
-                "digital-api.bankofmelbourne.com.au", "digital-api.stgeorge.com.au"}
-            and parts.path in {"/cds-au/v1/banking/products", "/cds-au/v1/banking/products/"}):
-        page_size = 100 if parts.netloc.lower() == "digital-api.bankofmelbourne.com.au" else 1000
+    if (parts.scheme != "https" or parts.fragment
+            or parts.path not in {"/cds-au/v1/banking/products", "/cds-au/v1/banking/products/"}):
+        return url
+
+    host = parts.netloc.lower()
+    if host in {"digital-api.bankofmelbourne.com.au", "digital-api.stgeorge.com.au"}:
+        # These providers document a terminal slash. Melbourne rejects a 1,000-row page.
+        page_size = 100 if host == "digital-api.bankofmelbourne.com.au" else 1000
         return urllib.parse.urlunsplit(parts._replace(
             path=parts.path.rstrip("/") + "/", query=parts.query or f"page=1&page-size={page_size}"))
+
+    if not parts.query and host in {"openbanking.api.creditunionsa.com.au", "product.defencebank.com.au"}:
+        # Both default catalogues repeated six IDs across pages 1 and 2 on 2026-12-04.
+        # An explicit 100-row first page returned the full provider catalogue.
+        return urllib.parse.urlunsplit(parts._replace(query="page=1&page-size=100"))
     return url
 
 

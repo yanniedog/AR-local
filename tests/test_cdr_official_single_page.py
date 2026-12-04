@@ -73,7 +73,7 @@ def test_real_single_page_ingest_and_bound_reuse_selection(fixture, provider, to
     def fetch(url, **kwargs):
         calls.append(url)
         assert url == endpoint + '/' + query
-        assert kwargs['versions'] == [6, 5, 4, 3, 2, 1]
+        assert kwargs['versions'] == [5, 6, 4, 3, 2, 1]
         events.append(journal.record('page-1', request_url=url, status=200, outcome='success', body=raw,
             started_at='2026-11-04T01:39:20Z', completed_at='2026-11-04T01:39:21Z',
             context=kwargs['attempt_context']))

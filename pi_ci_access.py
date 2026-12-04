@@ -199,6 +199,7 @@ def check_plan(plan_id):
     context = module.plan_context(plan_id)
     module.require_code_only_profile(context)
     return dict(result='APPROVED_PLAN', plan=plan_id, target_commit=context['plan']['target_commit'],
+                manager_watchdogs=module.require_manager_watchdogs_off(),
                 canary_manifest_sha256=context['plan']['canary_manifest_sha256'],
                 canary_release_tag=context['plan']['canary_release_tag'], mutated=False)
 
@@ -237,6 +238,7 @@ def activate(plan_id: str) -> dict:
     context = module.plan_context(plan_id)
     module.require_code_only_profile(context)
     plan = context['plan']
+    module.require_manager_watchdogs_off()
     require_root_path(STATE, directory=True)
     claim = STATE / (plan_id + ".claimed.json")
     descriptor = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)

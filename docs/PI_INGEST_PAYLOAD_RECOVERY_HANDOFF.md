@@ -38112,3 +38112,61 @@ Result `BLOCKED`. Previous entry: Checkpoint 81. Codex recorded this event on De
 Hosted attempt 1 started the seal step at 23:55:10 AEDT. At 23:59:07 the shared queue returned `would-cross-ingest-start` for claim `94ea3092c2d343c28b5e7e021198cdf3` (one AR-local CPU slot, 1,800-second runtime, 600-second wait). The step ended at 00:02:01 AEDT on December 3 with exit 143 and workflow result failure. The run yielded no verified cache manifest or digest. The original resource result remains FAIL. [Seal attempt and execution log](https://github.com/yanniedog/AR-local/actions/runs/46885310885)
 
 Preserve the original private checkout, operation and interpreter. The earliest next eligible seal is 03:30 AEDT on December 3 after the natural 01:00 ingest, once fresh checks establish idle ingest, queue ownership, resources and cleanup reserve. Verify original source/runtime custody and the current workflow target before a newly admitted seal. Retain the resulting manifest and independently verify its hash and audit closure if the seal succeeds. No fallback cache, timer change, schedule commissioning or deployment follows from the refusal. [Guarded sealing procedure](CDR_QUALITY_AUDIT_REUSE.md)
+
+
+## EVENING-01 — 2026-12-03 00:02 AEDT / 2026-12-02 13:02 UTC
+
+Operator request of 2 December, recorded by Codex. RUNNING, source implementation
+and local verification. Previous merged handoff is Checkpoint 79. The separate
+December producer continuation in PR #1229 owns its existing deployment gates.
+
+ARL-OPS-001 v1.5, runbook commit `9094a8e115958fcaf2cb36525736bd5e297e6b04`,
+controlled SHA-256 `a512b7424de16dabf7d0b71db00539b4b0b653d1239749bceda6b27e05bd7ada`,
+Windows runbook bytes `d7be2c8a437baba8babc4f777cd3022c004a5e1a08b8c41edba6d3e8e0a226a4`.
+The requested Pi-resident 23:00 Hobart timer gets one dated claim for partial
+01:00 capture. Positive affected-source evidence, the shared queue, production
+lease, immutable revisions and the midnight source boundary govern admission.
+The 03:00 controller, observation-only watchdog and Drive hold retain their
+respective operating policies.
+
+The clean deployed checkout at `/srv/ar-local/AR-local` reported
+`3e99a6d4835e6059bdc2c63b7be91f5664e2dfa7`. At the December 3 midnight
+boundary the selected December 2 generation remained
+`obs-2026-12-02-0bb3e4e262b937d5`, partial with eight recorded failures.
+An independent December 2 one-off reported capture_failed and selection_advanced
+false. The natural daily timer was armed for December 3 at 01:00. The evening
+timer was absent. This source task made no change to publication, production
+services or backup. Dashboard acceptance and the first natural evening run are pending.
+
+Source commit `0ead6d4ab450efe1147adb5a96ade75a89850c2f` in
+`C:/code/AR-local-2300-gap-ingest` passed 323 focused tests. Two POSIX installer
+checks skipped on Windows. The isolated runner receipt is
+`20261203-000052-053ae9e0/result.json` under the operator's isolated-runs
+directory. The JUnit file `ar-evening-074a0cdb-0462-48fb-b60c-2dfcd53b775e.xml`
+was 52325 bytes, SHA-256 `0e7634b5988071c8a5e68f7cc1a5fc954cca25065cf764de961967e154a2faef`.
+Pi systemd parsed the 23:00 calendar and verified the staged unit pair. No
+backup catalog sequence was allocated.
+
+Next, settle exact-head CI and feedback, merge through the guarded wrapper and
+canary the resulting immutable commit. After authorized activation, commission
+the two evening units in the maintenance window using the scoped command in
+`docs/CDR_QUALITY_PIPELINE.md`. Require enabled/active and the correct next
+trigger. Verify a natural dated claim, actual HTTP target set, preserved parent
+and selected generation, then run browser and HTTP dashboard acceptance. On a
+failed source or installation gate, preserve evidence and the existing deployed
+state. Roll back the idle evening timer separately. No catch-up after midnight.
+
+
+## December 4, 02:33 AEDT — daily Drive backup authority
+
+The operator confirmed that daily Drive backups are wanted. The documented
+September D-028 repair hold has ended for ordinary daily CDR archives and the
+specifically authorized pre-deployment backup and verification. Continue to
+preserve the accepted fallback and the existing ingest quiet period.
+
+At 02:33 AEDT the Pi reported the day-archive timer enabled and active, with a
+drain started at 02:22:39. The two global hold markers and the Drive backup spool
+hold marker were absent. The separate full-backup and retry timers were disabled.
+A running drain does not establish a verified December 4 archive. The previous
+guarded deployment run 47069033958 recorded a successful Drive backup gate and
+stopped at the missing exact-commit root-owned restore-helper stage.

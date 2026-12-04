@@ -435,7 +435,13 @@ def _compute_payload(
         section_rows = [r for r in rates if r.get("dataset") == section and section_filter(section, r, require_absolute=public_rates_enabled)]
         for r in section_rows:
             providers_seen.add(str(r.get("provider") or ""))
-        compact_rows = [compact({k: r.get(k) for k in CORE_RATE_FIELDS}) for r in section_rows]
+        # The historical catalogue has a separately versioned scalar-only schema.
+        fields = (*CORE_RATE_FIELDS, "balance_scope_evidence") if section == "Savings" else CORE_RATE_FIELDS
+        compact_rows = [compact({k: r.get(k) for k in fields}) for r in section_rows]
+        if section == 'Savings':
+            from cdr_tcu_balance_scope import mark_missing_evidence
+            for row in compact_rows:
+                mark_missing_evidence(row)
         attach_ongoing_rates(section_rows, compact_rows, section)
         sections[section] = {
             "rates": compact_rows,
