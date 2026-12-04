@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from cdr_atomic import canonical_json_bytes
 from cdr_http_policy import sanitize_url
 from cdr_ingest_support import allocate_bank_dir
 from cdr_reuse_identity import captured_provider_directories
@@ -15,6 +16,11 @@ from cdr_reuse_identity import captured_provider_directories
 MAX_FAILURE_LINE_BYTES = 64 * 1024
 MAX_REQUESTS_PER_PROVIDER = 128
 MAX_RECOVERY_REQUESTS = 8192
+
+
+def request_key(request: dict) -> str:
+    return hashlib.sha256(canonical_json_bytes({key: request.get(key) for key in
+        ("provider_dir", "phase", "product_id", "url")})).hexdigest()
 
 
 def _unavailable(row: dict) -> bool:
@@ -78,11 +84,12 @@ def add_recovery_requests(status: dict, banks_root: Path, bank_work: list) -> No
                     phase = str(row.get("phase") or "")
                     pid = str(row.get("product_id") or "")
                     endpoint = str(brand.get("endpoint_url") or "").rstrip("/")
-                    url = str(row.get("url") or (endpoint + "/" + quote(pid, safe="") if pid else endpoint))
                     if phase not in {"products_index", "product_detail", "classification_detail"}:
                         phase = "product_detail" if pid else "products_index"
                     if phase != "products_index" and not pid:
                         raise ValueError("detail failure lacks an identity")
+                    default_url = endpoint if phase == "products_index" else endpoint + "/" + quote(pid, safe="")
+                    url = str(row.get("url") or default_url)
                     key = (provider, phase, pid, url)
                     if key in seen:
                         continue
@@ -105,6 +112,14 @@ def add_recovery_requests(status: dict, banks_root: Path, bank_work: list) -> No
                     complete = False
     except OSError:
         complete = False
+    path = banks_root / "failures.jsonl"
+    if requests and path.is_file() and path.stat().st_size <= 256 * 1024:
+        body = path.read_bytes()
+        if hashlib.sha256(body).hexdigest() == digest.hexdigest():
+            try:
+                status["terminal_failure_journal"] = body.decode("utf-8")
+            except UnicodeDecodeError:
+                complete = False
     status.update(
         unresolved_requests=requests, unresolved_requests_complete=complete,
         unresolved_requests_source_sha256=digest.hexdigest(),

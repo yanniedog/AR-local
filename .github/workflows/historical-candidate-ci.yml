@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install test dependencies
-        run: python -m pip install --quiet -r requirements.txt openpyxl pytest
+        run: python -m pip install --quiet "jsonschema>=4.23,<5" tzdata zstandard==0.25.0 openpyxl pytest
       - name: Verify dormant historical contracts
         run: >-
           python -m pytest -q

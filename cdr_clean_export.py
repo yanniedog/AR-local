@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import urlsplit
 
+from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION, is_withdrawal_penalty_disclosure
 from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns_for_bank_rate_row
 from cdr_product_facts import clean_fact_rows
 from cdr_replay_rows import ReplayRows
@@ -218,6 +219,9 @@ def coverage_summary(banks: Mapping[str, Any], run_date: str) -> Dict[str, Any]:
     attempted = {
         text(provider) for provider in banks.get("holder_attempts", []) if text(provider)
     } | observed | failed
+    # The revision describes the cumulative observation, including retained
+    # holders whose successful empty result produced neither rows nor failures.
+    attempted.update((banks.get("same_day_attempts") or {}).get("retained_holders", []))
     # A resumed capture may retain earlier raw details/failures. Those bytes
     # remain useful evidence, but do not turn register-proven absence into a
     # fresh request or success for this unavailable provider.
@@ -375,7 +379,11 @@ def append_bank_details(
                 "details_json": "{}",
             }
             from cdr_public_rates_legacy import legacy_disposition
-            rate_row['public_rate_disposition'] = legacy_disposition(item, family, rate_row['rate'])
+            if family == "deposit" and is_withdrawal_penalty_disclosure(rec, item):
+                rate_row["rate"] = ""
+                rate_row["public_rate_disposition"] = WITHDRAWAL_PENALTY_DISPOSITION
+            else:
+                rate_row["public_rate_disposition"] = legacy_disposition(item, family, rate_row["rate"])
             ribbons = ribbon_columns_for_bank_rate_row(
                 base.get("dataset") or "",
                 family,
@@ -493,6 +501,7 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
     holders_root = banks_root / "_holders"
     if holders_root.exists():
         dataset["holder_attempts"] = [path.name for path in sorted(holders_root.iterdir()) if path.is_dir()]
+    status = {}
     status_path = banks_root / "ingest-status.json"
     if status_path.is_file():
         if status_path.stat().st_size > 32 * 1024**2:
@@ -509,6 +518,18 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
         dataset['prd_unavailable'] = [
             {key: row[key] for key in ('provider_uid', 'provider_dir', 'brand_name', 'population_known', 'prd_availability')}
             for row in unavailable]
+        final_pass = (status.get('same_day_reuse') or {}).get('final_gap_pass')
+        if final_pass is not None:
+            contacts = final_pass['providers_contacted']
+            eligible = set(dataset['holder_attempts'])
+            if (not isinstance(contacts, list) or not all(isinstance(name, str) for name in contacts)
+                    or len(set(contacts)) != len(contacts) or not eligible.issuperset(contacts)
+                    or final_pass.get('providers_attempted', len(contacts)) != len(contacts)):
+                raise ValueError('inconsistent final gap pass provider attempts')
+            dataset['same_day_attempts'] = {'retained_holders': sorted(eligible.difference(contacts))}
+            dataset['holder_attempts'] = sorted(contacts)
+    from cdr_tcu_balance_scope import disclosures_for_run
+    disclosures = disclosures_for_run(run_root, status.get("raw_attempt_journal"))
     for path in sorted(banks_root.rglob("product-detail.json")):
         source = path.read_bytes()
         rec = inner_record(json.loads(source))
@@ -522,7 +543,13 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
             # Capture original pointers before clean_value compacts source arrays.
             product['rate_conditions_json'] = encode_rate_conditions(conditions).decode('utf-8')
         dataset["products"].append(product)
+        first_rate = len(dataset["rates"])
         append_bank_details(dataset, base, rec)
+        if base["provider"] == "Traditional Credit Union" and base["dataset"] == "Savings":
+            from cdr_tcu_balance_scope import annotate_rates
+            pricing_source = json.loads(product['public_pricing_source_json'])
+            annotate_rates(dataset["rates"][first_rate:], base, rec, source, pricing_source.get('sourceUrl'),
+                           run_root.name, disclosures)
         dataset["product_facts"].extend(clean_fact_rows(rec, base))
     return dataset
 

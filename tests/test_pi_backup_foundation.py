@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import shutil
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1674,3 +1675,97 @@ def test_checked_in_runbook_matches_its_controlled_identity(tmp_path: Path) -> N
     )
     report = backup.verify_plan_document(policy, repo)
     assert report["ok"], report["findings"]
+
+
+@pytest.fixture
+def restore_custody():
+    with ExitStack() as handles:
+        yield handles
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership, permissions and directory descriptors")
+def test_restore_scratch_rejects_group_writable_root(tmp_path: Path, restore_custody) -> None:
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "shared-scratch"
+    scratch.mkdir(mode=0o700)
+    scratch.chmod(0o770)
+    with pytest.raises(ValueError, match="private to this account"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    scratch.chmod(0o700)
+    assert backup._prepare_restore_destination(policy, scratch, "test", restore_custody).is_dir()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership, permissions and directory descriptors")
+def test_restore_scratch_rejects_readable_root(tmp_path: Path, restore_custody) -> None:
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "readable-scratch"
+    scratch.mkdir(mode=0o700)
+    scratch.chmod(0o755)
+    with pytest.raises(ValueError, match="private to this account"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership, permissions and directory descriptors")
+def test_nested_restore_creates_each_directory_under_its_open_parent(monkeypatch, tmp_path: Path, restore_custody) -> None:
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "new-parent" / "scratch"
+    created_under = {}
+    original_mkdir = os.mkdir
+
+    def record_mkdir(path, mode=0o777, *, dir_fd=None):
+        assert dir_fd is not None
+        created_under[path] = os.fstat(dir_fd)
+        original_mkdir(path, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", record_mkdir)
+    destination = backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    assert set(created_under) == {"new-parent", "scratch", destination.name}
+    for path in (scratch.parent, scratch, destination):
+        assert os.path.samestat(created_under[path.name], path.parent.stat())
+        assert path.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires native Windows protected DACLs")
+def test_windows_restore_accepts_private_root_and_pins_it_through_cleanup(tmp_path: Path) -> None:
+    from cdr_replay_paths import private_replay_parent
+
+    policy = make_policy(tmp_path)
+    scratch = private_replay_parent(tmp_path / "scratch")
+    with ExitStack() as custody:
+        destination = backup._prepare_restore_destination(policy, scratch, "test", custody)
+        assert private_replay_parent(destination) == destination
+        destination.rmdir()
+        with pytest.raises(PermissionError):
+            scratch.rename(tmp_path / "released")
+    scratch.rename(tmp_path / "released")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires native Windows protected DACLs")
+def test_windows_restore_rejects_inherited_scratch_dacl(tmp_path: Path, restore_custody) -> None:
+    from pi_plain_backup_restore import private_workspace
+
+    policy = make_policy(tmp_path)
+    parent = tmp_path / "private-parent"
+    private_workspace(parent)
+    scratch = parent / "inherited"
+    scratch.mkdir()
+    with pytest.raises(ValueError, match="DACL"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    assert list(scratch.iterdir()) == []
+
+@pytest.mark.skipif(os.name != "nt", reason="requires native Windows directory handles")
+def test_windows_restore_removes_unverified_new_directory(monkeypatch, tmp_path: Path, restore_custody) -> None:
+    import pi_backup_restore_windows as windows
+    policy = make_policy(tmp_path)
+    scratch = tmp_path / "scratch"
+    validate = windows._windows_private
+
+    def reject_new_destination(path):
+        validate(path)
+        if path.parent == scratch:
+            raise ValueError("destination validation failed")
+
+    monkeypatch.setattr(windows, "_windows_private", reject_new_destination)
+    with pytest.raises(ValueError, match="destination validation failed"):
+        backup._prepare_restore_destination(policy, scratch, "test", restore_custody)
+    assert list(scratch.iterdir()) == []

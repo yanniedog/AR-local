@@ -1,6 +1,7 @@
 """Public pricing observations in the existing append-only evidence archive."""
 from __future__ import annotations
 
+from collections import defaultdict
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -360,6 +361,7 @@ class PublicRateStore:
         freshness = {binding["source_id"]: self.source_freshness(binding, ingest_id=ingest_id, as_of=as_of) for binding in bindings}
         phases = {binding["source_id"]: self.source_phases(binding, ingest_id=ingest_id, as_of=as_of) for binding in bindings}
         references, evidence = {}, {}
+        reference_keys_by_section = defaultdict(set)
         for binding in bindings:
             source = json.loads(binding["context_json"])
             fresh = dict(freshness[binding["source_id"]])
@@ -404,6 +406,8 @@ class PublicRateStore:
                 rate = json.loads(observation["value_json"])
                 family = rate["referenceId"]
                 key = (family, rate.get("effectiveFrom"))
+                for section in source["sections"]:
+                    reference_keys_by_section[(rate["providerId"], section)].add(key)
                 projected = {field: rate[field] for field in ("referenceId", "providerId", "name", "value", "unit", "scopeId", "conditions", "evidenceIds", "effectiveFrom", "effectiveTo") if field in rate}
                 observed_fresh = dict(fresh)
                 if family not in latest_families or observation["adapter_version"] != binding["adapter_version"]:
@@ -463,7 +467,8 @@ class PublicRateStore:
                 item.update(referenceSourceStatus=state,
                     sourceAcquisition=acquisition, extraction=extraction, pricingInterpretation="deterministic_adapter", costCompleteness="unknown")
                 item["reasonCodes"] = sorted({*item["reasonCodes"], *(reason for value in matching for reason in value["reasonCodes"])})
-            available = [rate for rate in references.values() if rate["providerId"] == item["providerId"]]
+            section_keys = reference_keys_by_section[(item["providerId"], item["section"])]
+            available = [references[key] for key in section_keys]
             item["referenceRatesObserved"] = len({rate["referenceId"] for rate in available})
             item["referenceRatesCurrent"] = sum("value" in rate and rate["freshness"]["state"] == "current"
                 and (not rate.get("effectiveFrom") or _time(rate["effectiveFrom"]) <= _time(as_of))

@@ -110,6 +110,7 @@ def prepare(monkeypatch, snap):
     calls = []
     monkeypatch.setattr(verify, "origin_main_sha_local", lambda: B)
     monkeypatch.setattr(verify, "pi_remote_snapshot", lambda **kw: calls.append(kw) or snap)
+    monkeypatch.setattr(verify, "run_ssh", lambda command: (0, "RuntimeWatchdogUSec=0\nRebootWatchdogUSec=0", ""))
     monkeypatch.setattr(verify, "documentation_ahead", lambda *args: [DOC])
     return calls
 

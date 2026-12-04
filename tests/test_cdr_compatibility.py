@@ -181,6 +181,16 @@ def test_summary_exposes_failure_causes_and_retryability(tmp_path):
     assert result["by_retryable"] == {"false": 1, "true": 1}
 
 
+@pytest.mark.parametrize('host', ['openbanking.api.creditunionsa.com.au', 'product.defencebank.com.au'])
+def test_request_explicit_first_page_for_credit_union_sa_and_defence(host):
+    index = f'https://{host}/cds-au/v1/banking/products'
+    assert support.product_index_request_url(index) == f'{index}?page=1&page-size=100'
+    explicit = f'{index}?page=2&page-size=50'
+    detail = f'{index}/sample-product-id'
+    assert support.product_index_request_url(explicit) == explicit
+    assert support.product_index_request_url(detail) == detail
+
+
 def _run_resume(tmp_path, monkeypatch, *, duplicate=False, invalid=False):
     detail = DEFENCE["product_detail"]["body"]
     leaf = tmp_path / "TD" / "Defence Bank" / detail["data"]["name"] / "249"
@@ -199,11 +209,12 @@ def _run_resume(tmp_path, monkeypatch, *, duplicate=False, invalid=False):
     renamed["productCategory"] = "TRANS_AND_SAVINGS_ACCOUNTS"
     index = {"data": {"products": [renamed]}, "meta": {"totalRecords": 1, "totalPages": 1}}
     endpoint = DEFENCE["product_detail"]["url"].rsplit("/", 1)[0]
+    index_request = f"{endpoint}?page=1&page-size=100"
     calls = []
 
     def fetch(url, **_):
         calls.append(url)
-        return support.FetchResult(True, 200, url, json.dumps(index if url == endpoint else detail), version=7)
+        return support.FetchResult(True, 200, url, json.dumps(index if url == index_request else detail), version=7)
 
     monkeypatch.setattr(lib, "fetch_cdr_json", fetch)
     lib.ingest_brand(

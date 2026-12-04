@@ -624,6 +624,15 @@ def run_once(args: argparse.Namespace) -> int:
         )
 
     extra_args = [*sector_ingest_args(args), *args.ingest_arg]
+    def collect_banks(out_dir: Path) -> None:
+        if getattr(args, "final_gap_generation", None):
+            from cdr_final_gap_ingest import collect
+            if reuse_plan is None:
+                raise ValueError("final gap capture requires seeded same-day recovery")
+            collect(out_dir / date, state_dir, date, args.final_gap_generation, args.final_gap_reservation)
+        else:
+            run_ingest(script_dir, out_dir, date, extra_args)
+
     use_ram_stage = args.ram_stage or automatic_pi_stage
     ram_cleanup_paths: Optional[tuple[Path, Path]] = None
     staged_exports_to_install: Optional[Path] = None
@@ -655,7 +664,7 @@ def run_once(args: argparse.Namespace) -> int:
         if reuse_plan is not None:
             seed_same_day_reuse(reuse_plan, staged_run)
         try:
-            run_ingest(script_dir, staged_runs, date, extra_args)
+            collect_banks(staged_runs)
             reconcile_same_day_reuse(staged_run)
         finally:
             # staged_exports is the persistent .daily-export-stage on the Pi
@@ -688,7 +697,7 @@ def run_once(args: argparse.Namespace) -> int:
         terms_raw_root = run_root / date
         if reuse_plan is not None:
             seed_same_day_reuse(reuse_plan, run_root / date)
-        run_ingest(script_dir, run_root, date, extra_args)
+        collect_banks(run_root)
         reconcile_same_day_reuse(run_root / date)
         result = build_outputs(
             run_root / date,
@@ -877,7 +886,13 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Keep RAM-staged raw files for debugging after a successful run.",
     )
     parser.set_defaults(clean_ram_stage=True)
+    parser.add_argument("--final-gap-generation", help="Limit a seeded revision to remaining primary gaps")
+    parser.add_argument('--final-gap-reservation', help='Capture reservation containing the positive probe identities')
     args, extra = parser.parse_known_args(argv)
+    if bool(args.final_gap_generation) != bool(args.final_gap_reservation):
+        parser.error('final gap capture requires both a generation and a reservation')
+    if args.final_gap_generation and not args.resume_same_day:
+        parser.error("--final-gap-generation requires --resume-same-day")
     args.ingest_arg = extra
     return args
 

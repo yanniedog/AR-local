@@ -63,7 +63,9 @@ def identity(pid):
 
 def atomic(path, value, *, replace=False, mode=0o600):
     path = Path(path)
-    temporary = path.with_name("." + path.name + ".pending")
+    # A unique name per write: a crash between create and cleanup must never
+    # leave a fixed temp that blocks every later journal write.
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(8).hex()}.pending")
     created = False
     try:
         with temporary.open("xb") as stream:

@@ -50,6 +50,7 @@ def transaction(tmp_path, monkeypatch, portable_writes):
     identities = {'old': release.identity(old)}
     monkeypatch.setattr(activate, 'PRODUCTION', old)
     monkeypatch.setattr(activate, 'check_profile', lambda value: None)
+    monkeypatch.setattr(activate, 'require_manager_watchdogs_off', lambda: dict(activate.MANAGER_WATCHDOGS_OFF))
     monkeypatch.setattr(release, 'protected', lambda path, **kwargs: path)
     monkeypatch.setattr(release, 'verify_tree', lambda root, value, guard: guard())
     def materialize(source, target, value, guard):
@@ -79,6 +80,21 @@ def transaction(tmp_path, monkeypatch, portable_writes):
             self.phases.append(phase)
             if phase in self.fail: raise RuntimeError('injected ' + phase)
     return context, Backend(), old, identities
+
+
+@pytest.mark.parametrize("read,expected", [(1, "FAILED_BEFORE_SWITCH"), (2, "FAILED_BEFORE_SWITCH"), (3, "ROLLED_BACK")])
+def test_watchdog_change_during_queued_transaction_restores_previous_checkout(transaction, monkeypatch, read, expected):
+    context, backend, old, identities = transaction
+    sequence = iter(range(1, 4))
+    def watchdogs():
+        if next(sequence) == read:
+            raise ValueError("manager watchdog changed")
+        return activate.MANAGER_WATCHDOGS_OFF
+    monkeypatch.setattr(activate, "require_manager_watchdogs_off", watchdogs)
+    result = activate.transaction(context, backend)
+    assert result['result'] == expected
+    assert release.identity(old) == identities['old']
+    assert result['restored_timers'] is True
 
 
 def test_success_retains_whole_previous_tree_and_only_restores_original_timers(transaction):

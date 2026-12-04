@@ -54,11 +54,22 @@ def require_code_only_profile(context):
 
 
 def properties(unit, fields):
-    body = command(['/usr/bin/systemctl', 'show', unit, '--no-pager', '--property=' + ','.join(fields)], timeout=8).stdout
+    subject = [unit] if unit is not None else []
+    body = command(['/usr/bin/systemctl', 'show', *subject, '--no-pager', '--property=' + ','.join(fields)], timeout=8).stdout
     value = release.unique(line.split('=', 1) for line in body.splitlines() if '=' in line)
     if set(value) != set(fields):
         raise ValueError('incomplete native service properties')
     return value
+
+
+MANAGER_WATCHDOGS_OFF = {'RuntimeWatchdogUSec': '0', 'RebootWatchdogUSec': '0'}
+
+
+def require_manager_watchdogs_off():
+    values = properties(None, MANAGER_WATCHDOGS_OFF)
+    if values != MANAGER_WATCHDOGS_OFF:
+        raise ValueError('systemd manager watchdogs must both be off')
+    return values
 
 
 HIDDEN_FROM_ACTIVATION = tuple(Path(p) for p in ('/home', '/root', '/run/user'))
@@ -500,6 +511,7 @@ def transaction(context, backend):
             raise RuntimeError('latest natural ingest failed; deployment needs a successful run')
         release.protected(PRODUCTION.parent, directory=True)
         release.verify_tree(context['stage'], context['release'], backend.guard)
+        require_manager_watchdogs_off()
         for unit, state in timers.items():
             if state == 'active': backend.action('stop', unit)
         if any(backend.state(unit) not in ('inactive', 'failed') for unit in IDLE):
@@ -514,11 +526,13 @@ def transaction(context, backend):
         dashboard_stopped = True
         backend.action('stop', 'ar-local-dashboard.service')
         backend.guard()
+        require_manager_watchdogs_off()
         switch_intended = True
         restoration_safe = False
         release.exchange(PRODUCTION, context['exchanged'], old, new); switched = True
         backend.action('start', 'ar-local-dashboard.service'); dashboard_stopped = False
         backend.worker('post')
+        require_manager_watchdogs_off()
         restoration_safe = True
         result = {'result': 'PASS', 'target_commit': context['plan']['target_commit']}
     except BaseException as error:

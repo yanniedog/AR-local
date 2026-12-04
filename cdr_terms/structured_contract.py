@@ -15,7 +15,8 @@ EXTRACTOR = 'reviewed-structure-v1'
 MAX_JSON = 2 * 1024**2
 CACHE_BYTES = 32 * 1024**2
 CACHE_ENTRIES = 512
-SCHEMA = Path(__file__).resolve().parents[1] / 'contracts/product_terms/structured-review-v1.json'
+LEGACY_SCHEMA = Path(__file__).resolve().parents[1] / 'contracts/product_terms/structured-review-v1.json'
+SCHEMA = LEGACY_SCHEMA.with_name('structured-review-v1.1.json')
 _READS = ContextVar('structured_immutable_reads', default=None)
 
 
@@ -126,8 +127,8 @@ def pages(value, selected):
         raise ValueError('Structured page inventory differs')
 
 
-def proposal(value, selected):
-    validate('proposal', value)
+def proposal(value, selected, *, schema=SCHEMA):
+    validate('proposal', value, schema=schema)
     keys(value, 'schema_version candidate_id pages regions tables links unresolved')
     if value['schema_version'] != 1 or type(value['schema_version']) is not int:
         raise ValueError('Unsupported structured protocol')
@@ -162,7 +163,7 @@ def proposal(value, selected):
         table_ids.add(tid)
         for field, roles in [('headers', {'header'}), ('units', {'unit'})]:
             refs = table[field]
-            if not isinstance(refs, list) or not refs or len(refs) > 1024 or len(set(refs)) != len(refs):
+            if not isinstance(refs, list) or (field == 'headers' and not refs) or len(refs) > 1024 or len(set(refs)) != len(refs):
                 raise ValueError('Structured table references missing')
             for ref in refs:
                 if not isinstance(ref, str) or ref not in regions or regions[ref]['role'] not in roles:
@@ -199,18 +200,26 @@ def proposal(value, selected):
             raise ValueError('Structured footnote orphan')
         if not isinstance(link['targets'], list) or not link['targets'] or len(link['targets']) > 128 or len(set(link['targets'])) != len(link['targets']):
             raise ValueError('Structured link targets invalid')
-        if any(t not in regions or regions[t]['role'] not in ('cell', 'clause', 'header') for t in link['targets']):
+        target_roles = ('cell', 'clause', 'header') if schema == LEGACY_SCHEMA else ('cell', 'clause', 'header', 'unit')
+        if any(t not in regions or regions[t]['role'] not in target_roles for t in link['targets']):
             raise ValueError('Structured target orphan')
     return regions
 
 
-def schema_sha():
-    return byte_digest(SCHEMA.read_bytes())
+def schema_sha(schema=SCHEMA):
+    return byte_digest(schema.read_bytes())
 
 
-def validate(kind, value):
+def schema_for_digest(identity):
+    for schema in (SCHEMA, LEGACY_SCHEMA):
+        if schema_sha(schema) == identity:
+            return schema
+    raise ValueError('Structured job contract differs')
+
+
+def validate(kind, value, *, schema=SCHEMA):
     bounded(value)
-    schema = json.loads(SCHEMA.read_bytes())
+    schema = json.loads(schema.read_bytes())
     try:
         Draft202012Validator({'$defs': schema['$defs'], '$ref': '#/$defs/' + kind}).validate(value)
     except ValidationError as error:

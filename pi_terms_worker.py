@@ -24,6 +24,7 @@ from cdr_atomic import atomic_write_json
 from cdr_terms.identity import byte_digest, canonical_json, timestamp
 from cdr_terms.queue import STAGING_SCHEMA, StagingValidationError, TermsQueue, staging_schema
 from cdr_terms.store import EvidenceStore
+from cdr_terms.structured_admission import RegionDispositionError
 from pi_cdr_quality_resources import Limits, require_receipt, supervise
 from pi_terms_codex import (MAX_INPUT_BYTES, MAX_LOG_BYTES, MAX_RECEIPT_BYTES,
                             MAX_RESULT_BYTES, file_hash, input_hashes, private_directory,
@@ -116,21 +117,11 @@ def prepare_job(store: EvidenceStore, job: dict, root: Path) -> None:
     context = TermsQueue(store).validate_input(job['job_id'])
     if not isinstance(context, dict) or set(context) - PUBLIC_CONTEXT_FIELDS:
         raise ValueError('unreviewed interpreter context; customer profiles are never uploaded')
-    payload = {'extraction_id': job['extraction_id'], 'context_sha256': job['context_sha256'],
-               'context': context,
-               'source_text': store.read_blob(job['text_sha256']).decode('utf-8')}
     from cdr_terms.structured_admission import validate_context
+    from cdr_terms.worker_input import worker_input
     structure = validate_context(store, job['extraction_id'], context)
-    if structure is not None:
-        payload['reviewed_structure'] = structure
-    if 'historical_target' in context:
-        from cdr_terms.historical import historical_scope
-        payload['expected_historical_scope'] = historical_scope(context['historical_target'])
-    if 'incorporated_target' in context:
-        from cdr_terms.incorporated import output_scope
-        payload['expected_incorporated_scope'] = output_scope(context['incorporated_target'])
-    if len(canonical_json(payload).encode('utf-8')) > MAX_INPUT_BYTES:
-        raise ValueError('complete_document_chunking_required')
+    payload = worker_input(job['extraction_id'], job['context_sha256'], context,
+                           store.read_blob(job['text_sha256']).decode('utf-8'), structure)
     root.mkdir(parents=True, mode=0o700)
     write_receipt(root / 'input.json', payload)
     from cdr_terms.transport_schema import transport_generation_schema
@@ -303,9 +294,16 @@ def process_job(queue: TermsQueue, job: dict, repo: Path, root: Path, auth_home:
                         reason = 'transport'
                     result = defer(queue, job, root, state, reason, auth_sha,
                                    reset_at=transport.get('reset_at'), codex_called=transport.get('codex_called'))
-    except (ValidationError, StagingValidationError):
+    except (ValidationError, StagingValidationError) as error:
+        # This result also reaches the service log. Schema messages can quote private input.
+        detail = 'Staged output failed evidence validation'
+        if isinstance(error, ValidationError):
+            detail = f'Staged output failed JSON schema rule {error.validator}'
+        elif isinstance(error.__cause__, RegionDispositionError):
+            detail = 'Staged output must disposition every reviewed region exactly once'
         result = {'result': transition_owned(queue, job, 'blocked', reason='invalid_staging_schema'),
-                  'reason': 'invalid_staging_schema', 'job_id': job['job_id'], 'publication': 'NOT_ATTEMPTED'}
+                  'reason': 'invalid_staging_schema', 'detail': detail,
+                  'job_id': job['job_id'], 'publication': 'NOT_ATTEMPTED'}
     except (OSError, ValueError, KeyError, RuntimeError):
         result = defer(queue, job, root, state, 'transport', auth_sha)
     write_receipt(operation / 'controller-result.json', result)
