@@ -7,11 +7,11 @@ name: pr-closeout-monitor
 # The run fails when an item first becomes overdue or the audit is incomplete.
 #
 # Security: the privileged `monitor` job never runs PR code. It only runs on
-# schedule, dispatch and pull_request_target, and checks out the default
+# schedule, dispatch and push to the default branch, and checks out the default
 # branch. PRs that change the monitor get a read-only `dry-run` job instead.
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
   pull_request:
     paths:
       - scripts/pr-closeout-monitor.mjs
@@ -65,7 +65,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SCHEDULE: ${{ github.event.schedule }}
           LOOKBACK_DAYS: ${{ inputs.lookback_days }}
-          PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number }}
+          PR_NUMBER: ${{ inputs.pr_number }}
           IGNORE_CHECKS_EXTRA: ${{ vars.PR_CLOSEOUT_IGNORE_CHECKS }}
           TRUSTED_LOGINS: ${{ vars.PR_CLOSEOUT_TRUSTED_LOGINS }}
         run: |
