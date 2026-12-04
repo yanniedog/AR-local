@@ -100,8 +100,12 @@ def test_backfill_workflow_budget_fits_before_ingest_window(
     [
         (".github/workflows/pi-payload-backfill.yml", "publish", 0, 15),
         (".github/workflows/pi-payload-backfill.yml", "publish", 1, 0),
+        (".github/workflows/pi-payload-backfill.yml", "publish", 2, 30),
+        (".github/workflows/pi-payload-backfill.yml", "report", 3, 29),
         (".github/workflows/pi-day-archive-backfill.yml", "backfill", 0, 15),
         (".github/workflows/pi-day-archive-backfill.yml", "status", 1, 0),
+        (".github/workflows/pi-day-archive-backfill.yml", "dates", 2, 30),
+        (".github/workflows/pi-day-archive-backfill.yml", "backfill", 3, 29),
     ],
 )
 def test_backfill_workflow_budget_fails_fast_near_or_inside_ingest_window(

@@ -386,9 +386,9 @@ jobs:
           guard = 120
           now = datetime.now(ZoneInfo("Australia/Hobart"))
           start = now.replace(hour=0, minute=30, second=0, microsecond=0)
-          end = now.replace(hour=2, minute=0, second=0, microsecond=0)
+          end = now.replace(hour=3, minute=30, second=0, microsecond=0)
           if start <= now < end:
-              raise SystemExit("inside protected ingest window (00:30-02:00 Australia/Hobart); skipping queue submit")
+              raise SystemExit("inside ingest quiet window (00:30-03:30 Australia/Hobart); skipping queue submit")
           if now >= start:
               start += timedelta(days=1)
           remaining = int((start - now).total_seconds())
