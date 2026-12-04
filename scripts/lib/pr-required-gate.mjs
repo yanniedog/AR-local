@@ -19,8 +19,6 @@ function validateRepository(repository) {
 export function discoverGatePrs(event, eventName, repository, api = githubApi) {
   validateRepository(repository);
   if (eventName === 'workflow_dispatch') return [validPrNumber(event.inputs?.pr_number)];
-  if (eventName === 'pull_request' || eventName === 'pull_request_review' ||
-      eventName === 'pull_request_review_comment') return [validPrNumber(event.pull_request?.number)];
   if (eventName === 'issue_comment') return event.issue?.pull_request ? [validPrNumber(event.issue.number)] : [];
   if (eventName !== 'workflow_run') throw new Error('Unsupported gate event');
   const run = event.workflow_run;
@@ -32,8 +30,21 @@ export function discoverGatePrs(event, eventName, repository, api = githubApi) {
   // Fork runs can have an empty pull_requests array. Resolve from live PRs,
   // never from workflow artifacts or a caller-provided checkout path.
   const prs = readApiPages(api, 'repos/' + repository + '/pulls?state=open');
-  return prs.filter((pr) => pr.head?.repo?.full_name === run.head_repository.full_name &&
+  const openMatches = prs.filter((pr) => pr.head?.repo?.full_name === run.head_repository.full_name &&
     pr.head?.ref === run.head_branch).map((pr) => validPrNumber(pr.number));
+  if (openMatches.length || run.event !== 'pull_request' || !/^[0-9a-f]{40}$/.test(run.head_sha || '')) {
+    return openMatches;
+  }
+  // Closed fork/same-repo PRs are absent from state=open; check recent closed PRs
+  // matching the exact run head SHA so pending gate checks are retired on close.
+  const closed = api('repos/' + repository + '/pulls?state=closed&sort=updated&direction=desc&per_page=20&page=1');
+  if (!Array.isArray(closed)) throw new Error('Invalid closed PR response');
+  const headOwner = run.head_repository.full_name.split('/')[0];
+  return closed.filter((pr) =>
+    (pr.head?.repo?.full_name === run.head_repository.full_name ||
+      (!pr.head?.repo && pr.head?.label === `${headOwner}:${run.head_branch}`)) &&
+    pr.head?.ref === run.head_branch && pr.head?.sha === run.head_sha)
+    .map((pr) => validPrNumber(pr.number));
 }
 
 export function writeCheck(endpoint, body, method = 'POST') {

@@ -213,7 +213,7 @@ for (const closed of [{ state: 'CLOSED', merged: false }, { state: 'CLOSED', mer
   } }), 'GraphQL MERGED is distinct from REST closed');
 }
 
-const yaml = fs.readFileSync(new URL('../.github/workflows/pr-bot-feedback-check.yml', import.meta.url), 'utf8');
+const yaml = fs.readFileSync(new URL('../.github/workflows/pr-bot-feedback-check.yml', import.meta.url), 'utf8').replace(/\r/g, '');
 assert.match(yaml, /merged_revalidation:[\s\S]*?type: boolean/);
 assert.match(yaml, /group: \$\{\{ format\('required-pr-gate-\{0\}', matrix.pr\) \}\}/,
   'ordinary and merged writers serialize in one per-PR group');
