@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 
-from pi_ci_snapshot import check_snapshot
+from pi_ci_snapshot import MANAGER_WATCHDOGS_OFF, check_snapshot
 
 
 def call(command, *, host, timeout=120):
@@ -40,6 +40,7 @@ def execute(args, *, host, expected_commit, canary_sha256='', canary_tag=''):
             raise ValueError('root plan and protected canary identity are required')
         approved = call('check ' + args.approved_plan, host=host)
         required = {'result': 'APPROVED_PLAN', 'plan': args.approved_plan, 'target_commit': expected_commit,
+                    'manager_watchdogs': MANAGER_WATCHDOGS_OFF,
                     'canary_manifest_sha256': canary_sha256, 'canary_release_tag': canary_tag, 'mutated': False}
         if approved != required:
             raise ValueError('root-approved intent differs from protected hosted canary')
