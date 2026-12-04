@@ -74,6 +74,12 @@ def worker(root, day, now):
                                    daily_pass=True, execution_deadline=deadline, final_gaps=True)
     atomic_write_json(root / "result.json", result, create_once=True)
     print(json.dumps(result), flush=True)
+    if result["status"] in {"complete", "upstream_gaps_remain", "capture_finished"}:
+        # Publishing stays disabled here; durably queue the improved revision for the existing publisher.
+        from pi_daily_sync import current_publication_pointer, mark_payload_publication_pending
+        pointer = current_publication_pointer(REPO_ROOT)
+        if pointer:
+            mark_payload_publication_pending(REPO_ROOT, "evening_revision", pointer, allow_policy_supersession=True)
     return 0 if result["status"] in {
         "complete", "no_remaining_primary_gaps", "upstream_gaps_remain", "capture_finished",
     } else 1

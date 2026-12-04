@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import count
 import hashlib
 import json
@@ -281,3 +281,20 @@ def test_evening_can_probe_another_gap_at_the_same_holder_within_budget():
                 [("A", "1"), ("A", "2"), ("A", "3"), ("B", "4")]]
     due = _due_requests(requests, [], NOW, probe_limit=3, multiple_per_provider=True)
     assert [row["request_key"] for row in due] == ["1", "4", "2"]
+
+
+@pytest.mark.parametrize('status, queued', [('complete', True), ('capture_finished', True),
+                                            ('upstream_gaps_remain', True), ('no_remaining_primary_gaps', False)])
+def test_selected_evening_revision_is_queued_for_deferred_publication(tmp_path, monkeypatch, status, queued):
+    import pi_cdr_recovery, pi_daily_sync, pi_daily_watchdog
+    pointer = {'run_date': '2026-09-08', 'revision': 'evening'}
+    calls = []
+    monkeypatch.setattr(pi_cdr_recovery, 'run_same_day_recovery', lambda *a, **k: {'status': status})
+    monkeypatch.setattr(pi_daily_sync, 'current_publication_pointer', lambda repo: pointer)
+    monkeypatch.setattr(pi_daily_sync, 'mark_payload_publication_pending',
+                        lambda repo, reason, ptr, **kw: calls.append((reason, ptr, kw)))
+    root = tmp_path / 'root'
+    root.mkdir()
+    assert evening.worker(root, '2026-09-08', datetime(2026, 9, 8, 6, 0, tzinfo=timezone.utc)) == 0
+    assert calls == ([('evening_revision', pointer, {'allow_policy_supersession': True})] if queued else [])
+
