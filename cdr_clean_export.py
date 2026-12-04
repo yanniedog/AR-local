@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import urlsplit
 
+from app_payload_contracts import is_date_time
 from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION, is_withdrawal_penalty_disclosure
 from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns_for_bank_rate_row
 from cdr_product_facts import clean_fact_rows
@@ -200,9 +201,16 @@ def app_coverage_aliases(coverage: Mapping[str, Any]) -> Dict[str, Any]:
             .isoformat()
             .replace("+00:00", "Z")
         )
-    result.setdefault("observed_at", observed_at)
-    result.setdefault("providers_succeeded", succeeded)
-    result.setdefault("providers_attempted", attempted)
+    # Keep an existing alias only when it already meets the published schema; a legacy
+    # null/boolean/malformed value is replaced by the derived one (or dropped).
+    if not is_date_time(result.get("observed_at")):
+        result.pop("observed_at", None)
+        if observed_at:
+            result["observed_at"] = observed_at
+    for field, derived in (("providers_succeeded", succeeded), ("providers_attempted", attempted)):
+        current = result.get(field)
+        if isinstance(current, bool) or not isinstance(current, int) or current < 0:
+            result[field] = derived
     result.setdefault("failures", list(provider_failures))
     return result
 
@@ -515,6 +523,13 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
             current_register(run_root, status, run_root.name, allow_filtered=True, ingest_root=True)
         names = {row['provider_dir'] for row in unavailable}
         dataset['holder_attempts'] = [name for name in dataset['holder_attempts'] if name not in names]
+        # A resume or rerun can leave holder directories from an earlier invocation.
+        # When this ingest's status lists its providers, count only those it attempted;
+        # providers with rows or failures are still counted by coverage_summary.
+        states = [row for row in status.get('provider_states', []) if row.get('provider_dir')]
+        if states:
+            attempted_dirs = {row['provider_dir'] for row in states if row.get('state') != 'not_attempted'}
+            dataset['holder_attempts'] = [name for name in dataset['holder_attempts'] if name in attempted_dirs]
         dataset['prd_unavailable'] = [
             {key: row[key] for key in ('provider_uid', 'provider_dir', 'brand_name', 'population_known', 'prd_availability')}
             for row in unavailable]

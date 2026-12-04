@@ -62,6 +62,12 @@ def deferral_metadata(document_id: str, check_id: str, error_code: str) -> dict:
                                        "error_code": error_code}}
 
 
+def _non_public(address: str) -> bool:
+    parsed = ipaddress.ip_address(address)
+    # Global multicast (e.g. 224.0.1.x, ff0e::) is is_global but never a document host.
+    return not parsed.is_global or parsed.is_multicast
+
+
 def _public_address(host: str, port: int, timeout: float = 30) -> str:
     # System getaddrinfo has no per-call timeout. A daemon resolver cannot hold
     # the bounded collector process open if the OS resolver becomes stuck.
@@ -80,7 +86,7 @@ def _public_address(host: str, port: int, timeout: float = 30) -> str:
     if not result or isinstance(result[0], OSError):
         raise FetchFailure("dns_failed")
     addresses = sorted({entry[4][0] for entry in result[0]})
-    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+    if not addresses or any(_non_public(address) for address in addresses):
         raise FetchFailure("non_public_address")
     return addresses[0]
 

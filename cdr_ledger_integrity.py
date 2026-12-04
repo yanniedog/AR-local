@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
@@ -74,7 +75,8 @@ def iter_ledger_dates(epoch: str, today: str) -> Iterable[str]:
 
 def _write_json_atomic(path: Path, data: dict) -> None:
     """Write JSON via a temp file + rename so an interrupt can't leave half a file."""
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    # Unique temp name: concurrent writers of the same manifest must not share one.
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(6).hex()}.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
@@ -206,6 +208,10 @@ def build_chain(
     today = today or local_date()
     _validate_range(epoch, today)
     state_dir.mkdir(parents=True, exist_ok=True)
+    # A full rebuild regenerates every manifest from the partitions, so it supersedes
+    # an interrupted append; dropping its pending writes stops a later append from
+    # replaying stale records over the rebuilt baselines.
+    (state_dir / _PENDING_WRITES).unlink(missing_ok=True)
     gaps = set(known_gaps)
     prev_sha: Optional[str] = None
     written, skipped, gap_days = [], [], []
@@ -276,8 +282,12 @@ def append_day_manifest(
     still only hashes ``date``. Returns ``date``'s record.
     """
     state_dir.mkdir(parents=True, exist_ok=True)
+    _replay_pending_writes(state_dir)
     gaps = set(known_gaps)
     prev_date, prev_sha = _latest_manifest_before(state_dir, epoch, date)
+    # Build every record and check every successor before writing anything, so a
+    # successor that cannot be relinked fails the append with no partial writes.
+    pending: list[tuple[Path, dict]] = []
     # By construction no manifests exist strictly between prev_date and date, so any
     # finalized day in that span is a hole to backfill (in order) before `date`.
     for day in iter_ledger_dates(prev_date or epoch, date):
@@ -285,11 +295,101 @@ def append_day_manifest(
             continue
         if _is_finalized_day(runs_root, state_dir, day, gaps):
             filler = compute_record(runs_root, day, prev_sha, gaps)
-            _write_json_atomic(manifest_path(state_dir, day), filler)
+            pending.append((manifest_path(state_dir, day), filler))
             prev_sha = chain_sha(filler)
     record = compute_record(runs_root, date, prev_sha, gaps)
-    _write_json_atomic(manifest_path(state_dir, date), record)
+    pending.append((manifest_path(state_dir, date), record))
+    pending.extend(_relinked(_load_successors(runs_root, state_dir, epoch, date, gaps), chain_sha(record)))
+    _commit_writes(state_dir, pending)
     return record
+
+
+def _load_successors(runs_root: Path, state_dir: Path, epoch: str, date: str,
+                     gaps: set) -> list[tuple[Path, dict]]:
+    """Read and check the manifests after ``date`` that a rewrite must relink.
+
+    Re-running an older ``--date`` after newer manifests exist changes that day's
+    chain sha, which would orphan its successor's ``prev_sha``. Only the link is
+    later updated: each successor keeps its recorded file hashes and row count, so
+    drift in a later partition is still reported by ``verify_chain`` rather than
+    being re-baselined. A missing, unreadable or malformed successor, or a later link
+    that is already broken, fails closed here, before the caller writes anything.
+    """
+    if not state_dir.is_dir():
+        return []
+    later = {
+        day
+        for path in state_dir.glob(f"*{_MANIFEST_SUFFIX}")
+        if _DATE_RE.match(day := path.name[: -len(_MANIFEST_SUFFIX)]) and epoch <= day and day > date
+    }
+    if not later:
+        return []
+    # A missing baseline has no filename to enumerate. Check known gaps and
+    # finalized dates inside the existing chain before rewriting later links.
+    last = max(later)
+    candidates = gaps | {path.name.removesuffix(".done.json") for path in state_dir.glob("*.done.json")}
+    for day in sorted(candidates - later):
+        if date < day < last and _DATE_RE.fullmatch(day) and _is_finalized_day(runs_root, state_dir, day, gaps):
+            raise ValueError(f"cannot relink missing integrity manifest for {day}")
+    successors: list[tuple[Path, dict]] = []
+    for day in sorted(later):
+        path = manifest_path(state_dir, day)
+        try:
+            successor = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"cannot relink unreadable integrity manifest for {day}") from exc
+        if not isinstance(successor, dict) or successor.get("date") != day:
+            raise ValueError(f"cannot relink malformed integrity manifest for {day}")
+        if successors and successor.get("prev_sha") != chain_sha(successors[-1][1]):
+            # The later chain is already broken (e.g. an edited baseline). Relinking
+            # would overwrite the link that reports it, so leave it for verify_chain.
+            raise ValueError(f"cannot relink: integrity chain is already broken at {day}")
+        successors.append((path, successor))
+    return successors
+
+
+def _relinked(successors: list[tuple[Path, dict]], head_sha: str) -> list[tuple[Path, dict]]:
+    """Return the successor manifests whose link must change to follow ``head_sha``."""
+    writes: list[tuple[Path, dict]] = []
+    prev_sha = head_sha
+    for path, successor in successors:
+        if successor.get("prev_sha") != prev_sha:
+            successor = {**successor, "prev_sha": prev_sha}
+            writes.append((path, successor))
+        prev_sha = chain_sha(successor)
+    return writes
+
+
+# One append rewrites several manifests. They are recorded here first and the file
+# is removed once every write lands, so an interrupted append is finished by the
+# next append instead of leaving a half-relinked chain behind.
+_PENDING_WRITES = "ledger-append.pending"
+
+
+def _commit_writes(state_dir: Path, writes: list[tuple[Path, dict]]) -> None:
+    journal = state_dir / _PENDING_WRITES
+    _write_json_atomic(journal, {"writes": [[path.name, value] for path, value in writes]})
+    for path, value in writes:
+        _write_json_atomic(path, value)
+    journal.unlink()
+
+
+def _replay_pending_writes(state_dir: Path) -> None:
+    journal = state_dir / _PENDING_WRITES
+    if not journal.exists():
+        return
+    try:
+        writes = json.loads(journal.read_text(encoding="utf-8"))["writes"]
+        entries = [(str(name), value) for name, value in writes]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError("cannot finish an interrupted ledger append: pending writes are unreadable") from exc
+    for name, value in entries:
+        day = name.removesuffix(_MANIFEST_SUFFIX)
+        if name == day or not _DATE_RE.fullmatch(day) or not isinstance(value, dict) or value.get("date") != day:
+            raise ValueError("cannot finish an interrupted ledger append: pending writes are malformed")
+    for name, value in entries:
+        _write_json_atomic(state_dir / name, value)
+    journal.unlink()
 
 
 def verify_chain(

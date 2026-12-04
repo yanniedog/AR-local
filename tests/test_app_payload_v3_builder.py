@@ -223,6 +223,13 @@ def test_generation_inputs_are_strict_and_manifest_copy_is_not_authoritative():
     assert contradictory_product.evidence.pricing_status.value == "unknown"
     with pytest.raises(ValueError, match="pricing status"):
         _candidate((contradictory_product, *products[1:]))
+    priced_without_rates = replace(
+        products[0],
+        rates=(),
+        evidence=replace(products[0].evidence, pricing_status=PricingStatus.COMPLETE),
+    )
+    with pytest.raises(ValueError, match="requires at least one visible rate"):
+        _candidate((priced_without_rates, *products[1:]))
     with pytest.raises(TypeError, match="keys must be non-empty strings"):
         GenerationInputs.from_mapping(
             {**metadata, "register_source_states": {"": "complete"}}

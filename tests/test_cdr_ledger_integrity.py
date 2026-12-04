@@ -245,3 +245,119 @@ def test_append_day_manifest_first_day_prev_sha_none(tmp_path):
     rec = li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
     assert rec["prev_sha"] is None  # no prior manifest exists
     assert li.manifest_path(state, "2026-05-13").is_file()
+
+
+def test_rewriting_an_older_day_relinks_its_successors(tmp_path):
+    # Re-running an older --date after newer manifests exist (e.g. self-healing a
+    # day whose partition changed) must keep the chain contiguous.
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-15", sqlite_bytes=b"healed-db-bytes")
+    li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
+
+
+def test_relinking_keeps_successor_baselines_so_later_drift_is_still_reported(tmp_path):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-16", sqlite_bytes=b"tampered")
+    li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
+    report = li.verify_chain(runs, state, EPOCH, TODAY, GAPS)
+    assert report["ok"] is False
+    assert any(f.get("date") == "2026-05-16" and f.get("issue") == "CHANGED" for f in report["findings"])
+
+
+def test_relinking_fails_closed_on_an_unreadable_successor(tmp_path):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    li.manifest_path(state, "2026-05-16").write_text("{broken", encoding="utf-8")
+    rewritten = li.manifest_path(state, "2026-05-15")
+    before = rewritten.read_bytes()
+    make_partition(runs, "2026-05-15", sqlite_bytes=b"healed-db-bytes")
+    with pytest.raises(ValueError, match="unreadable integrity manifest for 2026-05-16"):
+        li.append_day_manifest(runs, state, "2026-05-15", EPOCH, GAPS)
+    assert li.manifest_path(state, "2026-05-16").read_text(encoding="utf-8") == "{broken"
+    # The failed append writes nothing: the rewritten day keeps its old manifest.
+    assert rewritten.read_bytes() == before
+
+
+@pytest.mark.parametrize("missing", ["2026-05-14", "2026-05-15"])
+def test_relinking_preserves_later_links_when_an_interior_baseline_is_missing(tmp_path, missing):
+    runs, state = seed_ledger(tmp_path)
+    li.build_chain(runs, state, EPOCH, TODAY, GAPS)
+    last = li.manifest_path(state, TODAY)
+    original = last.read_bytes()
+    li.manifest_path(state, missing).unlink()
+    make_partition(runs, EPOCH, sqlite_bytes=b"corrected")
+    with pytest.raises(ValueError, match=f"missing integrity manifest for {missing}"):
+        li.append_day_manifest(runs, state, EPOCH, EPOCH, GAPS)
+    assert last.read_bytes() == original
+    assert not li.manifest_path(state, missing).exists()
+
+
+def test_relinking_refuses_a_successor_chain_that_is_already_broken(tmp_path):
+    # An edited baseline (valid JSON) breaks the next link; relinking must not
+    # overwrite that link and hide the tampering from verify_chain.
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    edited = li.manifest_path(state, "2026-05-15")
+    record = json.loads(edited.read_text(encoding="utf-8"))
+    edited.write_text(json.dumps({**record, "row_count": record.get("row_count", 0) + 1}), encoding="utf-8")
+    first = li.manifest_path(state, "2026-05-13").read_bytes()
+    with pytest.raises(ValueError, match="already broken at 2026-05-16"):
+        li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
+    assert li.manifest_path(state, "2026-05-13").read_bytes() == first
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is False
+
+
+def test_an_interrupted_append_is_finished_by_the_next_append(tmp_path, monkeypatch):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-13", sqlite_bytes=b"healed-db-bytes")
+    real_write = li._write_json_atomic
+    calls = []
+
+    def crash_after_two(path, data):
+        calls.append(path.name)
+        if len(calls) == 4:  # journal, rewritten day, first successor written; crash on the second
+            raise OSError("power lost")
+        real_write(path, data)
+
+    monkeypatch.setattr(li, "_write_json_atomic", crash_after_two)
+    with pytest.raises(OSError):
+        li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
+    monkeypatch.setattr(li, "_write_json_atomic", real_write)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is False
+    li.append_day_manifest(runs, state, "2026-05-16", EPOCH, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
+    assert not (state / li._PENDING_WRITES).exists()
+
+
+def test_a_rebuild_supersedes_an_interrupted_append(tmp_path, monkeypatch):
+    runs, state = seed_ledger(tmp_path)
+    for date in ("2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16"):
+        li.append_day_manifest(runs, state, date, EPOCH, GAPS)
+    make_partition(runs, "2026-05-13", sqlite_bytes=b"first-correction")
+    real_write = li._write_json_atomic
+    calls = []
+
+    def crash_after_journal(path, data):
+        calls.append(path.name)
+        if len(calls) == 2:
+            raise OSError("power lost")
+        real_write(path, data)
+
+    monkeypatch.setattr(li, "_write_json_atomic", crash_after_journal)
+    with pytest.raises(OSError):
+        li.append_day_manifest(runs, state, "2026-05-13", EPOCH, GAPS)
+    monkeypatch.setattr(li, "_write_json_atomic", real_write)
+    make_partition(runs, "2026-05-13", sqlite_bytes=b"second-correction")
+    li.build_chain(runs, state, EPOCH, TODAY, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True
+    li.append_day_manifest(runs, state, "2026-05-16", EPOCH, GAPS)
+    assert li.verify_chain(runs, state, EPOCH, TODAY, GAPS)["ok"] is True

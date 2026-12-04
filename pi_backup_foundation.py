@@ -351,6 +351,17 @@ def create_snapshot(
         "files": entries,
         "result": "PASS",
     }
+    # Validate before publishing: an invalid manifest (e.g. an empty --operator) must not
+    # consume a retention slot and only fail at the next restore drill.
+    schema_errors = [
+        f"{'.'.join(str(part) for part in error.path) or '$'}:{error.message}"
+        for error in Draft202012Validator(_json(SNAPSHOT_SCHEMA_PATH), format_checker=FormatChecker()).iter_errors(
+            json.loads(canonical_json_bytes(manifest))
+        )
+    ]
+    if schema_errors:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise ValueError(f"snapshot manifest violates its schema: {schema_errors[:5]}")
     manifest_path = staging / "manifest.json"
     with manifest_path.open("wb") as stream:
         stream.write(canonical_json_bytes(manifest))

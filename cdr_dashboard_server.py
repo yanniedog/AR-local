@@ -87,6 +87,8 @@ BANK_SECTION_COLUMNS = (
     "security_purpose",
     "ribbon_repayment_type",
     "lvr_tier",
+    # dashboard/hierarchy.js explains an unspecified LVR tier from this field.
+    "lvr_source",
     "ribbon_rate_structure",
     "ribbon_fixed_term",
     "account_type",
@@ -123,6 +125,7 @@ BANK_HISTORY_COLUMNS = (
     "security_purpose",
     "ribbon_repayment_type",
     "lvr_tier",
+    "lvr_source",
     "ribbon_rate_structure",
     "ribbon_fixed_term",
     "account_type",

@@ -22,7 +22,7 @@ Chief dedupes locks and assigns orchestrator for git/PR/Pi work. **Manual orches
 
 When a `Task` subagent returns after **implementation**, **ingest**, **dashboard**, **docs**, **PR babysit**, or **orchestrator** cycle:
 
-1. Spawn or resume **chief** (not orchestrator directly) unless chief is in flight or waived.
+1. As the parent agent, spawn or resume **chief** (not orchestrator directly) unless chief is in flight or waived. An orchestrator subagent never spawns chief: it returns its completion summary to chief, its parent (`workflow-orchestrator/SKILL.md`).
 2. Chief re-scans, updates locks, and delegates orchestrator or path owners per the chief skill.
 3. When executing orchestrator yourself this turn (chief delegation or user invoke), follow `.cursor/skills/workflow-orchestrator/SKILL.md`.
 

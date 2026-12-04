@@ -255,7 +255,7 @@ def test_batch_fetch_is_bounded_and_skips_already_captured_cdr_response(evidence
     assert len(checks) == 1 and checks[0]["document_id"] != doc
 
 
-@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1"])
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "224.0.1.1", "ff0e::1"])
 def test_fetch_rejects_non_public_dns(monkeypatch, address):
     monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [(2, 1, 6, "", (address, 443))])
     with pytest.raises(FetchFailure, match="non_public"):
