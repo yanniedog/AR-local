@@ -33,7 +33,7 @@ name: pi-payload-backfill
 on:
   schedule:
     - cron: "45 18 * * *"   # 05:45 AEDT / 04:45 AEST
-    - cron: "15 8 * * *"    # 19:15 AEDT / 18:15 AEST
+    - cron: "15 6 * * *"    # 17:15 AEDT / 16:15 AEST (headroom before 00:30 ingest)
   workflow_dispatch:
     inputs:
       mode:
@@ -264,9 +264,34 @@ jobs:
           exit "$rc"
           QUEUED
           chmod 0500 "$QS"
+          read -r MAX_RUNTIME WAIT_TIMEOUT < <(python3 - "$MODE" <<'PY'
+          import sys
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+
+          mode = sys.argv[1]
+          cap = 1200 if mode in ("inventory", "report") else 14400
+          min_rt = 1000 if mode in ("inventory", "report") else 1200
+          guard = 120
+          now = datetime.now(ZoneInfo("Australia/Hobart"))
+          start = now.replace(hour=0, minute=30, second=0, microsecond=0)
+          end = now.replace(hour=3, minute=30, second=0, microsecond=0)
+          if start <= now < end:
+              raise SystemExit("inside ingest quiet window (00:30-03:30 Australia/Hobart); skipping queue submit")
+          if now >= start:
+              start += timedelta(days=1)
+          remaining = int((start - now).total_seconds())
+          if remaining - guard < min_rt + 60:
+              raise SystemExit(f"insufficient time before 00:30 Australia/Hobart ({remaining}s remaining)")
+          wait_timeout = min(1800, max(60, remaining - guard - max(min_rt, (remaining - guard) // 2)))
+          max_runtime = min(cap, remaining - guard - wait_timeout)
+          print(max_runtime, wait_timeout)
+          PY
+          )
+          echo "queue budget: mode=$MODE max_runtime=${MAX_RUNTIME}s wait_timeout=${WAIT_TIMEOUT}s"
           set +e
           /usr/local/bin/pi-shared-task --project ar-local --resource ar-local \
-            --cpu-slots 2 --max-runtime 14400 --wait-timeout 1800 -- \
+            --cpu-slots 2 --max-runtime "$MAX_RUNTIME" --wait-timeout "$WAIT_TIMEOUT" -- \
             /bin/bash "$QS" "$MODE" "$POLICY" "$SINCE" "$RUNNER" "$RUN" "$@"
           RC=$?
           set -e

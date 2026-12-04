@@ -144,7 +144,7 @@ Session **coordination authority** ? path locks, PR assignment, dedupe redundant
 
 **Manual invoke:** say **"run chief agent"** — agent reads the skill and runs SCAN → LOCK CHECK → PLAN → DELEGATE. Chief is **not** auto-spawned on dirty tree, open PRs, or stop hooks.
 
-**If chief reminders still inject:** Cursor also loads `%USERPROFILE%\.cursor\hooks.json`. Remove `orchestrator-remind.mjs` from `subagentStop`/`stop` there (repo `.cursor/hooks.json` is empty). Reload the window (Developer: Reload Window).
+**If chief reminders still inject:** Cursor also loads `%USERPROFILE%\.cursor\hooks.json`. Remove `orchestrator-remind.mjs` from `subagentStop`/`stop` there (repo `.cursor/hooks.json` registers `auditor-watch.mjs` and `orchestrator-remind.mjs`, both opt-in no-ops unless `AR_LOCAL_COORDINATION_HOOKS=1`). Reload the window (Developer: Reload Window).
 
 **Relationship to orchestrator:** chief owns coordination and spawns **one pr-fix/babysit per open PR**; orchestrator coordinates queue (splits, routing, ordering), not thread closure. Say **"run workflow orchestrator"** without chief, or chief may delegate. Orchestrator does not spawn chief.
 
@@ -156,7 +156,7 @@ Ship-bar guardian (reports to chief agent). Cursor subagents are **not** OS daem
 |-------|----------|
 | Skill (scan, route, split PRs, loop) | [`.cursor/skills/workflow-orchestrator/SKILL.md`](.cursor/skills/workflow-orchestrator/SKILL.md) |
 | Always-on rule (manual invoke) | [`.cursor/rules/workflow-orchestrator-always.mdc`](.cursor/rules/workflow-orchestrator-always.mdc) |
-| Coordination hooks (opt-in, off) | `.cursor/hooks.json` (empty); `AR_LOCAL_COORDINATION_HOOKS=1` to re-enable |
+| Coordination hooks (opt-in, off) | `.cursor/hooks.json` (`auditor-watch.mjs` + `orchestrator-remind.mjs`, both gated off); `AR_LOCAL_COORDINATION_HOOKS=1` to re-enable |
 
 **Manual invoke:** say **"run workflow orchestrator"** — agent reads the skill and runs SCAN → PLAN → DELEGATE.
 
