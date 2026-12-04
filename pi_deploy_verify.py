@@ -888,9 +888,19 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         return rc
     rc = deploy_services(dry_run=args.dry_run)
     if rc != EXIT_OK:
+        if not args.dry_run:
+            # The candidate is already checked out; a rejected guard must not leave it running.
+            _rollback_after_activation_failure(
+                snap["AR_HEAD"], expected_commit, args.effective_command,
+                failure_label="service deployment rejected",
+            )
         return rc
     sync_rc = verify_sync(dry_run=False, expected_commit=expected_commit)
     if sync_rc != EXIT_OK:
+        _rollback_after_activation_failure(
+            snap["AR_HEAD"], expected_commit, args.effective_command,
+            failure_label="post-deploy sync verification failed",
+        )
         return sync_rc
     smoke = wait_for_http_smoke(pi_base_url(), require_rates=not args.allow_empty_rates)
     if smoke != EXIT_OK:

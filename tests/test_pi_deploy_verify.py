@@ -575,6 +575,30 @@ def test_acceptance_record_failure_invokes_verified_rollback(monkeypatch):
     assert rolled_back == [(protected, candidate, args.effective_command)]
 
 
+@pytest.mark.parametrize("failing", ["deploy_services", "verify_sync"])
+def test_post_checkout_guard_or_sync_failure_invokes_verified_rollback(monkeypatch, failing):
+    candidate, protected = "a" * 40, "b" * 40
+    initial = _verified_sync_snapshot(protected)
+    initial["AR_ORIGIN"] = candidate
+    ok = pi_deploy_verify.EXIT_OK
+    monkeypatch.setattr(pi_deploy_verify, "origin_main_sha_local", lambda: candidate)
+    monkeypatch.setattr(pi_deploy_verify, "pi_remote_snapshot", lambda **_kwargs: initial)
+    monkeypatch.setattr(pi_deploy_verify, "deployment_backup_gate", lambda *_args, **_kwargs: ok)
+    monkeypatch.setattr(pi_deploy_verify, "deploy_pull_all", lambda *_args, **_kwargs: ok)
+    for name in ("deploy_services", "verify_sync"):
+        monkeypatch.setattr(pi_deploy_verify, name,
+                            lambda *_args, _name=name, **_kwargs: pi_deploy_verify.EXIT_VERIFY_FAIL if _name == failing else ok)
+    monkeypatch.setattr(pi_deploy_verify, "wait_for_http_smoke",
+                        lambda *_args, **_kwargs: pytest.fail("must not smoke after a rejected deploy"))
+    rolled_back = []
+    monkeypatch.setattr(pi_deploy_verify, "rollback_to_protected_commit",
+                        lambda *values, **_kwargs: rolled_back.append(values) or ok)
+    args = pi_deploy_verify.build_parser().parse_args(["--deploy", "--expected-commit", candidate])
+    args.effective_command = f"python pi_deploy_verify.py --deploy --expected-commit {candidate}"
+    assert pi_deploy_verify.cmd_deploy(args) == pi_deploy_verify.EXIT_VERIFY_FAIL
+    assert rolled_back == [(protected, candidate, args.effective_command)]
+
+
 def test_post_deploy_smoke_failure_invokes_verified_rollback(monkeypatch, capsys):
     candidate = "a" * 40
     protected = "b" * 40
