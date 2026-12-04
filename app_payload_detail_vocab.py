@@ -7,6 +7,11 @@ from typing import Any, List, Mapping, Optional, Tuple
 
 from app_payload_criteria import decimal_text
 
+STANDARDIZED_CORE_FIELDS = frozenset({
+    "broadly_available", "has_lender_website", "rate_structure",
+    "lvr_min", "lvr_min_inclusive", "lvr_max", "lvr_max_inclusive",
+})
+
 WS = re.compile(r"\s+")
 CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 URL_RE = re.compile(r"(?:https?://|www\.|://)", re.I)

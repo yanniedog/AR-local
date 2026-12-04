@@ -14,11 +14,12 @@ from time import monotonic
 from app_payload_common import CORE_RATE_FIELDS, VALID_SECTIONS, compact, section_filter
 from app_payload_mobile import _history_dates
 from app_payload_bank_rate_source import historical_banks
+from app_payload_detail_vocab import STANDARDIZED_CORE_FIELDS
 
 OBSERVATION_FIELDS = frozenset({
     "rate", "comparison_rate", "ongoing_rate", "last_updated", "rate_index",
     "exact_alert_eligible", "bank_rate_tier", "balance_scope_evidence",
-})
+}) | STANDARDIZED_CORE_FIELDS
 
 
 def tier_signature(row):
