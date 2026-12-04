@@ -89,6 +89,55 @@ const isDisposition = (node, cfg) => isTrusted(node, cfg) && DISPOSITION_RE.test
 // The verdict line itself ("request changes") is not an independent finding.
 const withoutVerdict = (body) => plain(String(body || '').replace(/^\W*(?:#+\s*)?(?:staff review\W+)?verdict:?\s*(?:approved?|pass(?:ed)?|fail(?:ed)?|request(?:ed)? changes|changes requested|comment(?:ed)?|needs? (?:changes|work))(?:\s*\/\s*follow-up required)?\b[.!]?/i, ' '));
 
+// Restrict quote removal to Sourcery's generated prompt. Additional paragraphs stay findings.
+const SOURCERY_PROMPT = /^Hey - I've found (\d+) issues?(?:, and left some high[ -]level feedback)?[.!]?\s*<details>\s*<summary>Prompt for AI Agents<\/summary>\s*/i;
+const SOURCERY_FENCE = /^~~~markdown[ \t]*\n\s*Please address the comments from this code review:\s*## Individual Comments\s*/i;
+const SOURCERY_COMMENT = /^### Comment (\d+)\s*<location [^\n>]*\/>\s*(?:<code_context>[\s\S]*?<\/code_context>\s*)?/i;
+const SOURCERY_ISSUE = /^<issue_to_address>\s*([\s\S]*?)\s*<\/issue_to_address>\s*/i;
+const SOURCERY_FOOTER = /<details>\s*<summary>Sourcery is free for open source[^\n]*<\/summary>\s*(?:- \[[^\n]+\]\(https:\/\/[^\n]+\)\s*)+<\/details>\s*$/i;
+const SOURCERY_ASSESSMENT = /^### Sourcery assessment\s*\n+\*\*(?:Needs a human reviewer|Approval pending|Approved)\.\*\*[^\n]*(?:\s*\nBlocking findings: [^\n]+)?\s*\n\*\*\*$/i;
+
+function sourceryCopiesOnly(body, inlineBodies) {
+  const header = SOURCERY_PROMPT.exec(body);
+  if (!header || Number(header[1]) < 1) return false;
+  let rest = body.slice(header[0].length);
+  const fence = SOURCERY_FENCE.exec(rest);
+  if (fence) rest = rest.slice(fence[0].length);
+
+  // Consume whole issue quotes first: a quoted closing details tag is content.
+  for (let index = 1; index <= Number(header[1]); index++) {
+    if (fence) {
+      const comment = SOURCERY_COMMENT.exec(rest);
+      if (!comment || Number(comment[1]) !== index) return false;
+      rest = rest.slice(comment[0].length);
+    }
+    const issue = SOURCERY_ISSUE.exec(rest);
+    if (!issue || !issue[1]) return false;
+    const quote = issue[1];
+    // Sourcery escapes literal closing details tags in the inline Markdown copy.
+    const escaped = quote.replace(/<\/details>/gi, '&lt;/details&gt;');
+    if (!inlineBodies.some((text) => text.includes(quote) || text.includes(escaped))) return false;
+    rest = rest.slice(issue[0].length);
+  }
+  const close = (fence ? /^~~~[ \t]*\n\s*<\/details>/i : /^<\/details>/i).exec(rest);
+  if (!close) return false;
+  const assessment = rest.slice(close[0].length).trim()
+    .replace(/^\[Fix all in Cursor\]\(https:\/\/cursor\.com\/link\/prompt\?text=[^\s)]+\)\s*/i, '')
+    .replace(/<!--\s*<agent_instructions>[\s\S]*?<\/agent_instructions>\s*-->\s*$/i, '')
+    .replace(SOURCERY_FOOTER, '').trim();
+  return !assessment || (SOURCERY_ASSESSMENT.test(assessment) && !ACTIONABLE_RE.test(withoutVerdict(assessment)));
+}
+
+function reviewSummaryOnly(review, inlineBodies) {
+  const body = (review.body || '').replace(/\r\n/g, '\n');
+  if (VERDICT_ONLY_RE.test(plain(body))) return true;
+  if (!isBot(review.author)) return false;
+  if (/^sourcery-ai(?:\[bot\])?$/.test(login(review.author)) && /<issue_to_address>/i.test(body)) {
+    return sourceryCopiesOnly(body, inlineBodies);
+  }
+  return SUMMARY_RE.test(body) && !ACTIONABLE_RE.test(withoutVerdict(body));
+}
+
 /** Short bot service notice or acknowledgement; never a human or substantive comment. */
 export function isNoise(node) {
   const text = plain(node.body);
@@ -202,13 +251,18 @@ export function evaluatePr(pr, cfg, checks = null) {
     }
   }
 
-  const reviewsWithThreads = new Set();
+  const inlineBodies = new Map();
   // A drafted review comment becomes visible when its review is submitted, not when it was typed.
   const shownAt = (c) => (c.pullRequestReview?.submittedAt > c.createdAt ? c.pullRequestReview.submittedAt : c.createdAt);
   for (const thread of pr.reviewThreads?.nodes || []) {
     const comments = [...(thread.comments?.nodes || [])].map((c) => ({ ...c, createdAt: shownAt(c) }))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    for (const c of comments) if (c.pullRequestReview?.databaseId) reviewsWithThreads.add(c.pullRequestReview.databaseId);
+    for (const c of comments) {
+      const id = c.pullRequestReview?.databaseId;
+      if (!id) continue;
+      if (!inlineBodies.has(id)) inlineBodies.set(id, []);
+      inlineBodies.get(id).push(c.body.replace(/\r\n/g, '\n'));
+    }
     const lastDisposition = comments.filter((c) => isDisposition(c, cfg)).at(-1);
     const late = comments.filter((c) => c.createdAt > closedAt && isFinding(c, cfg));
     const open = late.filter((c) => !(lastDisposition && c.createdAt < lastDisposition.createdAt));
@@ -236,8 +290,7 @@ export function evaluatePr(pr, cfg, checks = null) {
     if (!(r.submittedAt > closedAt) || !['COMMENTED', 'CHANGES_REQUESTED', 'APPROVED'].includes(r.state)) continue;
     if (!isFinding(r, cfg)) continue;
     // A body that only summarises its inline threads is covered by those threads.
-    if (reviewsWithThreads.has(r.databaseId) && (VERDICT_ONLY_RE.test(plain(r.body)) || plain(r.body).length < 40
-      || (isBot(r.author) && SUMMARY_RE.test(r.body || '') && !ACTIONABLE_RE.test(withoutVerdict(r.body))))) continue;
+    if (inlineBodies.has(r.databaseId) && reviewSummaryOnly(r, inlineBodies.get(r.databaseId))) continue;
     const link = `pullrequestreview-${r.databaseId}`;
     const disposed = prComments.some((c) => c.createdAt > r.submittedAt && isDisposition(c, cfg) && mentions(c.body, link));
     if (disposed) continue;
@@ -377,10 +430,13 @@ const pageQuery = (conn) => `query($owner:String!,$name:String!,$n:Int!,$before:
  repository(owner:$owner,name:$name){pullRequest(number:$n){${conn}(last:100,before:$before${conn === 'timelineItems' ? ',itemTypes:[CROSS_REFERENCED_EVENT]' : ''}){
  pageInfo{hasPreviousPage startCursor} nodes{${PAGE_FIELDS[conn]}}}}}}`;
 
+const CHECK_RUN_FIELDS = 'pageInfo{hasNextPage endCursor} nodes{databaseId name status conclusion startedAt detailsUrl}';
 const COMMIT_QUERY = `query($owner:String!,$name:String!,$oid:GitObjectID!,$after:String){rateLimit{remaining}
  repository(owner:$owner,name:$name){object(oid:$oid){... on Commit{oid status{contexts{context state targetUrl createdAt}}
- checkSuites(first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{app{slug} workflowRun{event workflow{name}}
-  checkRuns(first:50,filterBy:{checkType:ALL}){pageInfo{hasNextPage} nodes{databaseId name status conclusion startedAt detailsUrl}}}}}}}}`;
+ checkSuites(first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{id app{slug} workflowRun{event workflow{name}}
+  checkRuns(first:50,filterBy:{checkType:ALL}){${CHECK_RUN_FIELDS}}}}}}}}`;
+const RUNS_QUERY = `query($id:ID!,$after:String!){rateLimit{remaining} node(id:$id){... on CheckSuite{id commit{oid}
+ checkRuns(first:100,after:$after,filterBy:{checkType:ALL}){${CHECK_RUN_FIELDS}}}}}`;
 
 async function fetchPr(cfg, n, warn) {
   let pr = null, after = null;
@@ -406,18 +462,31 @@ async function fetchPr(cfg, n, warn) {
 }
 
 /** Every check suite on a commit; a truncated result is an error so prior items are kept and retried. */
-async function fetchCommit(cfg, oid) {
+export async function fetchCommit(cfg, oid, query = graphql) {
   let commit = null, after = null;
-  for (let guard = 0; guard < 40; guard += 1) {
-    const page = (await graphql(COMMIT_QUERY, { owner: cfg.owner, name: cfg.repo, oid, after })).repository.object;
-    if (!page) return null;
+  const suiteCursors = new Set();
+  while (true) {
+    const page = (await query(COMMIT_QUERY, { owner: cfg.owner, name: cfg.repo, oid, after })).repository.object;
+    if (page?.oid !== oid) throw new Error(`could not read check suites for ${oid}`);
+    for (const suite of page.checkSuites.nodes) {
+      const cursors = new Set();
+      while (suite.checkRuns.pageInfo.hasNextPage) {
+        const cursor = suite.checkRuns.pageInfo.endCursor;
+        if (!cursor || cursors.has(cursor)) throw new Error(`incomplete check runs for suite ${suite.id}`);
+        cursors.add(cursor);
+        const next = (await query(RUNS_QUERY, { id: suite.id, after: cursor })).node;
+        if (next?.id !== suite.id || next.commit?.oid !== oid) throw new Error(`check suite identity changed for ${oid}`);
+        suite.checkRuns.nodes.push(...next.checkRuns.nodes);
+        suite.checkRuns.pageInfo = next.checkRuns.pageInfo;
+      }
+    }
     if (!commit) commit = page;
     else commit.checkSuites.nodes.push(...page.checkSuites.nodes);
-    if (page.checkSuites.nodes.some((suite) => suite.checkRuns.pageInfo.hasNextPage)) throw new Error(`a check suite on ${oid.slice(0, 7)} has over 50 runs`);
     if (!page.checkSuites.pageInfo.hasNextPage) return commit;
     after = page.checkSuites.pageInfo.endCursor;
+    if (!after || suiteCursors.has(after)) throw new Error(`incomplete check suites for ${oid}`);
+    suiteCursors.add(after);
   }
-  throw new Error(`over 2,000 check suites on ${oid.slice(0, 7)}`);
 }
 
 async function fetchChecks(cfg, pr) {
