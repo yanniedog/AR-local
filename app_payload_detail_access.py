@@ -8,21 +8,30 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 from cdr_clean_export import official_product_links
+from app_payload_detail_vocab import RESIDENCY_TOKENS
 from cdr_taxonomy import classify_account_standardness
 
 ACCESS_CATEGORIES = (
     "staff",
-    "occupation",
-    "membership",
-    "business",
     "student",
-    "first-home",
-    "youth",
     "pension",
-    "geographic",
-    "package",
+    "member",
     "channel",
+    "business",
+    "youth",
+    "occupation",
+    "relationship",
+    "residency",
+    "restricted_other",
 )
+
+_CANONICAL_CATEGORY = {
+    "membership": "member",
+    "package": "relationship",
+    "geographic": "residency",
+    "first-home": "restricted_other",
+}
+_BASELINE_RESIDENCY = frozenset({"AU_RESIDENT", "AU_TAX_RESIDENT", "AU_PERMANENT_RESIDENT"})
 
 _WS = re.compile(r"\s+")
 _EXCLUDED_EXT_RE = re.compile(r"\.(?:pdf|json|xml|csv|xlsx?|docx?|zip)(?:$|[?#])", re.I)
@@ -97,8 +106,14 @@ def _scan_text_categories(text: str) -> List[str]:
         if category == "membership" and _OPEN_MEMBERSHIP_RE.search(text):
             continue
         if _has_active_match(text, pattern):
-            found.append(category)
+            found.append(_CANONICAL_CATEGORY.get(category, category))
     return found
+
+
+def _residency_restricts(text: str) -> bool:
+    """True only when stated residency excludes ordinary Australian residents."""
+    tokens = {tok for pat, tok in RESIDENCY_TOKENS if _has_active_match(text, pat)}
+    return bool(tokens) and not (tokens & _BASELINE_RESIDENCY)
 
 
 def _structured_eligibility_categories(items: List[Mapping[str, Any]]) -> Tuple[List[str], bool]:
@@ -106,6 +121,7 @@ def _structured_eligibility_categories(items: List[Mapping[str, Any]]) -> Tuple[
     confirmed = False
     types = {str(item.get("eligibilityType") or "").strip().upper() for item in items}
     has_natural = "NATURAL_PERSON" in types
+    residency_text: List[str] = []
 
     for item in items:
         etype = str(item.get("eligibilityType") or "").strip().upper()
@@ -117,6 +133,8 @@ def _structured_eligibility_categories(items: List[Mapping[str, Any]]) -> Tuple[
         elif etype in _BUSINESS_ELIGIBILITY_TYPES and not has_natural:
             categories.append("business")
             confirmed = True
+        elif etype in ("RESIDENCY_STATUS", "RESIDENCY"):
+            residency_text.append(f"{val} {info}")
         elif etype == "MAX_AGE":
             try:
                 if float(val) <= 35:
@@ -134,6 +152,9 @@ def _structured_eligibility_categories(items: List[Mapping[str, Any]]) -> Tuple[
         for cat in _scan_text_categories(f"{val} {info}".strip()):
             categories.append(cat)
             confirmed = True
+    if residency_text and _residency_restricts(" ; ".join(residency_text)):
+        categories.append("residency")
+        confirmed = True
     return categories, confirmed
 
 
@@ -167,7 +188,7 @@ def classify_product_access(
     )
     if account_class_hint == "non_standard":
         account_class = "non_standard"
-    elif ordered or base_class == "non_standard":
+    elif base_class == "non_standard":
         account_class = "non_standard"
     else:
         account_class = "standard"

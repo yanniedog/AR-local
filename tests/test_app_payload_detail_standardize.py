@@ -370,3 +370,52 @@ def test_end_to_end_compute_payload_and_budget_preserve_legacy_and_enrich_core_a
     assert report["asset_bytes"]["details"] > 0
     assert report["asset_bytes"]["core"] > 0
     assert report["asset_bytes"]["search_index"] > 0
+
+
+ACCESS_VOCAB = {
+    "staff", "student", "pension", "member", "channel", "business", "youth",
+    "occupation", "relationship", "residency", "restricted_other",
+}
+
+
+def test_access_categories_always_use_canonical_vocabulary():
+    for rel, ds in (
+        ("alex-direct-td-real-20261128.json", "TD"),
+        ("amp-rate-scope-real-20260519.json", "Mortgage"),
+        ("tcu-savings-2026-12-03/TCU0024.json", "Savings"),
+        ("cdr-canary-2026-09-07/Police Bank-null-detail.json", "Mortgage"),
+    ):
+        _, std = _load_fixture_product(rel, dataset=ds)
+        assert set(std["access"]["categories"]) <= ACCESS_VOCAB
+
+
+def test_residency_restricts_only_when_ordinary_residents_are_excluded():
+    from app_payload_detail_access import classify_product_access
+
+    def classify(value):
+        rec = {"eligibility": [{"eligibilityType": "RESIDENCY_STATUS", "additionalValue": value}]}
+        return classify_product_access(rec, dataset="Savings", product_name="Saver")[0]
+
+    assert classify("AU_CITIZEN, AU_PERMANENT_RESIDENT")["categories"] == []
+    narrow = classify("Australian citizens only")
+    assert narrow["categories"] == ["residency"]
+    assert narrow["status"] == "restricted" and narrow["broadlyAvailable"] is False
+
+
+def test_fee_document_citations_are_not_conditional_evidence():
+    _, std = _load_fixture_product("amp-rate-scope-real-20260519.json", dataset="Mortgage")
+    for fact in std["facts"]:
+        if fact["kind"] == "fee" and not fact.get("condition") and not fact["fee"].get("discounts"):
+            assert fact["conditionStatus"] == "none"
+            assert fact["evidenceState"] != "conditional"
+
+
+def test_unspecified_lvr_does_not_reclassify_standard_mortgage():
+    from app_payload_detail_standardize import apply_detail_standardization
+
+    _, std = _load_fixture_product("macquarie-income-real-20260519.json", dataset="Mortgage")
+    row = {"product_key": std["productKey"], "lvr_tier": "lvr_unspecified", "account_class": "standard"}
+    details = {std["productKey"]: {"standardized": std}}
+    apply_detail_standardization([], details, {"Mortgage": {"rates": [row]}})
+    assert row["account_class"] == "standard"
+    assert "lvr_max" not in row

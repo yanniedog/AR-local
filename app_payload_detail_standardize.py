@@ -172,7 +172,7 @@ def _fee_fact(
     info = clean_text(item.get("additionalInfo"))
     src_ptr, basis = item_pointer(record, "fees", index)
     doc_ids = matching_doc_ids(path_index, f"/fees/{index}", src_ptr)
-    has_cond = bool(info or fee_meta.get("discounts") or doc_ids)
+    has_cond = bool(info or fee_meta.get("discounts"))
 
     fact: Dict[str, Any] = {
         "kind": "fee",
@@ -262,7 +262,7 @@ def _feature_fact(
     elif present(add_val) and (num := trim_decimal(add_str)) is not None:
         value_type, value, unit, presence_only = "decimal", num, "count", False
 
-    has_cond = bool(info or doc_ids)
+    has_cond = bool(info)
     fact: Dict[str, Any] = {
         "kind": "feature",
         "canonicalKey": f"feature.{ftype.lower()}",
@@ -351,7 +351,7 @@ def _eligibility_fact(
         if present(add_val):
             value_type, value = "text", add_str[:160]
 
-    has_cond = bool(info or doc_ids)
+    has_cond = bool(info)
     fact: Dict[str, Any] = {
         "kind": "eligibility",
         "canonicalKey": f"eligibility.{etype.lower()}",
@@ -426,7 +426,7 @@ def _constraint_fact(
         else:
             value_type, value = "text", add_str[:160]
 
-    has_cond = bool(info or doc_ids)
+    has_cond = bool(info)
     fact: Dict[str, Any] = {
         "kind": "constraint",
         "canonicalKey": f"constraint.{ctype.lower()}",
@@ -656,12 +656,9 @@ def enrich_standardized_core_rows(
         std = (details_products.get(pkey) or {}).get("standardized")
         if isinstance(std, Mapping):
             access = std.get("access") or {}
-            identity = std.get("identity") or {}
             links = std.get("links") or {}
             row["broadly_available"] = bool(access.get("broadlyAvailable"))
             row["has_lender_website"] = bool(links.get("productPageUrl"))
-            if identity.get("accountClass") == "non_standard":
-                row["account_class"] = "non_standard"
         struct = _normalized_rate_structure(row, section)
         if struct:
             row["rate_structure"] = struct
@@ -676,21 +673,13 @@ def apply_detail_standardization(
     details_products: Dict[str, Dict[str, Any]],
     sections: Mapping[str, Mapping[str, Any]],
 ) -> None:
-    """Infer unspecified-LVR mortgage hints, attach `standardized`, and enrich `core` rows."""
-    mortgage_lvrs: Dict[str, List[str]] = {}
+    """Attach `standardized` (preserving taxonomy account class) and enrich `core` rows."""
     non_standard_keys: set[str] = set()
-    for sec, sec_obj in sections.items():
+    for sec_obj in sections.values():
         for row in sec_obj.get("rates") or ():
             pkey = str(row.get("product_key") or "")
-            if not pkey:
-                continue
-            if row.get("account_class") == "non_standard":
+            if pkey and row.get("account_class") == "non_standard":
                 non_standard_keys.add(pkey)
-            if sec == "Mortgage":
-                mortgage_lvrs.setdefault(pkey, []).append(str(row.get("lvr_tier") or "lvr_unspecified"))
-    for pkey, tiers in mortgage_lvrs.items():
-        if tiers and all(t in ("", "lvr_unspecified") for t in tiers):
-            non_standard_keys.add(pkey)
 
     attach_standardized_details(
         products,
