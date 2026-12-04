@@ -52,6 +52,13 @@ def test_discount_offers_keep_footnote_eligibility_restrictions():
         assert "settled before 31 March 2027" in fields["qualification"]
         assert rate["effectiveTo"] == "2027-01-01T00:00:00+11:00"
     assert sum("offerNote" in item["locator"] for item in result["evidence"]) == len(discount)
+
+    investment = extract_reference(*capture("boc-investment-mortgage"))
+    promo = [rate for rate in investment["referenceRates"] if rate["name"].startswith("Discount")]
+    assert promo and all(rate["effectiveTo"] == "2027-01-01T00:00:00+11:00" and any(
+        c["field"] == "customerCategory" for c in rate["conditions"]) for rate in promo)
+    for rate in investment["referenceRates"]:
+        validate_wire(rate, "Reference")
     standard = next(rate for rate in mortgage if rate["name"] == "Standard Variable Rate Home Loan")
     assert "effectiveTo" not in standard
 

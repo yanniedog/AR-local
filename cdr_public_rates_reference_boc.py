@@ -18,6 +18,8 @@ TOPICS = {
     "investment": r"Home Loan Interest Rates? Investment Property",
     "deposits": r"Interest Rates for Individual Client Deposit",
 }
+# Footnote number carrying the new-borrower promotion on each mortgage notice.
+PROMOTION_FOOTNOTE = {"owner": "3", "investment": "2"}
 QUOTE = re.compile(r"([0-9]+(?:\.[0-9]+)?)%([0-9*^]*)")
 
 
@@ -183,10 +185,10 @@ def boc_mortgage(body, context):
         locator = {"tableRow": ordinal, "column": "Annual percentage rate",
                    "sourceCell": quote, "comparisonRateCell": comparison, "otherBenefits": benefit}
         offer_end = None
-        if "3" in (QUOTE.fullmatch(quote) or [None, None, ""])[2]:
-            # Footnote 3 restricts the discount offers; keep it with the rate.
+        if PROMOTION_FOOTNOTE[topic] in (QUOTE.fullmatch(quote) or [None, None, ""])[2]:
+            # The topic's promotional footnote restricts the discount offers; keep it with the rate.
             offer = re.search(rf"Rates available for applications received from ({DATE}) to ({DATE}) "
-                              rf"and settled before ({DATE})\. These rates are available for new borrowers only "
+                              rf"and settled (?:on or )?before ({DATE})\. These rates are available for new borrowers only "
                               r"and are not available to applicants wanting to switch from their existing home loan "
                               r"with the Bank", notes.replace(" ", " "))
             if not offer:
