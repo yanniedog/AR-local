@@ -38171,17 +38171,18 @@ A running drain does not establish a verified December 4 archive. The previous
 guarded deployment run 47069033958 recorded a successful Drive backup gate and
 stopped at the missing exact-commit root-owned restore-helper stage.
 
-## 2026-11-15 - Safe-tier remnant cleanup after read-only audit (OPS-20261115-CLEAN-01)
+## December 4, 21:05 AEDT (10:05 UTC) — Retrospective addendum: 2026-11-15 safe-tier remnant cleanup (OPS-20261115-CLEAN-01)
 
-Operator-approved (repository owner, 2026-11-15) removal of remnants verified
-unreferenced by systemd units, cron, nginx, `/etc/ar-local`, `/usr/local/{sbin,bin,lib,libexec}`
-and running processes. Run 17:11-17:13 Hobart through `pi-shared-task --project ar-local
---resource ar-local` (jobs `bee395e083b3...`, `bda10346e42a...`), after the
-`gh-43663264049-1` activation released the queue. Source audit:
-read-only Pi audit of 2026-11-15 13:29-13:39 AEDT (not committed).
+Retrospective audit entry recording the `2026-11-15` safe-tier cleanup (`OPS-20261115-CLEAN-01`). **This addendum does not supersede or alter the active December 4 resume pointer (`Checkpoint 82` and `December 4, 02:33 AEDT — daily Drive backup authority`).**
 
 | Field | Value |
 | --- | --- |
+| Entry ID / Created | `OPS-20261115-CLEAN-01`, appended `2026-12-04 21:05 AEDT` (`2026-12-04 10:05 UTC`); cleanup executed `2026-11-15 17:11–17:13 AEDT` (`2026-11-15 06:11–06:13 UTC`) |
+| Author / Operator | Repository owner (`yanniedog`) approval on `2026-11-15`; original record authored in `claude/pi-refactor-cleanup-fd0397` (`c44e46d5`), cherry-picked in PR #1238 |
+| Result | `PASS` (historical cleanup operation; `NO_CHANGE` to current December 4 recovery/backup/deployment gates) |
+| Previous entry | `December 4, 02:33 AEDT — daily Drive backup authority` (operational resume pointer remains `Checkpoint 82` + December 4 backup authority) |
+| Controlling plan & baseline | `ARL-OPS-001`; Pi production checkout at event time was `3e99a6d4835e6059bdc2c63b7be91f5664e2dfa7` (clean, moved by concurrent activation `gh-43663264049-1`, not this cleanup); current December 4 baseline and prohibited-advancement gates remain governed by `Checkpoint 82` |
+| Provenance / Receipts | Executed via `pi-shared-task --project ar-local --resource ar-local` (recorded job prefixes `bee395e083b3...`, `bda10346e42a...`; exact untruncated UUIDs and raw Pi receipts were not committed in `c44e46d5`). Source audit: read-only Pi audit of `2026-11-15 13:29–13:39 AEDT` (uncommitted local draft `docs/PI_REFACTOR_AUDIT_20261115.md`). Re-verify live Pi state before acting on open items below. |
 | Removed (`/var/tmp`, 94 MB) | 66 Oct 26-29 scratch entries: `_d2.sh`, `_d3.sh`, `_diag1008{,b}.sh`, `_drive_full_*`, `ar-local-full-*`, `ar-local-ingest-1029-*` |
 | Removed (`/srv/ar-local`, 12 MB) | `AR-local.bad-reclone-20260708T023332Z`, `AR-local.zero-after-fetch-20260708T023348Z`, `AR-local.zero-checkout-20260708T023339Z`, `git-object-quarantine` |
 | Removed (`/home/pi`, 71 MB) | May checkouts `AR-local` (`b1ce5d1`) and `australianrates` (`4a90191e`); both clean, HEAD on `origin/main`, no stashes |
