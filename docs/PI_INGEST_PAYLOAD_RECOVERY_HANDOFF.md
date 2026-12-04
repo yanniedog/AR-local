@@ -38170,3 +38170,22 @@ hold marker were absent. The separate full-backup and retry timers were disabled
 A running drain does not establish a verified December 4 archive. The previous
 guarded deployment run 47069033958 recorded a successful Drive backup gate and
 stopped at the missing exact-commit root-owned restore-helper stage.
+
+## 2026-11-15 - Safe-tier remnant cleanup after read-only audit (OPS-20261115-CLEAN-01)
+
+Operator-approved (repository owner, 2026-11-15) removal of remnants verified
+unreferenced by systemd units, cron, nginx, `/etc/ar-local`, `/usr/local/{sbin,bin,lib,libexec}`
+and running processes. Run 17:11-17:13 Hobart through `pi-shared-task --project ar-local
+--resource ar-local` (jobs `bee395e083b3...`, `bda10346e42a...`), after the
+`gh-43663264049-1` activation released the queue. Source audit:
+read-only Pi audit of 2026-11-15 13:29-13:39 AEDT (not committed).
+
+| Field | Value |
+| --- | --- |
+| Removed (`/var/tmp`, 94 MB) | 66 Oct 26-29 scratch entries: `_d2.sh`, `_d3.sh`, `_diag1008{,b}.sh`, `_drive_full_*`, `ar-local-full-*`, `ar-local-ingest-1029-*` |
+| Removed (`/srv/ar-local`, 12 MB) | `AR-local.bad-reclone-20260708T023332Z`, `AR-local.zero-after-fetch-20260708T023348Z`, `AR-local.zero-checkout-20260708T023339Z`, `git-object-quarantine` |
+| Removed (`/home/pi`, 71 MB) | May checkouts `AR-local` (`b1ce5d1`) and `australianrates` (`4a90191e`); both clean, HEAD on `origin/main`, no stashes |
+| Retired | `ar-local-watchdog-nightguard-20261002.{timer,service}` (one-shot, elapsed 2026-10-02) and its libexec script; backup `/home/pi/nightguard-20261002-units-backup.tgz`; `/var/lib/ar-local-watchdog-nightguard-20261002` kept |
+| Deliberately kept | `/var/lib/ar-local-drive-backup/{restore,freeze,recovery-index}-*` (named by a PASS receipt, manifests, resource runs and `recovery-{input,seeded}-*.json`); `.daily-export-stage` (retained exports by design); Nov 14 `/var/tmp` restore-drill and native-SSH inputs; `/var/lib/ar-local-plain-backup-*`; `/var/tmp/{_d.sh,drive-full-*.md,drive-full-FINALIZED.json,drive-backup-canonical-inventory-20261026.md}`; all dated `/srv/ar-local` campaign directories; all unit drop-ins |
+| Post-check | dashboard, nginx (HTTP 200), issue-watchdog and terms-worker timers active; queue empty; production HEAD `3e99a6d4` clean (moved by the concurrent activation, not this operation); only `ar-local-capacity-monitor.service` failed (pre-existing SMTP fault) |
+| Open (owner) | Disposition of the 144 GB restore/freeze trees; retention policy for `.daily-export-stage` (107 GB); `runs/` per-day growth; unit re-anchoring only through the canary-gated deploy path |
