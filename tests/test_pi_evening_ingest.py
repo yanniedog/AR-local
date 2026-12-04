@@ -15,7 +15,7 @@ from cdr_atomic import atomic_write_json, canonical_json_bytes
 from cdr_attempt_evidence_promotion import promote_attempt_evidence
 from cdr_clean_export import coverage_summary, parse_banks_run
 from cdr_finalization import finalize_observation
-from cdr_ingest_support import FetchResult, RegisterSnapshot, summarize_failures
+from cdr_ingest_support import FetchResult, RegisterSnapshot, product_index_request_url, summarize_failures
 from cdr_observation_selection import captured_identities, selected_observation
 from cdr_recovery_queue import add_recovery_requests, request_key
 from cdr_same_day_reuse import prepare_same_day_reuse, seed_same_day_reuse, attach_same_day_reuse_status
@@ -140,7 +140,7 @@ def test_targeted_capture_reuses_healthy_holder_and_selects_only_progress(tmp_pa
     seen = []
     contacted = set()
     indexes = count()
-    index_urls = [missing['brand']['endpoint_url'], *(page['links']['next'] for page in pages[:-1])]
+    index_urls = [product_index_request_url(missing['brand']['endpoint_url']), *(page['links']['next'] for page in pages[:-1])]
 
     def fetch(url, *, attempt_context, attempt_journal, **_):
         phase = attempt_context["phase"]
