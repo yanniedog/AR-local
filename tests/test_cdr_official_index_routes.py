@@ -86,7 +86,7 @@ def test_retained_v5_first_page_and_next_link_are_bound(fixture, provider, host,
     result = support.fetch_cdr_json(url, versions=lib.PRODUCT_INDEX_VERSION_ORDER,
                                     timeout=1, max_retries=0, sleep_ms=0)
     assert result.ok and result.version == 5
-    assert seen == [(url, '6'), (url, '5')]
+    assert seen == [(url, '5')]
     assert support.next_link(result.data, url) == f'https://{host}/cds-au/v1/banking/products/?page=2&page-size=25'
 
 
@@ -110,7 +110,7 @@ def test_seeded_ingest_uses_official_route_reuses_details_and_retains_incomplete
                      timeout=1, max_retries=0, max_pages=None, max_products=None,
                      fetch_unknown_detail=False, bank_dir_name=provider, detail_workers=1, log=lambda *a: None)
     query = '?page=1&page-size=' + ('100' if fixture == 'bom' else '1000')
-    assert seen == [(base + '/' + query, [6, 5, 4, 3, 2, 1]),
+    assert seen == [(base + '/' + query, [5, 6, 4, 3, 2, 1]),
                     (base + '/?page=2&page-size=25', [5, 6, 4, 3, 2, 1])]
     diagnostics = json.loads((tmp_path / '_holders' / provider / '_products-index' / 'diagnostics.json').read_bytes())
     assert diagnostics['pagination_complete'] is False

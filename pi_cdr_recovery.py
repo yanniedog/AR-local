@@ -31,7 +31,9 @@ from cdr_recovery_queue import request_key as _request_key
 from cdr_observation_selection import captured_identities, provider_directories, selected_observation
 from cdr_recovery_legacy import legacy_recovery_requests, terminal_index_failure
 from cdr_reuse_identity import captured_provider_directories
-from pi_cdr_recovery_probe import current_target_url, probe_register, probe_request
+from pi_cdr_recovery_probe import (
+    current_target_url, index_identity_conflict_cleared, probe_register, probe_request,
+)
 from pi_cdr_selection_recovery import reconsider_saved_selection
 from process_safety import process_alive
 
@@ -402,6 +404,10 @@ def _probe_due(root: Path, observation: dict, providers: dict, due: list[dict],
                 from cdr_population_recovery import population_probe_has_progress
                 if report.get("ok") and not population_probe_has_progress(report):
                     report.update(ok=False, failure_category="provider_population_still_unverified")
+            if (report.get("ok") and request.get("phase") == "products_index"
+                    and request.get("status") == "conflicting_product_identity"
+                    and not index_identity_conflict_cleared(report.get("data"), str(request.get("product_id") or ""))):
+                report.update(ok=False, failure_category="product_index_conflict_unconfirmed")
             report.pop("data", None)
             if report.get("ok") and report.get("partial_index"):
                 from cdr_partial_index import partial_probe_has_progress

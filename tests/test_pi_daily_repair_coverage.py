@@ -50,6 +50,33 @@ def test_daily_owner_selects_single_bounded_daily_pass():
         dry_run=False, launch=w.run_recovery_ingest, daily_pass=True, execution_deadline=None)
 
 
+@pytest.mark.parametrize("result", ["conflict", "padded_conflict", "truncated", "missing_identity", "resolved"])
+def test_index_conflict_requires_verified_probe_progress(monkeypatch, tmp_path, result):
+    # MoveBank's 3 December index listed this ID twice with different timestamps.
+    product = {"productId": "14ec1ebc-5bca-448d-86ab-e0f541db0b64", "name": "Low Rate Credit Card",
+               "productCategory": "CRED_AND_CHRG_CARDS", "lastUpdated": "2026-11-12T22:53:23.957216Z"}
+    products = [product]
+    if result in ("conflict", "padded_conflict"):
+        products.append(dict(product, lastUpdated="2026-11-09T09:50:01.843873Z"))
+        if result == "padded_conflict":
+            products[-1]["productId"] += " "
+    data = {"data": {"products": products}, "meta": {"totalRecords": len(products), "totalPages": 1}}
+    if result == "truncated":
+        data["meta"]["totalRecords"] += 1
+    if result == "missing_identity":
+        data["data"]["products"] = [dict(product, productId="different-product")]
+
+    state, observation = stage(monkeypatch, tmp_path)
+    observation["status"]["unresolved_requests"] = [{"provider_dir": PROVIDER["provider_dir"],
+        "phase": "products_index", "product_id": product["productId"], "url": PROVIDER["endpoint_url"],
+        "status": "conflicting_product_identity", "failure_category": "invalid_response"}]
+    monkeypatch.setattr(recovery, "probe_request", lambda *a, **k: {"ok": True, "data": data, "body_sha256": "a" * 64})
+    launch = Mock()
+    report = recovery.run_same_day_recovery(tmp_path, now_utc=NOW, dry_run=False, launch=launch)
+    assert report["probes"][0]["ok"] is (result == "resolved")
+    assert launch.call_count == int(result == "resolved")
+
+
 def test_daily_owner_routes_matching_policy_hold_to_normal_bounded_recovery():
     from types import SimpleNamespace
     pointer={'schema_version':2,'observation_date':DATE,'generation_id':'selected'}
