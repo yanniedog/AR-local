@@ -20,6 +20,7 @@ for (const ref of ['refs/heads/feature', 'refs/tags/main', undefined, '']) {
   assert.throws(() => mergedDispatch(event, 'workflow_dispatch', repository, 42, ref), /default-branch workflow/,
     'caller-selected workflow refs can never write a merged pass');
 }
+assert.equal(mergedDispatch(event, 'pull_request', repository, 42), null);
 assert.equal(mergedDispatch(event, 'pull_request_target', repository, 42), null);
 assert.equal(mergedDispatch({ inputs: { pr_number: '42' } }, 'workflow_dispatch', repository, 42), null);
 for (const inputs of [{ expected_head: 'bad' }, { expected_merge: head.slice(1) }, { pr_number: '43' },
@@ -212,7 +213,7 @@ for (const closed of [{ state: 'CLOSED', merged: false }, { state: 'CLOSED', mer
   } }), 'GraphQL MERGED is distinct from REST closed');
 }
 
-const yaml = fs.readFileSync(new URL('../.github/workflows/pr-bot-feedback-check.yml', import.meta.url), 'utf8');
+const yaml = fs.readFileSync(new URL('../.github/workflows/pr-bot-feedback-check.yml', import.meta.url), 'utf8').replace(/\r/g, '');
 assert.match(yaml, /merged_revalidation:[\s\S]*?type: boolean/);
 assert.match(yaml, /group: \$\{\{ format\('required-pr-gate-\{0\}', matrix.pr\) \}\}/,
   'ordinary and merged writers serialize in one per-PR group');
