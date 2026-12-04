@@ -205,12 +205,47 @@ class MemoryAccountingError(RuntimeError):
         super().__init__("live workload process has no readable memory accounting: " + json.dumps(details, sort_keys=True))
 
 
-def process_memory(pid: int, cgroup: Path, proc: Path, *, exit_deadline: float | None = None) -> dict | None:
+def _retry_live_smaps(pid: int, proc: Path, descriptor: int, error: Exception,
+                      retry_budget: list[float]) -> dict[str, int] | None:
+    """Retry smaps_rollup on a live pidfd; return None if the pidfd exits meanwhile."""
+    attempts = 4 if isinstance(error, ProcessLookupError) else 1
+    last_error: Exception = error
+    for attempt in range(attempts):
+        if attempt:
+            if retry_budget[0] < 0.005:
+                break
+            time.sleep(0.005)
+            retry_budget[0] -= 0.005
+        try:
+            values = numeric_fields(proc / str(pid) / "smaps_rollup")
+            try:
+                if pidfd_exited(descriptor, 0):
+                    return None
+            except RuntimeError as exit_error:
+                raise MemoryAccountingError(pid, proc, exit_error) from exit_error
+            return {"Rss": values["Rss"], "Swap": values["Swap"]}
+        except (FileNotFoundError, ProcessLookupError) as retry_error:
+            last_error = retry_error
+            if attempt + 1 < attempts and retry_budget[0] >= 0.005:
+                try:
+                    if pidfd_exited(descriptor, 0):
+                        return None
+                except RuntimeError as exit_error:
+                    raise MemoryAccountingError(pid, proc, exit_error) from exit_error
+        except (OSError, KeyError, ValueError) as retry_error:
+            raise MemoryAccountingError(pid, proc, retry_error) from retry_error
+    raise MemoryAccountingError(pid, proc, last_error) from last_error
+
+
+def process_memory(pid: int, cgroup: Path, proc: Path, *, exit_deadline: float | None = None,
+                   retry_budget: list[float] | None = None) -> dict | None:
     # cgroup.procs and smaps are not one atomic snapshot. In particular, mm
     # teardown can precede final exit/removal. Only kernel pidfd readiness proves
     # that identity has exited; State:Z or a second membership read alone cannot.
     if exit_deadline is None:
         exit_deadline = time.monotonic() + 0.250
+    if retry_budget is None:
+        retry_budget = [0.015]
     for _ in range(2):
         descriptor = None
         try:
@@ -233,20 +268,10 @@ def process_memory(pid: int, cgroup: Path, proc: Path, *, exit_deadline: float |
             if descriptor is not None and not exited:
                 # A live pidfd with transient ProcessLookupError/FileNotFoundError
                 # can occur while execve swaps mm_struct; re-read smaps_rollup
-                # on the verified live handle before failing accounting.
-                attempts = 4 if isinstance(error, ProcessLookupError) else 1
-                last_error: Exception = error
-                for attempt in range(attempts):
-                    if attempt:
-                        time.sleep(0.005)
-                    try:
-                        values = numeric_fields(proc / str(pid) / "smaps_rollup")
-                        return {"Rss": values["Rss"], "Swap": values["Swap"]}
-                    except (FileNotFoundError, ProcessLookupError) as retry_error:
-                        last_error = retry_error
-                    except (OSError, KeyError, ValueError) as retry_error:
-                        raise MemoryAccountingError(pid, proc, retry_error) from retry_error
-                raise MemoryAccountingError(pid, proc, last_error) from last_error
+                # and revalidate pidfd so PID reuse routes to reopen.
+                retried = _retry_live_smaps(pid, proc, descriptor, error, retry_budget)
+                if retried is not None:
+                    return retried
         except (OSError, KeyError, ValueError) as error:
             raise MemoryAccountingError(pid, proc, error) from error
         finally:
@@ -262,8 +287,9 @@ def process_memory(pid: int, cgroup: Path, proc: Path, *, exit_deadline: float |
 def aggregate(cgroup: Path, *, proc: Path = Path("/proc")) -> dict:
     rss = swap = count = 0
     exit_deadline = time.monotonic() + 0.250
+    retry_budget = [0.050]
     for pid in members(cgroup):
-        values = process_memory(pid, cgroup, proc, exit_deadline=exit_deadline)
+        values = process_memory(pid, cgroup, proc, exit_deadline=exit_deadline, retry_budget=retry_budget)
         if values is not None:
             rss += values["Rss"]
             swap += values["Swap"]

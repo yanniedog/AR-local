@@ -325,3 +325,110 @@ def test_retry_malformed_or_forbidden_accounting_still_fails_closed(accounting, 
     expected_error = "PermissionError" if failure == "permission" else "KeyError"
     assert caught.value.details["error"] == expected_error
     assert calls == 2 and closed == [1101]
+
+
+def test_pid_reused_during_retry_reopens_replacement_identity(accounting, monkeypatch):
+    group, proc, closed = accounting
+    handles = iter([1101, 2101])
+    monkeypatch.setattr(resources.os, "pidfd_open", lambda *_: next(handles))
+    original = resources.numeric_fields
+    reads = []
+
+    def esrch_then_replacement(path):
+        reads.append(path)
+        if len(reads) == 1:
+            raise ProcessLookupError(errno.ESRCH, "No such process")
+        if len(reads) == 2:
+            (proc / "101/smaps_rollup").write_text("Rss: 300 kB\nSwap: 16 kB\n")
+        return original(path)
+
+    exit_checks = []
+
+    def exited_on_retry_revalidation(descriptor, wait_ms=0):
+        exit_checks.append((descriptor, wait_ms))
+        return descriptor == 1101 and len(exit_checks) >= 2
+
+    monkeypatch.setattr(resources, "numeric_fields", esrch_then_replacement)
+    monkeypatch.setattr(resources, "pidfd_exited", exited_on_retry_revalidation)
+    assert resources.aggregate(group, proc=proc) == {"rss_bytes": 300 * 1024, "swap_bytes": 16 * 1024, "processes": 1}
+    assert closed == [1101, 2101]
+
+
+def test_pid_exits_and_leaves_cgroup_during_retry_is_omitted(accounting, monkeypatch):
+    group, proc, closed = accounting
+    sleeps = []
+
+    def always_esrch(_):
+        raise ProcessLookupError(errno.ESRCH, "No such process")
+
+    exit_checks = 0
+
+    def exits_after_first_retry(descriptor, wait_ms=0):
+        nonlocal exit_checks
+        exit_checks += 1
+        if exit_checks >= 2:
+            (group / "cgroup.procs").write_text("")
+            return True
+        return False
+
+    monkeypatch.setattr(resources, "numeric_fields", always_esrch)
+    monkeypatch.setattr(resources, "pidfd_exited", exits_after_first_retry)
+    monkeypatch.setattr(resources.time, "sleep", sleeps.append)
+    assert resources.aggregate(group, proc=proc) == {"rss_bytes": 0, "swap_bytes": 0, "processes": 0}
+    assert sleeps == [] and closed == [1101]
+
+
+def test_sample_wide_retry_sleep_budget_bounds_total_delay_across_members(accounting, monkeypatch):
+    group, proc, _ = accounting
+    pids = list(range(101, 121))
+    (group / "cgroup.procs").write_text("\n".join(str(pid) for pid in pids) + "\n")
+    for pid in pids:
+        (proc / str(pid)).mkdir(exist_ok=True)
+        (proc / f"{pid}/stat").write_text(f"{pid} (worker) S " + "0 " * 18 + "987\n")
+        (proc / f"{pid}/smaps_rollup").write_text("Rss: 100 kB\nSwap: 0 kB\n")
+    original = resources.numeric_fields
+    attempts_by_pid = {pid: 0 for pid in pids}
+    sleeps = []
+
+    def fail_twice_per_pid(path):
+        pid = int(path.parent.name)
+        attempts_by_pid[pid] += 1
+        if attempts_by_pid[pid] <= 2:
+            raise ProcessLookupError(errno.ESRCH, "No such process")
+        return original(path)
+
+    monkeypatch.setattr(resources, "numeric_fields", fail_twice_per_pid)
+    monkeypatch.setattr(resources.time, "sleep", sleeps.append)
+    with pytest.raises(resources.MemoryAccountingError):
+        resources.aggregate(group, proc=proc)
+    assert sum(sleeps) <= 0.050 + 1e-9
+    assert len(sleeps) == 10
+
+
+def test_unreadable_exit_handle_during_retry_revalidation_fails_closed(accounting, monkeypatch):
+    group, proc, closed = accounting
+    original = resources.numeric_fields
+    calls = 0
+
+    def esrch_then_ok(path):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ProcessLookupError(errno.ESRCH, "No such process")
+        return original(path)
+
+    checks = 0
+
+    def unreadable_revalidation(descriptor, wait_ms=0):
+        nonlocal checks
+        checks += 1
+        if checks >= 2:
+            raise RuntimeError("broken pidfd")
+        return False
+
+    monkeypatch.setattr(resources, "numeric_fields", esrch_then_ok)
+    monkeypatch.setattr(resources, "pidfd_exited", unreadable_revalidation)
+    with pytest.raises(resources.MemoryAccountingError) as caught:
+        resources.aggregate(group, proc=proc)
+    assert caught.value.details["error"] == "RuntimeError"
+    assert closed == [1101]
