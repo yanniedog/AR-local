@@ -231,7 +231,22 @@ def process_memory(pid: int, cgroup: Path, proc: Path, *, exit_deadline: float |
                 # An unreadable exit handle still fails, with PID/state diagnostics.
                 raise MemoryAccountingError(pid, proc, exit_error) from exit_error
             if descriptor is not None and not exited:
-                raise MemoryAccountingError(pid, proc, error) from error
+                # A live pidfd with transient ProcessLookupError/FileNotFoundError
+                # can occur while execve swaps mm_struct; re-read smaps_rollup
+                # on the verified live handle before failing accounting.
+                attempts = 4 if isinstance(error, ProcessLookupError) else 1
+                last_error: Exception = error
+                for attempt in range(attempts):
+                    if attempt:
+                        time.sleep(0.005)
+                    try:
+                        values = numeric_fields(proc / str(pid) / "smaps_rollup")
+                        return {"Rss": values["Rss"], "Swap": values["Swap"]}
+                    except (FileNotFoundError, ProcessLookupError) as retry_error:
+                        last_error = retry_error
+                    except (OSError, KeyError, ValueError) as retry_error:
+                        raise MemoryAccountingError(pid, proc, retry_error) from retry_error
+                raise MemoryAccountingError(pid, proc, last_error) from last_error
         except (OSError, KeyError, ValueError) as error:
             raise MemoryAccountingError(pid, proc, error) from error
         finally:

@@ -243,3 +243,85 @@ def test_unreadable_exit_handle_keeps_accounting_diagnostics(accounting, monkeyp
         resources.aggregate(group, proc=proc)
     assert caught.value.details["pid"] == 101 and caught.value.details["error"] == "RuntimeError"
     assert closed == [1101]
+
+
+def test_transient_execve_esrch_on_live_state_s_recovers_after_retry(accounting, monkeypatch):
+    group, proc, closed = accounting
+    original = resources.numeric_fields
+    calls = 0
+
+    def transient_esrch(path):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ProcessLookupError(errno.ESRCH, "No such process")
+        return original(path)
+
+    monkeypatch.setattr(resources, "numeric_fields", transient_esrch)
+    assert resources.aggregate(group, proc=proc) == {"rss_bytes": 100 * 1024, "swap_bytes": 0, "processes": 1}
+    assert calls == 2 and closed == [1101]
+
+
+def test_transient_esrch_with_expired_deadline_recovers_within_bounded_retries(accounting, monkeypatch):
+    group, proc, closed = accounting
+    original = resources.numeric_fields
+    calls = 0
+    sleeps = []
+
+    def transient_esrch(path):
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            raise ProcessLookupError(errno.ESRCH, "No such process")
+        return original(path)
+
+    monkeypatch.setattr(resources, "numeric_fields", transient_esrch)
+    monkeypatch.setattr(resources.time, "sleep", sleeps.append)
+    assert resources.process_memory(101, group, proc, exit_deadline=0.0) == {"Rss": 100 * 1024, "Swap": 0}
+    assert calls == 3 and sleeps == [0.005] and closed == [1101]
+
+
+def test_persistent_esrch_on_live_state_s_still_raises_memory_accounting_error(accounting, monkeypatch):
+    group, proc, closed = accounting
+    calls = 0
+    sleeps = []
+
+    def persistent_esrch(_):
+        nonlocal calls
+        calls += 1
+        raise ProcessLookupError(errno.ESRCH, "No such process")
+
+    monkeypatch.setattr(resources, "numeric_fields", persistent_esrch)
+    monkeypatch.setattr(resources.time, "sleep", sleeps.append)
+    with pytest.raises(resources.MemoryAccountingError) as caught:
+        resources.aggregate(group, proc=proc)
+    assert caught.value.details == {
+        "pid": 101,
+        "state": "S",
+        "start_ticks": 987,
+        "error": "ProcessLookupError",
+        "errno": errno.ESRCH,
+    }
+    assert calls == 5 and sleeps == [0.005, 0.005, 0.005] and closed == [1101]
+
+
+@pytest.mark.parametrize("failure", ["permission", "missing_swap"])
+def test_retry_malformed_or_forbidden_accounting_still_fails_closed(accounting, monkeypatch, failure):
+    group, proc, closed = accounting
+    calls = 0
+
+    def esrch_then_invalid(_):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ProcessLookupError(errno.ESRCH, "No such process")
+        if failure == "permission":
+            raise PermissionError(errno.EACCES, "denied")
+        return {"Rss": 100 * 1024}
+
+    monkeypatch.setattr(resources, "numeric_fields", esrch_then_invalid)
+    with pytest.raises(resources.MemoryAccountingError) as caught:
+        resources.aggregate(group, proc=proc)
+    expected_error = "PermissionError" if failure == "permission" else "KeyError"
+    assert caught.value.details["error"] == expected_error
+    assert calls == 2 and closed == [1101]
