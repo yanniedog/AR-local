@@ -21,7 +21,7 @@ from cdr_attempt_evidence_promotion import AttemptEvidencePromotionError, promot
 from cdr_clean_export import parse_banks_run, summary_counts
 from cdr_compatibility import ProductIndexTracker
 from cdr_finalization import finalize_observation, verify_completion_marker
-from cdr_ingest_support import filesystem_product_id_directory, next_link
+from cdr_ingest_support import filesystem_product_id_directory, next_link, product_index_request_url
 from cdr_outputs import rebuild_run_db
 from cdr_raw_attempt_journal import RawAttemptJournal
 
@@ -271,7 +271,7 @@ def _pages():
 def _fresh_run(stage, row, pages, *, incomplete=False):
     journal = RawAttemptJournal(stage / "_raw-attempt-journals-v1", "fresh-index")
     tracker, total = ProductIndexTracker(), 0
-    url = row["brand"]["endpoint_url"]
+    url = product_index_request_url(row["brand"]["endpoint_url"])
     index_dir = stage / "banks" / "_holders" / row["provider"] / "_products-index"
     index_dir.mkdir(parents=True, exist_ok=True)
     for number, page in enumerate(pages, 1):
