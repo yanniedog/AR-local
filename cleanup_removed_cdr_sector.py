@@ -9,11 +9,14 @@ import os
 import shutil
 import sqlite3
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
 from ar_local_pi_runtime import data_root
+from ar_local_backup_policy import fsync_directory
+from cdr_file_lock import FileLock
 
 # Two-factor break-glass: this utility rmtree/unlink/DROP-TABLEs inside finalized
 # daily partition dirs (retired-sector artifacts), so --apply must never fire by
@@ -169,6 +172,57 @@ def breakglass_authorized(apply: bool, break_glass: bool, env_value: Optional[st
     return True, "break-glass authorized"
 
 
+def audit_log_path(data_root_path: Path) -> Path:
+    """The audit log lives in ``state/`` so preservation snapshots back it up.
+
+    A file directly under the data root is an unclassified path to the fail-closed
+    backup scope (``ar_local_backup_scope.build_data_scope``) and would block every
+    later snapshot; ``state/`` is a required, always-copied directory.
+    """
+    return data_root_path / "state" / AUDIT_LOG_NAME
+
+
+def _migrate_root_audit_log(data_root_path: Path, log_path: Path) -> None:
+    """Move a log written by older releases at the data root into ``state/``.
+
+    The earlier entries come first, so the combined log stays in append order.
+    """
+    legacy = data_root_path / AUDIT_LOG_NAME
+    if legacy.is_symlink() or (legacy.exists() and not legacy.is_file()):
+        raise ValueError(f"Unexpected legacy audit path. Inspect before continuing: {legacy}")
+    if not legacy.exists():
+        return
+    if not log_path.exists():
+        os.replace(legacy, log_path)
+        fsync_directory(log_path.parent)
+        fsync_directory(data_root_path)
+        return
+
+    staged = None
+    try:
+        with legacy.open("rb") as old, log_path.open("rb") as current:
+            # A retry after replacement but before unlinking already has this prefix.
+            for chunk in iter(lambda: old.read(256 * 1024), b""):
+                if current.read(len(chunk)) != chunk:
+                    old.seek(0)
+                    current.seek(0)
+                    with tempfile.NamedTemporaryFile(dir=log_path.parent, delete=False) as target:
+                        staged = Path(target.name)
+                        shutil.copyfileobj(old, target)
+                        shutil.copyfileobj(current, target)
+                        target.flush()
+                        os.fsync(target.fileno())
+                    break
+        if staged is not None:
+            os.replace(staged, log_path)
+        fsync_directory(log_path.parent)
+        legacy.unlink()
+        fsync_directory(data_root_path)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
 def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, success: bool = True) -> Path:
     """Append an audit record (one JSON line) for a destructive run.
 
@@ -177,7 +231,7 @@ def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, suc
     completed without raising. The timestamp is timezone-aware (local offset) so
     entries are unambiguous across hosts.
     """
-    log_path = data_root_path / AUDIT_LOG_NAME
+    log_path = audit_log_path(data_root_path)
     entry = {
         "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
         "tool": "cleanup_removed_cdr_sector",
@@ -188,9 +242,16 @@ def write_audit_log(data_root_path: Path, actions: list[str], *, phase: str, suc
         "action_count": len(actions),
         "actions": actions,
     }
-    data_root_path.mkdir(parents=True, exist_ok=True)
-    with log_path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    lock_path = log_path.with_suffix(".lock")
+    if any(path.is_symlink() for path in (log_path.parent, log_path, lock_path)):
+        raise ValueError(f"Unexpected audit log symlink under {data_root_path}")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(lock_path):
+        _migrate_root_audit_log(data_root_path, log_path)
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
     return log_path
 
 

@@ -171,6 +171,11 @@ def build_app_sample(payload_dir: Path, output_dir: Path) -> dict[str, Any]:
     selected_rate_count = sum(len(section["rates"]) for section in sections.values())
     if not selected_keys or selected_rate_count <= 0:
         raise ValueError("refusing to replace the bundled fallback with an empty sample")
+    # A one-family outage (e.g. no Mortgage rows) must not ship an empty category
+    # to offline users; keep the previous fallback instead.
+    empty = sorted(name for name, section in sections.items() if not section["rates"])
+    if empty:
+        raise ValueError(f"refusing to replace the bundled fallback with empty sections: {', '.join(empty)}")
     products = {
         key: value for key, value in details["products"].items() if key in selected_keys
     }

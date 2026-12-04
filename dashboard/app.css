@@ -1260,29 +1260,20 @@ html[data-theme="dark"] body.ar-public.ar-local-cdr button.local-provider-logo-b
   }
 }
 
-/* 5. /economic-data/ Component Scores + Forward table — these wraps
-   have overflow-x: auto but no visible affordance so users don't know
-   to swipe. Use a pseudo-element fade attached to a positioned wrap
-   instead of a mask-image. The mask approach permanently fades the
-   right edge even when scrolled to the end (gemini PR #136); a
-   pseudo-element on a sticky-right anchor falls outside the table area
-   so it doesn't obscure the rightmost column once the user reaches it. */
+/* 5. /economic-data/ Component Scores + Forward table - these wraps
+   have overflow-x: auto but no visible affordance, so users don't know
+   to swipe. A right-edge shade is painted on the wrap itself: the shade
+   uses background-attachment: scroll (fixed to the visible edge) and a
+   surface-coloured cover uses local (it travels with the content and
+   slides over the shade once the user reaches the end). An empty sticky
+   ::after collapsed to 0px tall and never showed (PR #136 review). */
 @media (max-width: 520px) {
   body.ar-public.ar-section-economic-data .economic-component-table-wrap,
   body.ar-public.ar-section-economic-data .economic-forward-table-wrap {
-    position: relative;
-  }
-  body.ar-public.ar-section-economic-data .economic-component-table-wrap::after,
-  body.ar-public.ar-section-economic-data .economic-forward-table-wrap::after {
-    content: "";
-    position: sticky;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    width: 24px;
-    float: right;
-    pointer-events: none;
-    background: linear-gradient(to right, transparent, var(--ar-surface, #0e1726));
+    background:
+      linear-gradient(var(--ar-surface, #0e1726), var(--ar-surface, #0e1726)) right center / 20px 100% no-repeat local,
+      linear-gradient(to left, rgba(148, 163, 184, 0.35), transparent) right center / 20px 100% no-repeat scroll,
+      var(--ar-surface, #0e1726);
   }
 }
 

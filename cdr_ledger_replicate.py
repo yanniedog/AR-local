@@ -143,7 +143,8 @@ def verify_replica(
 
     Returns ``{ok, checked, findings}``; findings: UNREADABLE_MANIFEST (corrupt source
     baseline), MISSING_REPLICA (no copy on dest), REPLICA_CHANGED (bytes differ from
-    the baseline), UNREADABLE_REPLICA (the replica could not be read back).
+    the baseline), UNREADABLE_REPLICA (the replica could not be read back),
+    GAP_FABRICATED (a replica partition exists for an explicit gap day).
     """
     today = today or local_date()
     dest = Path(dest)
@@ -154,9 +155,13 @@ def verify_replica(
     ]
     checked = 0
     for date, manifest in days:
-        if manifest.get("gap"):
-            continue
         dst = dest / date / "_exports"
+        if manifest.get("gap"):
+            # A gap day has no source partition, so any replica copy is fabricated
+            # (cdr_ledger_integrity.verify_chain reports the same as GAP_FABRICATED).
+            if dst.is_dir() and any(path.is_file() for path in dst.rglob("*")):
+                findings.append({"date": date, "issue": "GAP_FABRICATED"})
+            continue
         if not dst.is_dir():
             findings.append({"date": date, "issue": "MISSING_REPLICA"})
             continue

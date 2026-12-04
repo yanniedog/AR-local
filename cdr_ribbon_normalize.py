@@ -574,13 +574,18 @@ def parse_lvr_bounds_from_constraints(constraints: List[Mapping[str, Any]]) -> O
     max_hi: Optional[float] = None
     for c in constraints:
         ctype = _lower(c.get("constraintType") or "")
-        info = _lower(c.get("additionalInfo") or "")
-        if "lvr" not in ctype and "loan to value" not in ctype and "ltv" not in ctype:
-            if "lvr" not in info and "loan to value" not in info and "ltv" not in info:
-                continue
+        # Same signal as extract_product_lvr_constraints, so a kept constraint is parsed
+        # (e.g. constraintType MAX_LIMIT with name "Maximum LVR").
+        blob = _lower_join(c.get("constraintType"), c.get("additionalInfo"), c.get("additionalValue"), c.get("name"))
+        if "lvr" not in blob and "loan to value" not in blob and "ltv" not in blob:
+            continue
         additional = parse_numeric(c.get("additionalValue"))
         min_value = parse_numeric(c.get("minValue"))
         max_value = parse_numeric(c.get("maxValue"))
+        # Direction comes from constraintType, or from the name when the type is generic
+        # (e.g. name "Minimum LVR" with constraintType OTHER).
+        if "min" not in ctype and "max" not in ctype:
+            ctype = _lower(c.get("name") or "")
         if "min" in ctype:
             candidate = additional if additional is not None else min_value
             min_lo, _ = intersect_bounds((min_lo, None), (candidate, None))

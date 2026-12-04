@@ -270,7 +270,8 @@
     const days = HISTORY_WINDOWS[state.historyWindow] || 30;
     const anchor = parseYmd(sorted[sorted.length - 1]);
     if (anchor == null) return sorted;
-    const cutoff = anchor - (days * 24 * 60 * 60 * 1000);
+    // Inclusive of the anchor day: a 30D window spans 30 dates, not 31.
+    const cutoff = anchor - ((days - 1) * 24 * 60 * 60 * 1000);
     return sorted.filter((date) => {
       const parsed = parseYmd(date);
       return parsed != null && parsed >= cutoff;
@@ -1087,21 +1088,6 @@
       const pack = bySection[section];
       const providers = [...pack.providers].sort((a, b) => a.localeCompare(b));
       window.LocalCdrBrand.preloadRailProviders(providers, pack.samples);
-    });
-  }
-
-  function renderSectionCards() {
-    const wrap = $('sectionCards');
-    clear(wrap);
-    wrap.hidden = false;
-    if (!window.LocalCdrBrand) return;
-    BANKING_SECTIONS.forEach((section) => {
-      const card = child(wrap, 'button', 'local-section-card' + (state.section === section ? ' is-active' : ''));
-      card.type = 'button';
-      card.dataset.sectionCard = section;
-      const head = child(card, 'span', 'local-section-card-head');
-      child(head, 'span', 'local-section-kicker', section === 'TD' ? 'Term Deposits' : section);
-      child(head, 'strong', '', section === 'Mortgage' ? 'Home loans' : section === 'Savings' ? 'Savings accounts' : 'Term deposits');
     });
   }
 

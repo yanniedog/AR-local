@@ -335,3 +335,29 @@ def test_certificate_verification_failure_keeps_fail_closed_transport_status():
         request_https("https://holder.example/products", {}, timeout=5,
                       resolver=resolver_for("8.8.8.8"), exchange=untrusted_certificate)
     assert (caught.value.status, caught.value.code) == (599, "tls_certificate_verification_failed")
+
+
+def test_multicast_dns_answers_are_rejected():
+    from cdr_http_policy import _public_address
+
+    for value in ("224.0.0.1", "ff0e::1"):
+        with pytest.raises(HttpPolicyError):
+            _public_address(value)
+
+
+def test_compound_credential_query_names_are_redacted():
+    from cdr_http_policy import sanitize_url
+
+    url = ("https://bank.example/cds-au/v1/banking/products?client_secret=s1&refresh_token=t1"
+           "&x-api-key=k1&X-Amz-Signature=g1&page=2&product-category=X")
+    text = sanitize_url(url)
+    for secret in ("s1", "t1", "k1", "g1"):
+        assert secret not in text
+    assert "page=2" in text and "product-category=X" in text
+
+
+def test_camel_case_credential_query_names_are_redacted():
+    from cdr_http_policy import sanitize_url
+
+    text = sanitize_url("https://bank.example/x?clientKey=c1&accessKey=a1&pageSize=25")
+    assert "c1" not in text and "a1" not in text and "pageSize=25" in text

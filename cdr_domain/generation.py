@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from cdr_atomic import ImmutablePathError, atomic_write_bytes
 
@@ -36,6 +37,7 @@ from .validate import validate_canonical_product
 
 
 _PROVIDER_UID = re.compile(r"^provider(?:-fallback)?:v1:[0-9a-f]{64}$")
+HOBART = ZoneInfo("Australia/Hobart")
 _PROVIDER_STATES = {"complete", "empty", "partial", "failed", "not_attempted"}
 _REGISTER_STATES = {"complete", "failed", "not_attempted"}
 FAILURE_STAGES = ("after_core_write", "after_manifest_write", "before_commit")
@@ -149,7 +151,8 @@ def _validate_inputs(inputs: GenerationInputs) -> None:
     except (TypeError, ValueError) as error:
         raise ValueError("observation_date must be a calendar date") from error
     observed_at = parse_rfc3339(inputs.observed_at)
-    if observed_at.date() != observation_date:
+    # observation_date is the Hobart calendar date; observed_at may be recorded in UTC.
+    if observed_at.astimezone(HOBART).date() != observation_date:
         raise ValueError("observed_at local date must match observation_date")
     if inputs.observation_state not in {"complete", "partial"}:
         raise ValueError("observation_state must be complete or partial")
@@ -318,6 +321,12 @@ def build_generation_candidate(
             PricingStatus.UNKNOWN,
         }:
             raise ValueError("visible rates contradict the product pricing status")
+        # evidence._pricing_status only reports complete/partial when a rate exists.
+        if not product.rates and product.evidence.pricing_status in {
+            PricingStatus.COMPLETE,
+            PricingStatus.PARTIAL,
+        }:
+            raise ValueError("a priced status requires at least one visible rate")
         if parse_rfc3339(product.evidence.observed_at) > observed_at:
             raise ValueError("product evidence cannot postdate its generation")
     validate_contract(
