@@ -1,0 +1,35 @@
+[Unit]
+Description=Fill outstanding same-day CDR gaps before Hobart midnight
+After=network-online.target
+OnFailure=ar-local-issue-failure@%n.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+User={{AR_LOCAL_USER}}
+Group={{AR_LOCAL_GROUP}}
+WorkingDirectory={{AR_LOCAL_REPO}}
+Environment=AR_LOCAL_PORTABLE_ROOT={{AR_LOCAL_PORTABLE_ROOT}}
+Environment=AR_LOCAL_DATA_ROOT={{AR_LOCAL_DATA_ROOT}}
+Environment=AR_LOCAL_RAM_ROOT={{AR_LOCAL_DATA_ROOT}}/runs-archive/.daily-raw-stage
+Environment=HOME={{AR_LOCAL_HOME}}
+Environment=PYTHONUNBUFFERED=1
+Environment=AR_LOCAL_APP_PAYLOAD=0
+Environment=AR_LOCAL_PUBLIC_RATES_PUBLISH=0
+UnsetEnvironment=AR_LOCAL_DRIVE_BACKUP_SPOOL AR_LOCAL_DRIVE_ROOT_FOLDER_ID
+StateDirectory=ar-local-evening-ingest
+StateDirectoryMode=0750
+CPUQuota=300%
+CPUWeight=500
+IOWeight=500
+MemoryHigh=2500M
+MemoryMax=3G
+TimeoutStartSec=360s
+RuntimeMaxSec=3000s
+TimeoutStopSec=45s
+KillMode=control-group
+SendSIGKILL=yes
+Restart=no
+ExecCondition=/usr/bin/python3 -B {{AR_LOCAL_REPO}}/pi_evening_ingest.py --claim
+ExecStart=/usr/bin/python3 -B {{AR_LOCAL_REPO}}/pi_evening_ingest.py --queue
+ExecStopPost=/usr/bin/python3 -B {{AR_LOCAL_REPO}}/pi_evening_ingest.py --finish

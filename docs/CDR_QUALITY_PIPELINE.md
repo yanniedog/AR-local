@@ -76,6 +76,40 @@ is not a hard whole-operation deadline for existing inline source hashing.
 Rollback remains available after expiry. The 00:30 activation/capture cutoff and
 the natural-ingest quiet window remain unchanged.
 
+## Final same-day ingest at 23:00 Hobart
+
+The Pi's evening calendar timer claims the local date once and enters the shared
+AR-local queue. A missed trigger expires. The service records its claim, result
+and systemd exit status under `/var/lib/ar-local-evening-ingest/YYYY-MM-DD/`.
+A claim without a result identifies an interrupted or unadmitted attempt.
+
+The pass intersects the primary observation's failed provider and product IDs
+with the gaps still present in the selected same-day generation. With a
+positive source probe it creates a seeded revision, checks the register and
+requests indexes only from affected holders. Detail failures authorize the
+listed product IDs. An unresolved holder-wide index gap permits discovery of
+missing products at that holder. Each successful morning detail keeps its
+original wire body and capture time. A revision must improve coverage before
+selection. Provider cooldowns, daily budgets, outstanding publication work,
+insufficient evidence and upstream failures appear in the result. The service
+keeps its raw archive locally and leaves public delivery to the publication
+workflow. The kernel timeouts include queue admission and stop grace before
+midnight. The natural 01:00 ingest keeps its original timer.
+
+After exact-commit canary acceptance and guarded deployment, commission only
+the two evening units from the approved Pi checkout under queue ownership:
+
+```sh
+pi-shared-task --project ar-local --resource ar-local --max-runtime 240 -- \
+  bash deploy/pi/install-evening-ingest.sh "$APPROVED_COMMIT"
+systemctl list-timers --all ar-local-evening-ingest.timer
+```
+
+Verify the first natural evening trigger using its dated receipt, actual HTTP
+attempt journal and selected generation. Roll back scheduling by disabling and
+stopping `ar-local-evening-ingest.timer` while idle. Retain dated claims and
+capture evidence.
+
 ## Payload revisions
 
 The additive v1 revision protocol retains every archived generation and points
