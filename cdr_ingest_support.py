@@ -711,6 +711,15 @@ def host_token(endpoint_url: str) -> str:
     return sanitize_path_component(host, "_host")
 
 
+def brand_sort_key(brand: Mapping[str, Any]) -> Tuple[str, str, str, str]:
+    return (
+        str(brand.get("brand_name") or brand.get("legal_entity_name") or "").lower(),
+        str(brand.get("legal_entity_name") or "").lower(),
+        str(brand.get("endpoint_url") or "").lower(),
+        str(brand.get("brand_id") or brand.get("registration_id") or "").lower(),
+    )
+
+
 def allocate_bank_dir(
     brand_name: str,
     legal_name: str,
@@ -949,9 +958,7 @@ def collect_register_snapshot(
     else:
         banking_brands = banking_all
 
-    banking_brands.sort(
-        key=lambda x: (x["brand_name"] or x["legal_entity_name"] or "").lower(),
-    )
+    banking_brands.sort(key=brand_sort_key)
     return RegisterSnapshot(
         register_ok=register_payload_ok,
         register_provenance_complete=all(

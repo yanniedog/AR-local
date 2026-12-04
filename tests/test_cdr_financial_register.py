@@ -205,3 +205,52 @@ def test_load_provider_dimensions_hybrid_and_corrupt_metadata(tmp_path):
     (holder / "_register-brand.json").write_text("{corrupt", encoding="utf-8")
     with pytest.raises(ValueError, match="corrupt holder metadata"):
         load_provider_dimensions(banks_root)
+
+
+def test_collect_register_snapshot_is_deterministic_across_upstream_row_order(monkeypatch):
+    register = json.loads(retained("register.json"))
+    reversed_register = {
+        **register,
+        "data": list(reversed(register["data"])),
+    }
+
+    def run_snapshot(payload):
+        raw_text = json.dumps(payload)
+        monkeypatch.setattr(
+            support,
+            "fetch_cdr_json",
+            lambda *args, **kwargs: support.FetchResult(
+                ok=True,
+                status=200,
+                url=support.REGISTER_URL_SUMMARY,
+                text=raw_text,
+                version=2,
+            ),
+        )
+        snap = support.collect_register_snapshot(
+            timeout=1,
+            max_retries=0,
+            sleep_ms=0,
+            holders_filter="",
+        )
+        seen = set()
+        return [
+            (
+                support.allocate_bank_dir(
+                    b["brand_name"], b["legal_entity_name"], b["endpoint_url"], seen
+                ),
+                b["endpoint_url"],
+                b.get("brand_id"),
+            )
+            for b in snap.banking_brands
+        ]
+
+    forward = run_snapshot(register)
+    backward = run_snapshot(reversed_register)
+    assert forward == backward
+    ljh = [row for row in forward if row[0].startswith("LJ Hooker Home Loans")]
+    assert len(ljh) == 2
+    assert ljh[0][0] == "LJ Hooker Home Loans"
+    assert ljh[0][1] == "https://api.ljh.openbanking.prod.peppermoney.com.au/cds-au/v1/banking/products"
+    assert ljh[1][0] == "LJ Hooker Home Loans_prd_pm_productdata_au"
+    assert ljh[1][1] == "https://prd.pm.productdata.au/5c8b5d2a-56da-49ce-909e-8e7681a5775d/adapter/cds-au/v1/banking/products"

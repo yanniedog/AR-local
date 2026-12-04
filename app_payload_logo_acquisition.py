@@ -24,6 +24,16 @@ _MAX_PER_RUN = 12
 _WORKER_SECONDS = 18
 
 
+_HOST_SUFFIX_RE = re.compile(
+    r"^(?P<base>.+?)_(?:[a-z0-9-]+_)+(?:au|com|net|org|edu|gov|bank|credit|finance|io|co)(?:_[0-9]+)?$"
+)
+
+
+def base_brand_name(provider: str) -> str | None:
+    match = _HOST_SUFFIX_RE.match(provider.strip())
+    return match.group("base") if match else None
+
+
 def logo_key(provider: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", provider.lower()).strip("-")
 
@@ -209,7 +219,16 @@ def resolve_provider_logos(providers, known, state_dir: Path | None):
     if state_dir is None:
         return {}
     root = state_dir / "provider-artwork-v1"
-    keys = sorted({logo_key(provider) for provider in providers} - known.keys() - {""})
+    keys_set = set()
+    for provider in providers:
+        key = logo_key(provider)
+        if not key or key in known:
+            continue
+        base = base_brand_name(provider)
+        if base and logo_key(base) in known:
+            continue
+        keys_set.add(key)
+    keys = sorted(keys_set)
     result, pending = {}, []
     for key in keys:
         encoded, _ = _cache_read(root, key)
