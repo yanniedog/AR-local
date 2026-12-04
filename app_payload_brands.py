@@ -10,7 +10,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app_payload_common import MAX_EMBEDDED_LOGO_BYTES
 from app_payload_provider_avatar import provider_avatar
-from app_payload_logo_acquisition import logo_key
+from app_payload_logo_acquisition import base_brand_name, logo_key
 
 _BRAND_ENTRY_RE = re.compile(r"""['"]([^'"]+)['"]\s*:\s*\{([^}]*)\}""")
 _BRAND_SHORT_IN_ENTRY_RE = re.compile(r"""short\s*:\s*['"]([^'"]+)['"]""")
@@ -145,9 +145,14 @@ def build_brands(
     brands: Dict[str, Dict[str, str]] = {}
     logos = logos or {}
     for provider in sorted({p for p in providers if p}):
-        short = _get_brand_lookup(shortcodes, provider) or _derive_short(provider)
+        base = base_brand_name(provider)
+        short = (
+            _get_brand_lookup(shortcodes, provider)
+            or (base and _get_brand_lookup(shortcodes, base))
+            or _derive_short(base or provider)
+        )
         color = _brand_color(provider)
-        logo = logos.get(logo_key(provider))
+        logo = logos.get(logo_key(provider)) or (base and logos.get(logo_key(base))) or None
         brands[provider] = {
             "short": short,
             "color": color,

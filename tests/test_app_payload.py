@@ -235,6 +235,29 @@ def test_provider_logos_are_embedded_for_known_and_new_providers():
     assert brands == app_payload.build_brands(reversed(providers), {}, logos)
 
 
+def test_build_brands_resolves_host_suffixed_duplicate_providers(tmp_path):
+    from app_payload_brands import load_brand_shortcodes, load_provider_logos
+    from app_payload_logo_acquisition import resolve_provider_logos
+
+    logos = load_provider_logos(app_payload.BASE_DIR / "dashboard")
+    shortcodes = load_brand_shortcodes(app_payload.BASE_DIR / "dashboard")
+    suffixed = [
+        ("LJ Hooker Home Loans", "LJ Hooker Home Loans_public_ljh_cdr_livez_com_au"),
+        ("LJ Hooker Home Loans", "LJ Hooker Home Loans_prd_pm_productdata_au"),
+        ("Mortgage Ezy", "Mortgage Ezy_public_mortgage-ezy_cdr_colcap_com_au"),
+        ("Rate Money", "Rate Money_public_rate-money_cdr_colcap_com_au"),
+        ("Infinity Group", "Infinity Group_public_infinity_cdr_colcap_com_au"),
+    ]
+    flat = [name for pair in suffixed for name in pair]
+    brands = app_payload.build_brands(flat, shortcodes, logos)
+    for base, alt in suffixed:
+        assert brands[base]["logo_source"] == "artwork"
+        assert brands[alt]["logo_source"] == "artwork"
+        assert brands[alt]["logo"] == brands[base]["logo"]
+        assert brands[alt]["short"] == brands[base]["short"]
+    assert resolve_provider_logos([alt for _, alt in suffixed], logos, tmp_path) == {}
+
+
 def test_build_dates_index_sorted_and_bounded():
     index = app_payload.build_dates_index(
         ["2026-06-08", "2026-05-13", "2026-05-12", "bad"],

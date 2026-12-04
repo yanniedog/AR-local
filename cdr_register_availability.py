@@ -14,7 +14,9 @@ def validate_prd_dispositions(payload, status, event, uid_for, *, allow_filtered
                for row in status.get('provider_states', [])):
             raise ValueError('register PRD disposition count is missing')
         return []
-    from cdr_ingest_support import allocate_bank_dir, iter_banking_brands_from_payload, REGISTER_URL_SUMMARY
+    from cdr_ingest_support import (
+        REGISTER_URL_SUMMARY, allocate_bank_dir, brand_sort_key, iter_banking_brands_from_payload,
+    )
     providers = status['provider_states']
     count = status['providers_prd_unavailable']
     if type(count) is not int or count < 0:
@@ -37,8 +39,7 @@ def validate_prd_dispositions(payload, status, event, uid_for, *, allow_filtered
     brands = {uid_for(brand): brand for brand in iter_banking_brands_from_payload(payload, register_version=2)}
     seen_directories, directories = set(), {}
     # Discovery filters before its stable name sort and directory allocation.
-    selected = sorted((brand for uid, brand in brands.items() if uid in observed),
-                      key=lambda brand: (brand['brand_name'] or brand['legal_entity_name'] or '').lower())
+    selected = sorted((brand for uid, brand in brands.items() if uid in observed), key=brand_sort_key)
     for brand in selected:
         directory = allocate_bank_dir(brand['brand_name'], brand['legal_entity_name'],
                                       brand['endpoint_url'], seen_directories)
