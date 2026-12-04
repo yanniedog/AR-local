@@ -18,8 +18,8 @@ from cdr_http_policy import (
 )
 from cdr_ingest_support import (
     DEFAULT_USER_AGENT, PRODUCT_DETAIL_VERSION_ORDER, PRODUCT_INDEX_VERSION_ORDER,
-    REGISTER_URL_SUMMARY, extract_products, has_cdr_errors, pick_text,
-    allocate_bank_dir, iter_banking_brands_from_payload,
+    REGISTER_URL_SUMMARY, allocate_bank_dir, brand_sort_key, extract_products,
+    has_cdr_errors, iter_banking_brands_from_payload, pick_text,
     product_index_request_url,
 )
 
@@ -138,7 +138,7 @@ def current_target_url(request: dict, provider: dict, brands: list[dict]) -> str
     if len(matches) != 1:
         raise ValueError("fresh register provider identity is missing or ambiguous")
     seen = set()
-    for row in sorted(brands, key=lambda value: (value.get("brand_name") or value.get("legal_entity_name") or "").lower()):
+    for row in sorted(brands, key=brand_sort_key):
         directory = allocate_bank_dir(str(row.get("brand_name") or ""), str(row.get("legal_entity_name") or ""),
                                       str(row.get("endpoint_url") or ""), seen)
         if row is matches[0] and directory != provider.get("provider_dir"):

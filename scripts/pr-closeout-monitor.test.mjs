@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commitRuns, config, decodeState, evaluatePr, fetchCommit, isNoise, markOverdue, mentions, mergeState, redChecks, referencedPrs, renderIssue,
+  commitRuns, config, decodeState, evaluatePr, fetchCommit, fetchPr, followUpTargetsForPr, isNoise, markOverdue, mentions, mergeState, redChecks, referencedPrs, renderIssue,
 } from './pr-closeout-monitor.mjs';
 
 const cfg = config({ GITHUB_REPOSITORY: 'owner/repo', GRACE_HOURS: '1', IGNORE_CHECKS: 'gemini-review,bookkeeping-job' });
@@ -358,4 +358,57 @@ test('Sourcery fenced prompts cover nested quotes and preserve independent findi
     full.replace('~~~\n</details>', 'Separate defect.\n~~~\n</details>'),
     full + '\nAdditional concern.',
   ]) assert.deepEqual(evaluate(extra), ['late:7:101', 'review:7:77']);
+});
+
+test('fetchPr returns null for non-PR issueOrPullRequest nodes and loads PullRequest nodes', async () => {
+  const issueResult = await fetchPr(cfg, 1212, () => {}, async () => ({
+    repository: { issueOrPullRequest: { __typename: 'Issue' } },
+  }));
+  assert.equal(issueResult, null);
+
+  const missingResult = await fetchPr(cfg, 999999, () => {}, async () => ({
+    repository: { issueOrPullRequest: null },
+  }));
+  assert.equal(missingResult, null);
+
+  const prResult = await fetchPr(cfg, 7, () => {}, async () => ({
+    repository: {
+      issueOrPullRequest: {
+        __typename: 'PullRequest',
+        ...basePr(),
+        reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+        reviews: { nodes: [], pageInfo: { hasPreviousPage: false, startCursor: null } },
+        comments: { nodes: [], pageInfo: { hasPreviousPage: false, startCursor: null } },
+        timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false, startCursor: null } },
+      },
+    },
+  }));
+  assert.equal(prResult.number, 7);
+});
+
+test('referencedPrs filters cross-repo pull URLs when repoSlug is supplied and followUpTargetsForPr queues resolved follow-ups', () => {
+  assert.deepEqual(
+    [...referencedPrs('Fixes #12 and https://github.com/other/repo/pull/34 and https://github.com/owner/repo/pull/56', 'owner/repo')],
+    [12, 56],
+  );
+  const mergedFollowUp = {
+    number: 1218,
+    merged: true,
+    title: 'Fix late review from #510',
+    body: 'See https://github.com/other/repo/pull/999',
+  };
+  const prior = [
+    { pr: 510, followUp: { by: 1218, state: 'in-progress' } },
+    { pr: 479, followUp: { by: 1218, state: 'in-progress' } },
+    { pr: 471, followUp: { by: 1216, state: 'in-progress' } },
+    { pr: 999, followUp: null },
+  ];
+  assert.deepEqual(
+    followUpTargetsForPr(mergedFollowUp, prior, cfg).sort((a, b) => a - b),
+    [479, 510],
+  );
+  assert.deepEqual(
+    followUpTargetsForPr({ ...mergedFollowUp, merged: false }, prior, { ...cfg, prNumber: null }).sort((a, b) => a - b),
+    [479, 510],
+  );
 });
