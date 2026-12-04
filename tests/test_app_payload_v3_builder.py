@@ -199,6 +199,10 @@ def test_generation_inputs_are_strict_and_manifest_copy_is_not_authoritative():
         GenerationInputs.from_mapping({**metadata, "typo": True})
     with pytest.raises(ValueError, match="observed_at local date"):
         _candidate(products, observed_at="2026-08-15T00:00:00+10:00")
+    # observation_date is a Hobart date: a UTC timestamp is compared in Hobart time.
+    _candidate(products, observed_at="2026-08-14T13:30:00Z")
+    with pytest.raises(ValueError, match="observed_at local date"):
+        _candidate(products, observed_at="2026-08-14T14:30:00Z")
     with pytest.raises(ValueError, match="postdate"):
         _candidate(products, observed_at="2026-08-14T09:59:59+10:00")
     incomplete_counts = dict(metadata["products_discovered_by_provider"])

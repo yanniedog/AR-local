@@ -1,8 +1,11 @@
 name: pr-review-events
 
-# An unprivileged signal only. The trusted workflow_run reporter reads live
-# threads; it never consumes this run's artifacts or executes its PR checkout.
+# Unprivileged PR lifecycle and review signal for both same-repo and fork PRs.
+# The trusted default-branch workflow_run reporter reads live PR state and threads;
+# it never consumes this run's artifacts or executes its PR checkout.
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited, closed]
   pull_request_review:
     types: [submitted, edited, dismissed]
   pull_request_review_comment:

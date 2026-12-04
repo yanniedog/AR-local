@@ -53,6 +53,8 @@ jobs:
       - name: Wait for CodeRabbit quota then re-request review
         env:
           GH_TOKEN: ${{ secrets.BOT_GATE_TOKEN || github.token }}
+          # No checkout: gh pr view/comment need the repository named explicitly.
+          GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PR: ${{ inputs.pr_number }}
           ISSUE_PR: ${{ github.event.issue.number }}

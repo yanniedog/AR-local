@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,6 +93,25 @@ def _write_record(
     with production_lock(records / ".record.lock", "rollback-record-chain"):
         if not mount_preflight(policy, mount_roots, perform_probe=False)["ok"]:
             raise ValueError("backup mount changed before rollback evidence write")
+        # Every record must sit on the verified backup filesystem itself: not on a
+        # filesystem nested over a record directory, and not on the production
+        # filesystem a lexical path falls through to after a detach.
+        backup_device = records.parent.stat().st_dev
+        if records.stat().st_dev != backup_device or evidence_root.stat().st_dev != backup_device:
+            raise ValueError("rollback record directories are not on the verified backup mount")
+
+        def require_on_verified_mount(path: Path, label: str) -> None:
+            if path.stat().st_dev != backup_device:
+                # These bytes are not on the backup mount, so they are not part of its
+                # create-once chain; remove them rather than leave a success-looking file.
+                if os.name == "nt":
+                    # atomic_create_json marks the newly created file read-only.
+                    path.chmod(0o600)
+                path.unlink(missing_ok=True)
+                raise ValueError(f"backup mount changed during rollback {label} write")
+            if not mount_preflight(policy, mount_roots, perform_probe=False)["ok"]:
+                raise ValueError(f"backup mount changed during rollback {label} write")
+
         record_id = (
             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-")
             + uuid.uuid4().hex
@@ -117,6 +137,7 @@ def _write_record(
                 "result": "ROLLED_BACK",
             },
         )
+        require_on_verified_mount(evidence_path, "evidence")
         record: dict[str, object] = {
             "schema_version": 1,
             **policy.plan_identity(),
@@ -143,4 +164,5 @@ def _write_record(
             raise ValueError("backup mount changed before rollback record write")
         record_path = records / f"{record_id}.record.json"
         atomic_create_json(record_path, record)
+        require_on_verified_mount(record_path, "record")
     return record, record_path

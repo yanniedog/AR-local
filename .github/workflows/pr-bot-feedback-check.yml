@@ -1,11 +1,11 @@
 name: pr-bot-feedback-check
 
-# Only trusted default-branch code gets checks:write. PR code and artifacts are
-# never executed here. The required check is published on the current PR head,
-# not on the default-branch SHA used by these event-driven reporter jobs.
+# Trusted default-branch reporter only: runs exclusively on issue_comment,
+# workflow_run, and workflow_dispatch so PR branches cannot modify this
+# workflow definition to gain checks:write or bypass bot-feedback-gate. PR code
+# and artifacts are never executed here. The required check is published on the
+# current PR head, not on the default-branch SHA used by these reporter jobs.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited, closed]
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
@@ -44,9 +44,7 @@ jobs:
   retire-previous-head:
     # Do not put this job in replaceable per-PR concurrency: a later push can
     # otherwise drop the only event naming a force-pushed-away prior SHA.
-    if: >-
-      (github.event_name == 'pull_request_target' && github.event.action == 'synchronize') ||
-      (github.event_name == 'workflow_dispatch' && inputs.retired_head != '')
+    if: github.event_name == 'workflow_dispatch' && inputs.retired_head != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -70,14 +68,18 @@ jobs:
     if: >-
       (github.event_name != 'issue_comment' || github.event.issue.pull_request != null) &&
       (github.event_name != 'workflow_run' ||
-       contains(fromJSON('["pull_request", "pull_request_review", "pull_request_review_comment"]'), github.event.workflow_run.event))
+       contains(fromJSON('["pull_request", "pull_request_review", "pull_request_review_comment"]'), github.event.workflow_run.event)) &&
+      (github.event_name != 'workflow_run' ||
+       github.event.workflow_run.name != 'pr-review-events' ||
+       (github.event.workflow_run.conclusion != 'action_required' &&
+        github.event.workflow_run.conclusion != 'skipped'))
     # Discovery only reads current state. Coalesce repeated lifecycle events for
-    # one source run, or direct events for one PR, before allocating a runner.
+    # one source run, or issue_comment/dispatch events for one PR, before allocating a runner.
     # Prior-head retirement remains an independent, non-cancellable job.
     # An explicit merged recovery must not be replaced by an automatic closed-PR
     # event, which cannot recreate that request. Its discovery is unique per attempt.
     concurrency:
-      group: required-pr-gate-discover-${{ github.event_name == 'workflow_dispatch' && inputs.merged_revalidation && format('merged-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'workflow_run' && format('run-{0}', github.event.workflow_run.id) || format('pr-{0}', github.event.pull_request.number || github.event.issue.number || inputs.pr_number) }}
+      group: required-pr-gate-discover-${{ github.event_name == 'workflow_dispatch' && inputs.merged_revalidation && format('merged-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'workflow_run' && format('run-{0}', github.event.workflow_run.id) || format('pr-{0}', github.event.issue.number || inputs.pr_number) }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
