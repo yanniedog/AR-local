@@ -48,6 +48,30 @@ def _fact_terms(items: Any) -> List[str]:
             out.append(condition)
     return out
 
+def _standardized_terms(standardized: Any) -> List[str]:
+    if not isinstance(standardized, dict):
+        return []
+    out: List[str] = []
+    access = standardized.get("access")
+    if isinstance(access, dict):
+        for cat in access.get("categories") or ():
+            if isinstance(cat, str) and cat.strip():
+                out.append(cat.strip())
+    for fact in standardized.get("facts") or ():
+        if not isinstance(fact, dict):
+            continue
+        label = fact.get("label")
+        if isinstance(label, str) and label.strip() and not label.lower().startswith(("http://", "https://")):
+            out.append(label.strip())
+        for enum_val in fact.get("enumValues") or ():
+            if isinstance(enum_val, str) and enum_val.strip():
+                out.append(enum_val.strip().replace("_", " "))
+        for term in fact.get("searchTerms") or ():
+            if isinstance(term, str) and term.strip() and not term.lower().startswith(("http://", "https://")):
+                out.append(term.strip())
+    return out
+
+
 def build_search_index(core_rows, details_map, *, run_date: str, schema_version: int = 1):
     meta: Dict[str, Dict[str, str]] = {}
     for row in core_rows:
@@ -66,6 +90,7 @@ def build_search_index(core_rows, details_map, *, run_date: str, schema_version:
             for field in ("fees", "features", "eligibility", "constraints"):
                 chunks.extend(_items(detail.get(field)))
             chunks.extend(_fact_terms(detail.get("facts")))
+            chunks.extend(_standardized_terms(detail.get("standardized")))
         chunks.append(key)
         products[key] = _norm(" ".join(chunks))
     return {"schema_version": schema_version, "run_date": run_date, "products": products}

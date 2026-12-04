@@ -50,6 +50,7 @@ from app_payload_common import (
     _load_json,
 )
 from app_payload_details import build_details
+from app_payload_detail_standardize import apply_detail_standardization
 from app_payload_publish import publish_payload
 
 def _find_banks_json(exports_dir: Path, run_date: str) -> Path:
@@ -448,6 +449,9 @@ def _compute_payload(
             "ribbon": aggregate_ribbon(section_rows, section),
         }
 
+    details_products = build_details(products)
+    apply_detail_standardization(products, details_products, sections)
+
     if archive_snapshot:
         # Retention is bound only to this verified source, including unselected
         # partial generations. Do not consult mutable RBA/logo inputs, fetch the
@@ -455,8 +459,8 @@ def _compute_payload(
         return {
             "core": {"schema_version": SCHEMA_VERSION, "run_date": run_date,
                      "sections": sections, "coverage": coverage},
-            "details": {"schema_version": SCHEMA_VERSION, "run_date": run_date,
-                        "products": build_details(products)},
+            "details": {"schema_version": SCHEMA_VERSION, "detail_schema_version": 2,
+                        "run_date": run_date, "products": details_products},
             "run_date": run_date,
             "counts": latest.get("banks_counts") or banks.get("counts") or {},
             "search_index": None, "history_banks": None, "bank_history": None,
@@ -501,8 +505,9 @@ def _compute_payload(
     }
     details = {
         "schema_version": SCHEMA_VERSION,
+        "detail_schema_version": 2,
         "run_date": run_date,
-        "products": build_details(products),
+        "products": details_products,
     }
 
     search_index = None
