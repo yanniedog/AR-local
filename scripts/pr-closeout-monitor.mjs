@@ -382,10 +382,26 @@ export function mergeState(prior, fresh, checkedPrs) {
   return [...keep, ...fresh].sort((a, b) => b.pr - a.pr || String(a.at).localeCompare(String(b.at)));
 }
 
-export function referencedPrs(text) {
+export function referencedPrs(text, repoSlug = null) {
   const out = new Set();
-  for (const m of String(text || '').matchAll(/(?:^|[^\w/&])#(\d+)\b|\/pull\/(\d+)\b/g)) out.add(Number(m[1] || m[2]));
+  const s = String(text || '');
+  for (const m of s.matchAll(/(?:^|[^\w/&])#(\d+)\b/g)) out.add(Number(m[1]));
+  for (const m of s.matchAll(/(?:https?:\/\/github\.com\/([^/\s]+\/[^/\s]+))?\/pull\/(\d+)\b/gi)) {
+    if (m[1] && repoSlug && m[1].toLowerCase() !== repoSlug.toLowerCase()) continue;
+    out.add(Number(m[2]));
+  }
   return out;
+}
+
+export function followUpTargetsForPr(pr, prior, cfg) {
+  const repoSlug = cfg?.owner && cfg?.repo ? `${cfg.owner}/${cfg.repo}` : null;
+  const refs = referencedPrs(`${pr.title || ''}\n${pr.body || ''}`, repoSlug);
+  const out = new Set(pr.number === cfg?.prNumber ? refs : []);
+  for (const item of prior || []) {
+    if (item.followUp?.by === pr.number || (pr.merged && refs.has(item.pr))) out.add(item.pr);
+  }
+  out.delete(pr.number);
+  return [...out];
 }
 
 // ---------- GitHub I/O ----------
@@ -411,14 +427,14 @@ async function graphql(query, variables) {
 }
 
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
- repository(owner:$owner,name:$name){pullRequest(number:$n){
+ repository(owner:$owner,name:$name){issueOrPullRequest(number:$n){__typename ... on PullRequest{
  number title body url state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
  reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:100){pageInfo{hasNextPage}
   nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId submittedAt}}}}}
  reviews(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
  comments(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
  timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){pageInfo{hasPreviousPage startCursor} nodes{... on CrossReferencedEvent{source{
-  ... on PullRequest{number url title state merged mergedAt body baseRefName repository{nameWithOwner defaultBranchRef{name}}}}}}}}}}`;
+  ... on PullRequest{number url title state merged mergedAt body baseRefName repository{nameWithOwner defaultBranchRef{name}}}}}}}}}}}`;
 
 // Older pages of the PR-level connections (each fetched only when a PR has over 100 entries).
 const PAGE_FIELDS = {
@@ -438,12 +454,12 @@ const COMMIT_QUERY = `query($owner:String!,$name:String!,$oid:GitObjectID!,$afte
 const RUNS_QUERY = `query($id:ID!,$after:String!){rateLimit{remaining} node(id:$id){... on CheckSuite{id commit{oid}
  checkRuns(first:100,after:$after,filterBy:{checkType:ALL}){${CHECK_RUN_FIELDS}}}}}`;
 
-async function fetchPr(cfg, n, warn) {
+export async function fetchPr(cfg, n, warn, query = graphql) {
   let pr = null, after = null;
   do {
-    const data = await graphql(PR_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
-    const page = data.repository.pullRequest;
-    if (!page) return null;
+    const data = await query(PR_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
+    const page = data.repository?.issueOrPullRequest;
+    if (!page || page.__typename !== 'PullRequest') return null;
     if (!pr) pr = page;
     else pr.reviewThreads.nodes.push(...page.reviewThreads.nodes);
     after = page.reviewThreads.pageInfo.hasNextPage ? page.reviewThreads.pageInfo.endCursor : null;
@@ -452,7 +468,7 @@ async function fetchPr(cfg, n, warn) {
   for (const conn of Object.keys(PAGE_FIELDS)) {
     let info = pr[conn].pageInfo;
     for (let guard = 0; info.hasPreviousPage && guard < 20; guard += 1) {
-      const page = (await graphql(pageQuery(conn), { owner: cfg.owner, name: cfg.repo, n, before: info.startCursor })).repository.pullRequest[conn];
+      const page = (await query(pageQuery(conn), { owner: cfg.owner, name: cfg.repo, n, before: info.startCursor })).repository.pullRequest[conn];
       pr[conn].nodes.unshift(...page.nodes);
       info = page.pageInfo;
     }
@@ -548,9 +564,8 @@ async function main() {
     try {
       const pr = await fetchPr(cfg, n, warn);
       if (!pr || pr.state === 'OPEN') { checked.add(n); continue; }
-      // A single closed PR also re-checks the PRs it references (it may be their follow-up).
-      if (n === cfg.prNumber) {
-        for (const ref of referencedPrs(`${pr.title}\n${pr.body || ''}`)) if (!seen.has(ref)) { seen.add(ref); queue.push(ref); }
+      for (const ref of followUpTargetsForPr(pr, prior, cfg)) {
+        if (!seen.has(ref)) { seen.add(ref); queue.push(ref); }
       }
       const priorRed = prior.some((i) => i.pr === n && i.kind === 'red');
       // A PR carried over from an interrupted run keeps the full check audit it was queued for.

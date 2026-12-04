@@ -282,7 +282,7 @@ jobs:
           QS="$CTL/day-archive-$RUN.sh"
           cat > "$QS" <<'QUEUED'
           set -euo pipefail
-          MODE="$1"; MAX="$2"; RUN="$3"; WD="$4"; shift 4
+          MODE="$1"; MAX="$2"; INNER_BUDGET="$3"; RUN="$4"; WD="$5"; shift 5
           SVC=ar-local-day-archive.service
           U="$(systemctl show -p User --value "$SVC")"; G="$(systemctl show -p Group --value "$SVC")"
           test -n "$U" || { echo "day-archive service user unknown"; exit 1; }
@@ -365,17 +365,46 @@ jobs:
           status
           rc=0
           case "$MODE" in
-            backfill) archive_unit 19800 --backfill --max-days "$MAX" || rc=$? ;;
-            dates) for d in "$@"; do archive_unit 7200 --date "$d" || { rc=$?; echo "day $d failed (rc=$rc)"; }; done ;;
+            backfill) archive_unit "$INNER_BUDGET" --backfill --max-days "$MAX" || rc=$? ;;
+            dates)
+              d_budget=$(( INNER_BUDGET < 7200 ? INNER_BUDGET : 7200 ))
+              for d in "$@"; do archive_unit "$d_budget" --date "$d" || { rc=$?; echo "day $d failed (rc=$rc)"; }; done
+              ;;
           esac
           [ "$MODE" = "status" ] || status
           exit "$rc"
           QUEUED
           chmod 0500 "$QS"
+          read -r MAX_RUNTIME WAIT_TIMEOUT < <(python3 - "$MODE" <<'PY'
+          import sys
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+
+          mode = sys.argv[1]
+          cap = 600 if mode == "status" else 20400
+          min_rt = 400 if mode == "status" else 1200
+          guard = 120
+          now = datetime.now(ZoneInfo("Australia/Hobart"))
+          start = now.replace(hour=0, minute=30, second=0, microsecond=0)
+          end = now.replace(hour=2, minute=0, second=0, microsecond=0)
+          if start <= now < end:
+              raise SystemExit("inside protected ingest window (00:30-02:00 Australia/Hobart); skipping queue submit")
+          if now >= start:
+              start += timedelta(days=1)
+          remaining = int((start - now).total_seconds())
+          if remaining - guard < min_rt + 60:
+              raise SystemExit(f"insufficient time before 00:30 Australia/Hobart ({remaining}s remaining)")
+          wait_timeout = min(1800, max(60, remaining - guard - max(min_rt, (remaining - guard) // 2)))
+          max_runtime = min(cap, remaining - guard - wait_timeout)
+          print(max_runtime, wait_timeout)
+          PY
+          )
+          INNER_BUDGET=$(( MAX_RUNTIME > 600 ? MAX_RUNTIME - 600 : MAX_RUNTIME ))
+          echo "queue budget: mode=$MODE max_runtime=${MAX_RUNTIME}s inner_budget=${INNER_BUDGET}s wait_timeout=${WAIT_TIMEOUT}s"
           set +e
           /usr/local/bin/pi-shared-task --project ar-local --resource ar-local \
-            --cpu-slots 2 --max-runtime 20400 --wait-timeout 1800 -- \
-            /bin/bash "$QS" "$MODE" "$MAX" "$RUN" "$WD" "$@"
+            --cpu-slots 2 --max-runtime "$MAX_RUNTIME" --wait-timeout "$WAIT_TIMEOUT" -- \
+            /bin/bash "$QS" "$MODE" "$MAX" "$INNER_BUDGET" "$RUN" "$WD" "$@"
           RC=$?
           set -e
           rm -f "$QS"
