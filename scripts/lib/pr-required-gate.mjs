@@ -19,7 +19,8 @@ function validateRepository(repository) {
 export function discoverGatePrs(event, eventName, repository, api = githubApi) {
   validateRepository(repository);
   if (eventName === 'workflow_dispatch') return [validPrNumber(event.inputs?.pr_number)];
-  if (eventName === 'pull_request_target') return [validPrNumber(event.pull_request?.number)];
+  if (eventName === 'pull_request' || eventName === 'pull_request_review' ||
+      eventName === 'pull_request_review_comment') return [validPrNumber(event.pull_request?.number)];
   if (eventName === 'issue_comment') return event.issue?.pull_request ? [validPrNumber(event.issue.number)] : [];
   if (eventName !== 'workflow_run') throw new Error('Unsupported gate event');
   const run = event.workflow_run;
@@ -92,7 +93,7 @@ export function retirePriorEventGate(event, eventName, {
 } = {}) {
   validateRepository(repository);
   const manual = eventName === 'workflow_dispatch';
-  if (manual ? !event.inputs?.retired_head : eventName !== 'pull_request_target' || event.action !== 'synchronize') {
+  if (manual ? !event.inputs?.retired_head : eventName !== 'pull_request' || event.action !== 'synchronize') {
     return { skipped: true };
   }
   const prNumber = validPrNumber(manual ? event.inputs.pr_number : event.pull_request?.number);

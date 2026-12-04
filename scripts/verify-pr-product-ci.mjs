@@ -81,6 +81,7 @@ assert.equal(pathMatches('fileXpy', 'file.py'), false, 'literal dots are escaped
 // workflow must update the required policy instead of silently making it advisory.
 const advisoryWorkflowPaths = new Set([
   '.github/workflows/gemini-review.yml',
+  '.github/workflows/pr-bot-feedback-check.yml',
   '.github/workflows/pr-bot-presence-gate.yml',
   '.github/workflows/pr-bot-spreadsheet.yml',
   '.github/workflows/pr-closeout-monitor.yml',

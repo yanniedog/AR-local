@@ -20,6 +20,7 @@ for (const ref of ['refs/heads/feature', 'refs/tags/main', undefined, '']) {
   assert.throws(() => mergedDispatch(event, 'workflow_dispatch', repository, 42, ref), /default-branch workflow/,
     'caller-selected workflow refs can never write a merged pass');
 }
+assert.equal(mergedDispatch(event, 'pull_request', repository, 42), null);
 assert.equal(mergedDispatch(event, 'pull_request_target', repository, 42), null);
 assert.equal(mergedDispatch({ inputs: { pr_number: '42' } }, 'workflow_dispatch', repository, 42), null);
 for (const inputs of [{ expected_head: 'bad' }, { expected_merge: head.slice(1) }, { pr_number: '43' },

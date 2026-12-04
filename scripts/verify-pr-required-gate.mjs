@@ -16,7 +16,10 @@ for (const value of [0, -1, 1.5, '01', '1; echo unsafe', Number.MAX_SAFE_INTEGER
   assert.throws(() => validPrNumber(value), /Invalid/);
 }
 assert.deepEqual(discoverGatePrs({ inputs: { pr_number: '42' } }, 'workflow_dispatch', repository), [42]);
-assert.deepEqual(discoverGatePrs({ pull_request: pr }, 'pull_request_target', repository), [42]);
+for (const eventName of ['pull_request', 'pull_request_review', 'pull_request_review_comment']) {
+  assert.deepEqual(discoverGatePrs({ pull_request: pr }, eventName, repository), [42]);
+}
+assert.throws(() => discoverGatePrs({ pull_request: pr }, 'pull_request_target', repository), /Unsupported/);
 assert.deepEqual(discoverGatePrs({ issue: { number: 42, pull_request: {} } }, 'issue_comment', repository), [42]);
 assert.deepEqual(discoverGatePrs({ issue: { number: 42 } }, 'issue_comment', repository), []);
 assert.throws(() => discoverGatePrs({}, 'untrusted', repository), /Unsupported/);
@@ -150,7 +153,7 @@ assert.equal(publishFixture({ existingChecks: [{ ...owned, id: -1 }] }).writes.a
 
 const movedPr = { ...pr, head: { ...pr.head, sha: baseSha } };
 const synchronize = { action: 'synchronize', before: headSha, repository: { full_name: repository }, pull_request: movedPr };
-function retireFixture({ event = synchronize, current = movedPr, eventName = 'pull_request_target', checks = history } = {}) {
+function retireFixture({ event = synchronize, current = movedPr, eventName = 'pull_request', checks = history } = {}) {
   const calls = [], writes = [];
   const result = retirePriorEventGate(event, eventName, { repository,
     api: (endpoint) => {
@@ -171,6 +174,7 @@ assert.equal(retireFixture({ current: pr }).writes.length, 0, 'delayed old event
 assert.equal(retireFixture({ current: { ...movedPr, state: 'closed' } }).writes.length, 4,
   'synchronize cleanup still retires old-head checks after a later close event');
 assert.equal(retireFixture({ eventName: 'workflow_dispatch' }).calls.length, 0);
+assert.equal(retireFixture({ eventName: 'pull_request_target' }).calls.length, 0);
 assert.equal(retireFixture({ event: { ...synchronize, action: 'closed' } }).calls.length, 0);
 const manualRetirement = { repository: { full_name: repository }, inputs: { pr_number: '42', retired_head: headSha } };
 const manualCleanup = retireFixture({ event: manualRetirement, eventName: 'workflow_dispatch' });
@@ -197,15 +201,23 @@ assert.equal(retireFixture({ event: secondEvent, current: newestPr, checks: seco
 assert.equal(retireFixture({ current: newestPr }).writes.length, 4);
 
 const workflow = fs.readFileSync(new URL('../.github/workflows/pr-bot-feedback-check.yml', import.meta.url), 'utf8');
-assert.match(workflow, /\n  pull_request_target:/);
-assert.doesNotMatch(workflow, /\n  pull_request:|\n  pull_request_review(?:_comment)?:/);
+assert.doesNotMatch(workflow, /\bpull_request_target\b/, 'pull_request_target is disallowed by GitHub Actions policy');
+assert.match(workflow, /\n  pull_request:/);
+assert.match(workflow, /\n  pull_request_review:/);
+assert.match(workflow, /\n  pull_request_review_comment:/);
 assert.match(workflow, /types: \[requested, in_progress, completed\]/, 'reruns refresh the gate');
 assert.doesNotMatch(workflow.split('\njobs:')[0], /^concurrency:/m,
   'workflow cancellation would discard independent prior-head retirement');
 const discoveryJob = workflow.split('\n  discover:')[1]?.split('\n  evaluate-gates:')[0];
 assert.match(discoveryJob, /github\.event_name != 'issue_comment' \|\| github\.event\.issue\.pull_request != null/);
+assert.match(discoveryJob, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+  'direct PR events run only for same-repo PRs where GITHUB_TOKEN has checks: write');
 assert.match(discoveryJob, /github\.event_name != 'workflow_run' \|\|\s+contains\(fromJSON\('([^']+)'\), github\.event\.workflow_run\.event\)/,
   'skip irrelevant source events before allocating discovery runners');
+assert.match(discoveryJob, /github\.event\.workflow_run\.name != 'pr-review-events'/,
+  'skip same-repo and action_required pr-review-events workflow_run cascades');
+assert.match(discoveryJob, /github\.event\.workflow_run\.conclusion != 'action_required'/,
+  'do not rely on unapproved actor workflow_run events');
 const discoveryEvents = discoveryJob.match(/contains\(fromJSON\('([^']+)'\), github\.event\.workflow_run\.event\)/)[1];
 assert.deepEqual(JSON.parse(discoveryEvents), ['pull_request', 'pull_request_review', 'pull_request_review_comment'],
   'all review bridge sources and product PR runs refresh gates; main push/manual product runs do not');
@@ -241,7 +253,7 @@ for (const ref of refs) {
 assert.doesNotMatch(workflow.split('\njobs:')[0], /checks: write/);
 assert.match(workflow, /\n  evaluate-gates:[\s\S]*checks: write/);
 const retirementJob = workflow.split('\n  retire-previous-head:')[1]?.split('\n  discover:')[0];
-assert.match(retirementJob, /github\.event_name == 'pull_request_target' && github\.event\.action == 'synchronize'/);
+assert.match(retirementJob, /github\.event_name == 'pull_request' && github\.event\.action == 'synchronize' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
 assert.match(retirementJob, /github\.event_name == 'workflow_dispatch' && inputs\.retired_head != ''/);
 assert.match(workflow, /retired_head:[\s\S]*required: false/);
 assert.doesNotMatch(retirementJob, /\n\s+concurrency:|\n\s+needs:/,
@@ -251,5 +263,9 @@ assert.doesNotMatch(workflow, /download-artifact|refs\/pull\//);
 const bridge = fs.readFileSync(new URL('../.github/workflows/pr-review-events.yml', import.meta.url), 'utf8');
 assert.match(bridge, /pull_request_review:/);
 assert.match(bridge, /pull_request_review_comment:/);
+assert.match(bridge, /github\.event\.pull_request\.head\.repo\.full_name != github\.repository/);
 assert.doesNotMatch(bridge, /uses:\s*actions\/checkout|checks: write|GH_TOKEN|secrets\./);
+const closeoutMonitor = fs.readFileSync(new URL('../.github/workflows/pr-closeout-monitor.yml', import.meta.url), 'utf8');
+assert.doesNotMatch(closeoutMonitor, /\bpull_request_target\b/);
+assert.match(closeoutMonitor, /\n  push:\n\s+branches: \[main\]/);
 console.log('Required-gate reporter regression tests passed');

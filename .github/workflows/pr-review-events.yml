@@ -1,7 +1,8 @@
 name: pr-review-events
 
-# An unprivileged signal only. The trusted workflow_run reporter reads live
-# threads; it never consumes this run's artifacts or executes its PR checkout.
+# An unprivileged signal only for fork PRs (same-repo PRs refresh directly in
+# pr-bot-feedback-check). The trusted workflow_run reporter reads live threads;
+# it never consumes this run's artifacts or executes its PR checkout.
 on:
   pull_request_review:
     types: [submitted, edited, dismissed]
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   review-event:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
