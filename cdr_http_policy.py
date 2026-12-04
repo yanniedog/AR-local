@@ -23,6 +23,8 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 
+from cdr_tls_context import verified_cdr_tls_context
+
 
 @dataclass(frozen=True)
 class HttpPolicy:
@@ -40,6 +42,7 @@ class HttpPolicy:
 
 
 DEFAULT_HTTP_POLICY = HttpPolicy()
+DNS_TEMPORARY_FAILURE = "dns_temporary_failure"
 
 
 class HttpPolicyError(RuntimeError):
@@ -238,7 +241,13 @@ def resolve_public_https_url(
     try:
         answers = resolver(canonical.host, canonical.port, 0, socket.SOCK_STREAM)
     except (OSError, UnicodeError) as error:
-        raise HttpPolicyError("dns_resolution_failed", "Public DNS resolution failed", status=599) from error
+        code, message = "dns_resolution_failed", "Public DNS resolution failed"
+        if isinstance(error, socket.gaierror):
+            if error.errno == socket.EAI_AGAIN:
+                code, message = DNS_TEMPORARY_FAILURE, "Public DNS resolution temporarily failed"
+            elif error.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)):
+                code, message = "dns_name_unavailable", "Public DNS did not resolve the hostname to an address"
+        raise HttpPolicyError(code, message, status=599) from error
     addresses: set[str] = set()
     for answer in answers:
         try:
@@ -458,7 +467,7 @@ def _exchange_once(
     timeout: float,
     policy: HttpPolicy,
 ) -> WireResponse:
-    connection = _PinnedHTTPSConnection(target, timeout=timeout, context=ssl.create_default_context())
+    connection = _PinnedHTTPSConnection(target, timeout=timeout, context=verified_cdr_tls_context(target.host))
     timeout_guard = threading.Timer(timeout, connection.close)
     timeout_guard.daemon = True
     timeout_guard.start()
@@ -583,6 +592,9 @@ def request_https(
             response = exchange(target, safe_headers, request_timeout, policy)
         except HttpPolicyError:
             raise
+        except ssl.SSLCertVerificationError as error:
+            raise HttpPolicyError("tls_certificate_verification_failed",
+                                  "Provider TLS certificate could not be verified", status=599) from error
         except (OSError, TimeoutError, ssl.SSLError, http.client.HTTPException) as error:
             raise HttpPolicyError("transport_error", "HTTPS transport failed", status=599) from error
         response_headers = {str(name).lower(): str(value) for name, value in response.headers.items()}

@@ -7,7 +7,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pi_ci_release as release
-from pi_ci_activate import PRODUCTION, STATE, RUNTIME, PROFILE_UNITS, check_profile, properties
+from pi_ci_activate import (PRODUCTION, STATE, RUNTIME, PROFILE_UNITS, MANAGER_WATCHDOGS_OFF,
+                            check_profile, properties, require_manager_watchdogs_off)
 
 
 def snapshot():
@@ -49,9 +50,12 @@ def snapshot():
     guard()
     code = {name: row['sha256'] for name, row in descriptor['files'].items() if not name.startswith('.git/')}
     canonical = json.dumps(code, sort_keys=True, separators=(',', ':')).encode()
+    watchdogs = require_manager_watchdogs_off()
+    guard()
     return dict(schema='ar-local-ci-snapshot-v1', result='OBSERVED', commit=current['commit'],
                 source_files_sha256=hashlib.sha256(canonical).hexdigest(), immutable_source_verified=True,
-                effective_profile_verified=True, units=units, acceptance=current.get('acceptance', 'NOT_ASSESSED'),
+                effective_profile_verified=True, units=units, manager_watchdogs=watchdogs,
+                acceptance=current.get('acceptance', 'NOT_ASSESSED'),
                 last_plan=current.get('plan'), public_payload='SEPARATE_HTTP_VERIFICATION_REQUIRED')
 
 
@@ -61,6 +65,7 @@ def check_snapshot(value, expected_commit):
             or value.get('result') != 'OBSERVED' or value.get('commit') != expected_commit
             or value.get('immutable_source_verified') is not True
             or value.get('effective_profile_verified') is not True
+            or value.get('manager_watchdogs') != MANAGER_WATCHDOGS_OFF
             or not release.HEX.fullmatch(str(value.get('source_files_sha256', '')))
             or set(value.get('units', {})) != set(PROFILE_UNITS)):
         raise ValueError('restricted deployment snapshot is incomplete or differs from expected commit')

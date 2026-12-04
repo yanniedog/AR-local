@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import socket
+import ssl
 import time
 
 import pytest
@@ -19,6 +20,7 @@ from cdr_http_policy import (
     request_https,
     resolve_public_https_url,
 )
+from cdr_tls_context import verified_cdr_tls_context
 
 
 def resolver_for(*addresses: str):
@@ -47,6 +49,30 @@ def response(status=200, *, headers=None, body=b"{}", peer_ip="8.8.8.8"):
         wire_sha256=hashlib.sha256(body).hexdigest(),
         peer_ip=peer_ip,
     )
+
+
+@pytest.mark.parametrize("host,bank_australia", [
+    ("public.cdr.bankaust.com.au", True),
+    ("other.cdr.bankaust.com.au", False),
+    ("public.cdr.bankaust.com.au.example", False),
+])
+def test_certificate_chain_material_is_exact_host_only_and_cannot_anchor(monkeypatch, host, bank_australia):
+    default = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    default.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    flags = default.verify_flags
+    monkeypatch.setattr(ssl, "create_default_context", lambda: default)
+
+    context = verified_cdr_tls_context(host)
+
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    fingerprints = {hashlib.sha256(der).hexdigest() for der in context.get_ca_certs(binary_form=True)}
+    if bank_australia:
+        assert context.verify_flags == flags & ~ssl.VERIFY_X509_PARTIAL_CHAIN
+        assert fingerprints == {"c6270a150691fbe190d831f5139bdfeecf7b298b4fa0ca17306a69d7e91e7ba2"}
+    else:
+        assert context.verify_flags == flags
+        assert fingerprints == set()
 
 
 @pytest.mark.parametrize(
@@ -281,9 +307,38 @@ def test_dns_resolution_is_bounded_by_the_request_deadline():
     assert time.monotonic() - started < 0.25
 
 
+@pytest.mark.parametrize("resolver_error, code", [
+    (socket.gaierror(socket.EAI_AGAIN, "native resolver message"), "dns_temporary_failure"),
+    (socket.gaierror(socket.EAI_NONAME, "native resolver message"), "dns_name_unavailable"),
+    (socket.gaierror(getattr(socket, "EAI_NODATA", socket.EAI_NONAME), "native resolver message"),
+     "dns_name_unavailable"),
+    (OSError("native resolver message"), "dns_resolution_failed"),
+])
+def test_dns_records_a_stable_reason_before_connecting(resolver_error, code):
+    def fail_resolution(*_args):
+        raise resolver_error
+
+    with pytest.raises(HttpPolicyError) as caught:
+        request_https(
+            "https://holder.example/products", {}, timeout=5, resolver=fail_resolution,
+            exchange=lambda *_args: pytest.fail("failed DNS must block the exchange"),
+        )
+    assert (caught.value.status, caught.value.code) == (599, code)
+    assert "native resolver message" not in caught.value.public_message
+
+
+def test_certificate_verification_failure_keeps_fail_closed_transport_status():
+    def untrusted_certificate(*_args):
+        raise ssl.SSLCertVerificationError(1, "unable to get local issuer certificate")
+
+    with pytest.raises(HttpPolicyError) as caught:
+        request_https("https://holder.example/products", {}, timeout=5,
+                      resolver=resolver_for("8.8.8.8"), exchange=untrusted_certificate)
+    assert (caught.value.status, caught.value.code) == (599, "tls_certificate_verification_failed")
+
+
 def test_multicast_dns_answers_are_rejected():
-    import pytest
-    from cdr_http_policy import HttpPolicyError, _public_address
+    from cdr_http_policy import _public_address
 
     for value in ("224.0.0.1", "ff0e::1"):
         with pytest.raises(HttpPolicyError):

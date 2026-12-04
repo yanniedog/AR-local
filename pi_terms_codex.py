@@ -16,10 +16,11 @@ from pathlib import Path
 
 from ar_local_backup_policy import fsync_directory
 from cdr_terms.identity import canonical_json, timestamp
+from cdr_terms.worker_input import MAX_INPUT_BYTES
 from pi_terms_process import LogLimitError, UnsupportedPlatformError, run_bounded
 from pi_terms_source_spans import prompt_source
 
-MAX_INPUT_BYTES = 600_000
+
 MAX_RESULT_BYTES = 4 * 1024**2
 MAX_LOG_BYTES = 8 * 1024**2
 MAX_RECEIPT_BYTES = 16 * 1024

@@ -305,6 +305,9 @@ def same_day_selection_reason(state: Path, current: Mapping, incoming: Mapping,
         if int(new_coverage.get("products_discovered") or 0) < int(old_coverage.get("products_discovered") or 0):
             return "product_coverage_regressed"
         improved = int(new_coverage.get("products_discovered") or 0) > int(old_coverage.get("products_discovered") or 0)
+    if (reused and "final_gap_pass" in reused and not improved
+            and new_coverage["failure_records"] >= old_coverage["failure_records"]):
+        return "final_gap_pass_did_not_improve_coverage"
     if not improved and not withdrawals:
         if int(new_coverage.get("failure_records") or 0) > int(old_coverage.get("failure_records") or 0):
             return "unresolved_failures_increased_without_coverage_gain"

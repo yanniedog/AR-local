@@ -1,0 +1,11 @@
+{
+  "sha256": "afa26df56597febc70dca00f1717c1548f2a0a5037a633c158b1ae8d66c4ae8a",
+  "finalUrl": "https://www.bankofchina.com/au/en/bocinfo/bi5/index.html",
+  "contentType": [
+    "text/html"
+  ],
+  "observedAt": "2026-12-02T23:36:05.778622Z",
+  "sourceUrl": "https://www.bankofchina.com/au/en/bocinfo/bi5/index.html",
+  "status": 200,
+  "bytes": 23375
+}

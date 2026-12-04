@@ -19,10 +19,14 @@ from cdr_compatibility import (
     HolderVersionCache, ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
     compact_failure_evidence,
 )
+from cdr_partial_index import provider_index_diagnostics as _provider_index_diagnostics
 from cdr_ingest_resume import existing_product_leaves, usable_cached_detail
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError, sanitize_url
+from cdr_ingest_index_scope import IndexConflictScope
 from cdr_ingest_support import (
     DATASET_TO_FOLDER,
+    PRODUCT_DETAIL_VERSION_ORDER,
+    PRODUCT_INDEX_VERSION_ORDER,
     FetchResult,
     RegisterSnapshot,
     allocate_bank_dir,
@@ -42,18 +46,15 @@ from cdr_ingest_support import (
     sanitize_path_component,
     summarize_failures,
 )
+from cdr_product_classification import OUT_OF_SCOPE_CATEGORIES, extract_cdr_product_category
 from cdr_raw_attempt_journal import RawAttemptJournal, new_session_id
 
 # ─── Per-holder version cache ─────────────────────────────────────────────────
 
-PRODUCT_INDEX_VERSION_ORDER = [6, 5, 4, 3, 2, 1]
-PRODUCT_DETAIL_VERSION_ORDER = [7, 6, 5, 4, 3, 2, 1]
-
-
 def _index_version_list(preferred: Optional[int]) -> List[int]:
     """Try a holder's known-good x-v first; fetch_cdr_json still falls back through
-    the rest of CDR_VERSION_ORDER if it stops working, so this is a hint not a
-    lock-in. None means "negotiate from the top" (version not yet known)."""
+    the index negotiation order when needed. Start at the binding index version
+    if the holder's preferred version is unknown."""
     if preferred is None:
         return list(PRODUCT_INDEX_VERSION_ORDER)
     return [preferred, *(version for version in PRODUCT_INDEX_VERSION_ORDER if version != preferred)]
@@ -253,7 +254,7 @@ def classify_product_for_ingest(
     ds = infer_cdr_dataset(product, allow_name_fallback=True)
     if ds in DATASET_TO_FOLDER:
         return ds, None
-    if not fetch_unknown_detail:
+    if not fetch_unknown_detail or extract_cdr_product_category(product) in OUT_OF_SCOPE_CATEGORIES:
         return None, None
 
     pid = pick_text(product, ["productId", "id"])
@@ -313,6 +314,8 @@ def ingest_brand(
     failure_lock: Optional[threading.Lock] = None,
     attempt_journal: Optional[RawAttemptJournal] = None,
     deadline: Optional[float] = None,
+    allowed_product_ids: Optional[Set[str]] = None,
+    excluded_product_ids: Optional[Set[str]] = None,
 ) -> None:
     """Ingest one banking holder.
 
@@ -361,6 +364,7 @@ def ingest_brand(
     preferred_version: Optional[int] = None
     detail_version_cache = HolderVersionCache(PRODUCT_DETAIL_VERSION_ORDER)
     index_tracker = ProductIndexTracker()
+    conflict_scope = IndexConflictScope() if attempt_journal is not None else None
     last_meta: Dict[str, Any] = {}
     accounting_error: Optional[str] = None
     partial_index_hashes: set[str] = set()
@@ -476,6 +480,8 @@ def ingest_brand(
             if not pid:
                 continue
             identity_state = index_tracker.observe(pid, product)
+            if conflict_scope is not None:
+                conflict_scope.observe(pid, identity_state, product, res.body_sha256)
             if identity_state != "new":
                 if identity_state == "conflicting":
                     append_failure(date_root, {
@@ -483,6 +489,9 @@ def ingest_brand(
                         "status": "conflicting_product_identity", "product_id": pid,
                         "failure_category": "invalid_response", "retryable": False,
                     }, lock=failure_lock)
+                continue
+            if ((allowed_product_ids is not None and pid not in allowed_product_ids)
+                    or (excluded_product_ids and pid in excluded_product_ids)):
                 continue
             if pid in resume_conflicts:
                 append_failure(date_root, {
@@ -559,14 +568,29 @@ def ingest_brand(
 
     # ─── Phase 2: parallel detail fetches ────────────────────────────────────
 
-    diagnostics = index_tracker.summary(
-        pages=pages, raw_records=products_seen,
-        complete=not url and not capped and accounting_error is None and not partial_index_hashes, meta=last_meta,
-    )
+    index_complete = not url and not capped and accounting_error is None and not partial_index_hashes
+    diagnostics = index_tracker.summary(pages=pages, raw_records=products_seen, complete=index_complete, meta=last_meta)
     if partial_index_hashes:
         add_partial_index_diagnostics(diagnostics, partial_index_hashes)
     atomic_write_json(index_dir / "diagnostics.json", diagnostics)
+
+    def record_conflict_scopes() -> None:
+        if conflict_scope is None or not index_complete or breaker.is_open():
+            return
+
+        def fetch(url: str, context: dict, limit: float) -> FetchResult:
+            return _fetch_detail(
+                url, timeout=timeout, max_retries=0, sleep_ms=sleep_ms, version_cache=detail_version_cache,
+                deadline=limit, attempt_journal=attempt_journal, context=context,
+            )
+
+        scopes = conflict_scope.verify(endpoint_url, bank_dir_name, fetch, deadline=deadline, sleep_ms=sleep_ms)
+        if scopes:
+            diagnostics["verified_out_of_scope_conflicts"] = scopes
+            atomic_write_json(index_dir / "diagnostics.json", diagnostics)
+
     if not pending:
+        record_conflict_scopes()
         return
 
     n_workers = min(detail_workers, len(pending))
@@ -653,25 +677,10 @@ def ingest_brand(
                     )
                 if done % 50 == 0:
                     log(f"[banks] {bank_dir_name}: {done}/{len(pending)} details done")
+    record_conflict_scopes()
 
 
 # ─── CLI ──────────────────────────────────────────────────────────────────────
-
-def _provider_index_diagnostics(banks_root: Path, bank_work: list) -> Dict[str, Any]:
-    diagnostics = {}
-    for _, provider in bank_work:
-        path = banks_root / "_holders" / provider / "_products-index" / "diagnostics.json"
-        try:
-            if path.stat().st_size > 4096:
-                raise ValueError("index diagnostics exceed the bounded metadata size")
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("schema_version") != 1:
-                raise ValueError("index diagnostics are invalid")
-            diagnostics[provider] = data
-        except (OSError, ValueError):
-            diagnostics[provider] = {"available": False}
-    return diagnostics
-
 
 def _persist_ingest_status(
     *,
@@ -680,6 +689,8 @@ def _persist_ingest_status(
     snapshot: RegisterSnapshot,
     bank_work: List[Tuple[Dict[str, str], str]],
     attempt_journal: RawAttemptJournal,
+    disclosure_zone: str = "Australia/Hobart",
+    disclosure_error: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Publish a discoverable evidence pointer on success and every early exit."""
     banks_root.mkdir(parents=True, exist_ok=True)
@@ -728,7 +739,14 @@ def _persist_ingest_status(
         status["providers_prd_unavailable"] = unavailable_count
     status["incomplete"] |= bool(unavailable_count)
     status["provider_states"] = provider_states
-    attempt_summary = attempt_journal.summary()
+    if any(directory == "Traditional Credit Union" for _, directory in bank_work):
+        from cdr_tcu_balance_scope import receipt_urls
+        attempt_summary = attempt_journal.summary(receipt_urls=receipt_urls())
+        attempt_summary["edition_time_zone"] = disclosure_zone
+        if disclosure_error:
+            attempt_summary["disclosure_error"] = disclosure_error
+    else:
+        attempt_summary = attempt_journal.summary()
     attempt_summary["path"] = attempt_journal.root.relative_to(run_root).as_posix()
     attempt_summary["path_resolution"] = "relative_to_ingest_run_root"
     attempt_summary["retention"] = "follows_ingest_run_root"
@@ -982,12 +1000,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         banks_root, bank_work, run_one, log=log_ts,
         budget_seconds=0 if args.max_pages is not None or args.max_products is not None else 180.0,
     )
+    disclosure_error = None
+    disclosure_zone = "Australia/Hobart" if args.date else "UTC"
+    # Record the independent disclosures inside the same raw attempt journal
+    # before it is finalized. Historical export/replay never fetches live terms.
+    if any(directory == "Traditional Credit Union" for _, directory in bank_work):
+        from cdr_tcu_balance_scope import capture_for_status
+        disclosure_error = capture_for_status(run_date, attempt_journal, timeout=args.timeout, date_zone=disclosure_zone)
+        if disclosure_error:
+            log_ts(f"Supplemental TCU disclosure capture incomplete: {disclosure_error}")
     status = _persist_ingest_status(
         banks_root=banks_root,
         run_root=run_root,
         snapshot=snap,
         bank_work=bank_work,
         attempt_journal=attempt_journal,
+        disclosure_zone=disclosure_zone,
+        disclosure_error=disclosure_error,
     )
     status["recovery"] = recovery
     atomic_write_json(banks_root / "ingest-status.json", status)

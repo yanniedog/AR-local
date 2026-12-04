@@ -1,7 +1,9 @@
 """Explicit partial index capture; strict reuse/withdrawal validation stays intact."""
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from cdr_compatibility import response_shape_error
@@ -92,3 +94,19 @@ def partial_probe_has_progress(report, request, observation, history) -> bool:
     previous = diagnostics.get("unique_products")
     return (type(previous) is int and previous >= 0
             and evidence["unique_products"] > previous)
+
+
+def provider_index_diagnostics(banks_root: Path, bank_work: list) -> dict[str, Any]:
+    diagnostics = {}
+    for _, provider in bank_work:
+        path = banks_root / "_holders" / provider / "_products-index" / "diagnostics.json"
+        try:
+            if path.stat().st_size > 4096:
+                raise ValueError("index diagnostics exceed the bounded metadata size")
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("schema_version") != 1:
+                raise ValueError("index diagnostics are invalid")
+            diagnostics[provider] = data
+        except (OSError, ValueError):
+            diagnostics[provider] = {"available": False}
+    return diagnostics

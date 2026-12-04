@@ -8,16 +8,16 @@
 > This supersedes older 22:00 maintenance cutoffs; it does not extend individually
 > sealed evidence expiries or activate installed helper/service updates by itself.
 
-> **Google Drive hold (operator decision 2026-09-14):** Recovery handoff
-> entry D-028 supersedes the unattended daily Drive-write authority for
-> product-evidence and historical-coverage work. Preserve the accepted fallback;
-> do not resume backup writes until the operator explicitly approves. Runtime
-> hold installation is not implied by merged code. Read the latest handoff and
-> `docs/DRIVE_WRITE_HOLD.md` before any backup action.
+> **Google Drive backups (operator clarification 2026-12-04):** The operator
+> wants daily Drive backups and approved the guarded deployment backup and its
+> verification. Use the installed daily CDR archive procedure and verify its
+> receipts. Preserve the accepted recovery copy, ownership and quiet window.
+> See `docs/DRIVE_WRITE_HOLD.md` for the earlier task-specific hold and the
+> procedure for a future explicit hold.
 
 > **Critical-window supervision (operator decision 2026-09-14):** D-029 extends
-> the existing continuation to supervise scheduled ingest while preserving the
-> Drive write hold, sole ownership and quiet window. Maintain the private takeover
+> the existing continuation to supervise scheduled ingest while preserving
+> sole ownership, the current backup decision and the quiet window. Maintain the private takeover
 > record at material checkpoints. A configured local schedule does not prove a
 > Pi-resident supervisor or successful exact-time preflight.
 
