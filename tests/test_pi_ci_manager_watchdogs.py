@@ -120,3 +120,43 @@ def test_hosted_client_binds_precheck_and_accepted_status(monkeypatch, fault, ex
         with pytest.raises(ValueError):
             execute()
     assert calls == expected
+
+
+def test_restricted_ci_maps_ssh_transport_255_to_exit_ssh(monkeypatch, capsys):
+    """Hosted watchdog must not collapse SSH 255 into generic verify-fail (1)."""
+    import subprocess
+
+    import pi_ci_client as client
+    import pi_deploy_verify as verify
+
+    commit = "a" * 40
+    monkeypatch.setattr(verify, "origin_main_sha_local", lambda: commit)
+
+    def boom(*_a, **_k):
+        raise subprocess.CalledProcessError(
+            client.SSH_TRANSPORT_EXIT,
+            ["ssh", "ar-local-pi5", "status"],
+        )
+
+    monkeypatch.setattr(client, "execute", boom)
+    args = verify.build_parser().parse_args(["--restricted-ci", "--verify"])
+    assert verify.cmd_restricted_ci(args) == verify.EXIT_SSH
+    err = capsys.readouterr().err
+    assert "Restricted Pi verification failed" in err
+    assert "EXIT_SSH=3" in err
+    assert "CI_PI_ACCESS.md" in err
+
+
+def test_restricted_ci_protocol_errors_stay_verify_fail(monkeypatch):
+    import pi_ci_client as client
+    import pi_deploy_verify as verify
+
+    commit = "a" * 40
+    monkeypatch.setattr(verify, "origin_main_sha_local", lambda: commit)
+    monkeypatch.setattr(
+        client,
+        "execute",
+        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("no")),
+    )
+    args = verify.build_parser().parse_args(["--restricted-ci", "--verify"])
+    assert verify.cmd_restricted_ci(args) == verify.EXIT_VERIFY_FAIL

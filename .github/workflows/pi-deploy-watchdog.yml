@@ -148,5 +148,10 @@ jobs:
           fi
           echo "Pi deployment verification failed (exit $VERIFY_EXIT)." >> "$GITHUB_STEP_SUMMARY"
           echo "pi-deploy-watchdog: verify failed (exit $VERIFY_EXIT)"
+          if [ "$VERIFY_EXIT" = "3" ]; then
+            echo "EXIT_SSH (3): restricted transport/auth failed (User ar-local-ci)."
+            echo "Commission per docs/CI_PI_ACCESS.md before treating as checkout drift."
+            echo "EXIT_SSH (3): restricted transport/auth failed — see docs/CI_PI_ACCESS.md." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "Use the canary-gated pi-deploy-canary workflow after investigation."
           exit 1

@@ -4,8 +4,38 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 from pi_ci_snapshot import MANAGER_WATCHDOGS_OFF, check_snapshot
+
+# Align with pi_deploy_verify EXIT_*; keep local to avoid import cycles.
+EXIT_VERIFY_FAIL = 1
+EXIT_SSH = 3
+SSH_TRANSPORT_EXIT = 255
+
+
+def transport_failure(error: BaseException) -> bool:
+    """True when SSH failed before a restricted protocol JSON response."""
+    return isinstance(error, subprocess.TimeoutExpired) or (
+        isinstance(error, subprocess.CalledProcessError)
+        and getattr(error, "returncode", None) == SSH_TRANSPORT_EXIT
+    )
+
+
+def map_hosted_error(error: BaseException) -> int:
+    """Classify hosted --restricted-ci failures; SSH 255/timeout -> EXIT_SSH."""
+    print("Restricted Pi verification failed: " + str(error), file=sys.stderr)
+    # #1226 (manager watchdogs) does not install ar-local-ci; see CI_PI_ACCESS.md.
+    if transport_failure(error):
+        print(
+            "Restricted SSH transport failed (map to EXIT_SSH=3). "
+            "Workflow User=ar-local-ci; commission via "
+            "docs/CI_PI_ACCESS.md / deploy/pi/install-ci-access.sh "
+            "before treating this as deploy drift.",
+            file=sys.stderr,
+        )
+        return EXIT_SSH
+    return EXIT_VERIFY_FAIL
 
 
 def call(command, *, host, timeout=120):
