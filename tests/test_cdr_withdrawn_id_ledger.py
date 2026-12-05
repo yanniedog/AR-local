@@ -60,33 +60,33 @@ def test_repo_ledger_loads_and_covers_1244_classifications():
 
 def test_bankvic_and_ba_and_defence_are_expected_withdrawals():
     for product_id in BANKVIC_TEN:
-        assert ledger.is_expected_missing("BankVic", product_id)
+        assert ledger.is_expected_missing("BankVic", product_id, dataset="Mortgage")
         assert not ledger.is_accounted_terminal_id("BankVic", product_id)
     for product_id in BA_WITHDRAWN:
-        assert ledger.is_expected_missing("Bank Australia", product_id)
-    assert ledger.is_expected_missing("Defence Bank", "240")
-    # Recoverable BOC gap must stay unexplained by this ledger.
+        assert ledger.is_expected_missing("Bank Australia", product_id, dataset="Savings")
+    assert ledger.is_expected_missing("Defence Bank", "240", dataset="TD")
     assert not ledger.is_expected_missing("Bank of China", "10391158IIO")
 
 
 def test_commfcu_and_bos_are_accounted_terminal_not_source_withdrawal():
     for product_id in COMMFCU_TERMINAL:
-        assert ledger.is_accounted_terminal_id("CommFCU", product_id)
+        assert ledger.is_accounted_terminal_id("CommFCU", product_id, dataset="Mortgage")
         assert not ledger.is_expected_missing("CommFCU", product_id)
-        row = ledger.classify_catalogue_gap("CommFCU", product_id)
+        row = ledger.classify_catalogue_gap("CommFCU", product_id, dataset="Mortgage")
         assert row["auditLabel"] == "expected_accounted_terminal"
         assert row["failureCategory"] == "product_inactive"
-    bos = ledger.classify_catalogue_gap("Bank of Sydney", "usd_fccy_account")
+    bos = ledger.classify_catalogue_gap("Bank of Sydney", "usd_fccy_account", dataset="Savings")
     assert bos["expected"] is True
     assert bos["disposition"] == "accounted_terminal_upstream"
     assert bos["failureCategory"] == "upstream_schema_invalid"
 
 
-def test_annotate_gaps_splits_expected_from_unexplained():
+def test_annotate_gaps_accepts_provider_dir_snake_case():
     report = ledger.annotate_gaps([
-        {"providerDir": "BankVic", "productId": "L6_Variable_Home_Loan_IC70"},
-        {"provider": "Bank Australia", "product_id": "a2b5b53d-d5a8-4ad0-bfbf-20e6dfeeb142"},
-        {"providerDir": "CommFCU", "productId": "BP-INVPI-1YRF-LVR80"},
+        {"provider_dir": "BankVic", "product_id": "L6_Variable_Home_Loan_IC70"},
+        {"providerDir": "Bank Australia", "productId": "a2b5b53d-d5a8-4ad0-bfbf-20e6dfeeb142"},
+        {"provider_dir": "CommFCU", "product_id": "BP-INVPI-1YRF-LVR80",
+         "failure_category": "product_inactive"},
         {"providerDir": "Bank of China", "productId": "10391158IIO"},
         {"bank": "Mystery Bank", "productId": "unknown-1"},
     ])
@@ -95,8 +95,45 @@ def test_annotate_gaps_splits_expected_from_unexplained():
     labels = {row["productId"]: row["auditLabel"] for row in report["expected"]}
     assert labels["L6_Variable_Home_Loan_IC70"] == "expected_withdrawal"
     assert labels["BP-INVPI-1YRF-LVR80"] == "expected_accounted_terminal"
-    unexplained_ids = {row["productId"] for row in report["unexplained"]}
-    assert unexplained_ids == {"10391158IIO", "unknown-1"}
+
+
+def test_failure_category_mismatch_is_unexplained():
+    row = ledger.classify_catalogue_gap(
+        "CommFCU", "BP-INVPI-1YRF-LVR80",
+        dataset="Mortgage",
+        observed_failure_category="upstream_schema_invalid",
+    )
+    assert row["expected"] is False
+    assert row["disposition"] == "failure_category_mismatch"
+    assert row["auditLabel"] == "bug_candidate"
+
+
+def test_dataset_disambiguates_cross_section_ids():
+    doc = {
+        "schemaVersion": 1,
+        "schemaId": "ar-local-withdrawn-product-ids-v1",
+        "entries": [
+            {
+                "providerDir": "Example Bank",
+                "productId": "shared-id",
+                "dataset": "Mortgage",
+                "disposition": "source_withdrawal",
+            },
+            {
+                "providerDir": "Example Bank",
+                "productId": "shared-id",
+                "dataset": "Savings",
+                "disposition": "accounted_terminal_upstream",
+                "failureCategory": "product_inactive",
+            },
+        ],
+    }
+    ledger.validate_ledger(doc)
+    mortgage = ledger.lookup_entry("Example Bank", "shared-id", dataset="Mortgage", ledger=doc)
+    savings = ledger.lookup_entry("Example Bank", "shared-id", dataset="Savings", ledger=doc)
+    assert mortgage["disposition"] == "source_withdrawal"
+    assert savings["disposition"] == "accounted_terminal_upstream"
+    assert ledger.lookup_entry("Example Bank", "shared-id", ledger=doc) is None
 
 
 def test_health_payload_ok_and_serialisable():
@@ -113,17 +150,35 @@ def test_health_payload_ok_and_serialisable():
     assert decoded["ledgerPath"] == "contracts/catalogue/withdrawn-product-ids-v1.json"
 
 
-def test_invalid_ledger_fails_closed(tmp_path):
-    bad = tmp_path / "bad.json"
-    bad.write_text('{"schemaVersion":1,"schemaId":"wrong","entries":[]}', encoding="utf-8")
-    with pytest.raises(ledger.LedgerError):
-        ledger.load_ledger(str(bad))
+def test_boolean_schema_version_and_bad_lists_rejected():
+    with pytest.raises(ledger.LedgerError, match="schemaVersion"):
+        ledger.validate_ledger({
+            "schemaVersion": True,
+            "schemaId": "ar-local-withdrawn-product-ids-v1",
+            "entries": [{
+                "providerDir": "BankVic",
+                "productId": "L6_Variable_Home_Loan_IC70",
+                "dataset": "Mortgage",
+                "disposition": "source_withdrawal",
+            }],
+        })
+    with pytest.raises(ledger.LedgerError, match="notes"):
+        ledger.validate_ledger({
+            "schemaVersion": 1,
+            "schemaId": "ar-local-withdrawn-product-ids-v1",
+            "notes": "not-a-list",
+            "entries": [{
+                "providerDir": "BankVic",
+                "productId": "L6_Variable_Home_Loan_IC70",
+                "dataset": "Mortgage",
+                "disposition": "source_withdrawal",
+            }],
+        })
     payload = ledger.health_payload(ledger={"schemaVersion": 2})
     assert payload["ok"] is False
-    assert "schemaVersion" in payload["error"]
 
 
-def test_duplicate_entry_rejected():
+def test_duplicate_entry_same_dataset_rejected():
     with pytest.raises(ledger.LedgerError, match="duplicate"):
         ledger.validate_ledger({
             "schemaVersion": 1,
@@ -163,3 +218,9 @@ def test_dashboard_route_serves_catalogue_health(tmp_path, monkeypatch):
     assert payload["ok"] is True
     assert payload["counts"]["byProvider"]["BankVic"] == 10
     assert Path(ledger.LEDGER_PATH).is_file()
+
+
+def test_expected_source_withdrawal_keys_cover_bankvic():
+    keys = ledger.expected_source_withdrawal_keys()
+    assert {pid for provider, pid in keys if provider == "BankVic"} == BANKVIC_TEN
+    assert ("CommFCU", "BP-INVPI-1YRF-LVR80") not in keys

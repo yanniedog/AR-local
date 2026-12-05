@@ -125,6 +125,22 @@ def main(argv: list[str] | None = None) -> int:
         for url, code in failures:
             print(f"verify_local: {code} {url}", file=sys.stderr)
         return 1
+    catalogue_url = base + "api/catalogue/health"
+    try:
+        started = time.monotonic()
+        progress(f"GET JSON {catalogue_url} timeout=30s")
+        with urllib.request.urlopen(catalogue_url, timeout=30.0) as resp:
+            catalogue_payload = json.loads(resp.read().decode("utf-8"))
+        progress(f"JSON complete elapsed={time.monotonic() - started:.3f}s {catalogue_url}")
+    except Exception as exc:
+        print(f"verify_local: failed to read {catalogue_url}: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(catalogue_payload, dict) or catalogue_payload.get("ok") is not True:
+        print(
+            f"verify_local: /api/catalogue/health must report ok:true, got {catalogue_payload!r}",
+            file=sys.stderr,
+        )
+        return 1
     latest_url = base + "api/latest"
     try:
         started = time.monotonic()

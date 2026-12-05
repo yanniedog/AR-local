@@ -24,6 +24,7 @@ KNOWN_DISPOSITIONS = frozenset({
     DISPOSITION_SOURCE_WITHDRAWAL,
     DISPOSITION_ACCOUNTED_TERMINAL,
 })
+DATASETS = frozenset({"Mortgage", "Savings", "TD"})
 
 
 class LedgerError(ValueError):
@@ -55,17 +56,33 @@ def reload_ledger(path: Optional[str] = None) -> dict[str, Any]:
     return load_ledger(path)
 
 
+def _require_list(value: Any, field: str) -> list[Any]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise LedgerError(f"{field} must be an array when present")
+    return value
+
+
+def _is_int_schema_version(value: Any) -> bool:
+    # JSON true becomes Python True; True == 1, so exclude bool explicitly.
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def validate_ledger(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise LedgerError("ledger root must be an object")
-    if value.get("schemaVersion") != 1:
-        raise LedgerError("ledger schemaVersion must be 1")
+    version = value.get("schemaVersion")
+    if not _is_int_schema_version(version) or version != 1:
+        raise LedgerError("ledger schemaVersion must be integer 1")
     if value.get("schemaId") != "ar-local-withdrawn-product-ids-v1":
         raise LedgerError("ledger schemaId mismatch")
+    _require_list(value.get("notes"), "notes")
+    _require_list(value.get("sourcePrs"), "sourcePrs")
     entries = value.get("entries")
     if not isinstance(entries, list) or not entries:
         raise LedgerError("ledger entries must be a non-empty array")
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise LedgerError(f"entries[{index}] must be an object")
@@ -75,13 +92,22 @@ def validate_ledger(value: Any) -> dict[str, Any]:
         disposition = str(entry.get("disposition") or "").strip()
         if not provider or not product_id:
             raise LedgerError(f"entries[{index}] requires providerDir and productId")
-        if dataset not in ("Mortgage", "Savings", "TD"):
+        if dataset not in DATASETS:
             raise LedgerError(f"entries[{index}] dataset must be Mortgage|Savings|TD")
         if disposition not in KNOWN_DISPOSITIONS:
             raise LedgerError(f"entries[{index}] unknown disposition {disposition!r}")
-        key = (provider, product_id)
+        _require_list(entry.get("refs"), f"entries[{index}].refs")
+        if disposition == DISPOSITION_ACCOUNTED_TERMINAL:
+            category = entry.get("failureCategory")
+            if not isinstance(category, str) or not category.strip():
+                raise LedgerError(
+                    f"entries[{index}] accounted_terminal_upstream requires failureCategory"
+                )
+        key = (provider, dataset, product_id)
         if key in seen:
-            raise LedgerError(f"duplicate ledger key {provider!r}/{product_id!r}")
+            raise LedgerError(
+                f"duplicate ledger key {provider!r}/{dataset!r}/{product_id!r}"
+            )
         seen.add(key)
     return value
 
@@ -91,31 +117,54 @@ def iter_entries(ledger: Optional[Mapping[str, Any]] = None) -> list[dict[str, A
     return [dict(row) for row in doc.get("entries", []) if isinstance(row, dict)]
 
 
-def entry_key(provider_dir: str, product_id: str) -> tuple[str, str]:
-    return (str(provider_dir or "").strip(), str(product_id or "").strip())
+def entry_key(
+    provider_dir: str,
+    product_id: str,
+    dataset: Optional[str] = None,
+) -> tuple[str, str, str]:
+    return (
+        str(provider_dir or "").strip(),
+        str(dataset or "").strip(),
+        str(product_id or "").strip(),
+    )
 
 
 def lookup_entry(
     provider_dir: str,
     product_id: str,
     *,
+    dataset: Optional[str] = None,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
-    want = entry_key(provider_dir, product_id)
+    provider = str(provider_dir or "").strip()
+    pid = str(product_id or "").strip()
+    want_dataset = str(dataset or "").strip() or None
+    matches: list[dict[str, Any]] = []
     for row in iter_entries(ledger):
-        if entry_key(row.get("providerDir", ""), row.get("productId", "")) == want:
-            return row
-    return None
+        if str(row.get("providerDir") or "").strip() != provider:
+            continue
+        if str(row.get("productId") or "").strip() != pid:
+            continue
+        if want_dataset is not None and str(row.get("dataset") or "").strip() != want_dataset:
+            continue
+        matches.append(row)
+    if not matches:
+        return None
+    if want_dataset is None and len(matches) > 1:
+        # Ambiguous cross-dataset reuse without a dataset hint — refuse to guess.
+        return None
+    return matches[0]
 
 
 def is_expected_missing(
     provider_dir: str,
     product_id: str,
     *,
+    dataset: Optional[str] = None,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> bool:
     """True when a missing catalogue ID is an expected source withdrawal."""
-    row = lookup_entry(provider_dir, product_id, ledger=ledger)
+    row = lookup_entry(provider_dir, product_id, dataset=dataset, ledger=ledger)
     return bool(row and row.get("disposition") == DISPOSITION_SOURCE_WITHDRAWAL)
 
 
@@ -123,9 +172,10 @@ def is_accounted_terminal_id(
     provider_dir: str,
     product_id: str,
     *,
+    dataset: Optional[str] = None,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> bool:
-    row = lookup_entry(provider_dir, product_id, ledger=ledger)
+    row = lookup_entry(provider_dir, product_id, dataset=dataset, ledger=ledger)
     return bool(row and row.get("disposition") == DISPOSITION_ACCOUNTED_TERMINAL)
 
 
@@ -133,19 +183,49 @@ def classify_catalogue_gap(
     provider_dir: str,
     product_id: str,
     *,
+    dataset: Optional[str] = None,
+    observed_failure_category: Optional[str] = None,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Any]:
     """Classify one missing/error product for daily audit consumption."""
-    row = lookup_entry(provider_dir, product_id, ledger=ledger)
+    provider = str(provider_dir or "").strip()
+    pid = str(product_id or "").strip()
+    row = lookup_entry(provider, pid, dataset=dataset, ledger=ledger)
     if row is None:
         return {
-            "providerDir": str(provider_dir or "").strip(),
-            "productId": str(product_id or "").strip(),
+            "providerDir": provider,
+            "productId": pid,
+            "dataset": dataset,
             "expected": False,
             "disposition": "unexplained_catalogue_gap",
             "auditLabel": "bug_candidate",
         }
     disposition = str(row["disposition"])
+    recorded_category = row.get("failureCategory")
+    observed = (
+        str(observed_failure_category).strip()
+        if observed_failure_category is not None and str(observed_failure_category).strip()
+        else None
+    )
+    if (
+        disposition == DISPOSITION_ACCOUNTED_TERMINAL
+        and observed is not None
+        and isinstance(recorded_category, str)
+        and observed != recorded_category
+    ):
+        return {
+            "providerDir": row["providerDir"],
+            "productId": row["productId"],
+            "dataset": row.get("dataset"),
+            "productName": row.get("productName"),
+            "expected": False,
+            "disposition": "failure_category_mismatch",
+            "failureCategory": recorded_category,
+            "observedFailureCategory": observed,
+            "evidence": row.get("evidence"),
+            "refs": list(row.get("refs") or []),
+            "auditLabel": "bug_candidate",
+        }
     return {
         "providerDir": row["providerDir"],
         "productId": row["productId"],
@@ -153,7 +233,8 @@ def classify_catalogue_gap(
         "productName": row.get("productName"),
         "expected": True,
         "disposition": disposition,
-        "failureCategory": row.get("failureCategory"),
+        "failureCategory": recorded_category,
+        "observedFailureCategory": observed,
         "evidence": row.get("evidence"),
         "refs": list(row.get("refs") or []),
         "auditLabel": (
@@ -162,6 +243,29 @@ def classify_catalogue_gap(
             else "expected_accounted_terminal"
         ),
     }
+
+
+def _gap_provider(gap: Mapping[str, Any], provider_key: str) -> str:
+    for key in (
+        provider_key,
+        "providerDir",
+        "provider_dir",
+        "provider",
+        "bank",
+        "bank_dir_name",
+    ):
+        value = gap.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return ""
+
+
+def _gap_product(gap: Mapping[str, Any], product_key: str) -> str:
+    for key in (product_key, "productId", "product_id", "pid"):
+        value = gap.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return ""
 
 
 def annotate_gaps(
@@ -175,9 +279,21 @@ def annotate_gaps(
     expected: list[dict[str, Any]] = []
     unexplained: list[dict[str, Any]] = []
     for gap in gaps:
-        provider = gap.get(provider_key) or gap.get("provider") or gap.get("bank") or ""
-        product_id = gap.get(product_key) or gap.get("product_id") or ""
-        classified = classify_catalogue_gap(str(provider), str(product_id), ledger=ledger)
+        provider = _gap_provider(gap, provider_key)
+        product_id = _gap_product(gap, product_key)
+        dataset = gap.get("dataset") or gap.get("section") or None
+        observed = (
+            gap.get("failureCategory")
+            or gap.get("failure_category")
+            or gap.get("observedFailureCategory")
+        )
+        classified = classify_catalogue_gap(
+            provider,
+            product_id,
+            dataset=str(dataset) if dataset else None,
+            observed_failure_category=str(observed) if observed is not None else None,
+            ledger=ledger,
+        )
         classified["input"] = dict(gap)
         if classified["expected"]:
             expected.append(classified)
@@ -190,6 +306,18 @@ def annotate_gaps(
         "expected": expected,
         "unexplained": unexplained,
     }
+
+
+def expected_source_withdrawal_keys(
+    *,
+    ledger: Optional[Mapping[str, Any]] = None,
+) -> frozenset[tuple[str, str]]:
+    """Provider/product pairs for source withdrawals (selection unexplained filter)."""
+    return frozenset(
+        (str(row["providerDir"]), str(row["productId"]))
+        for row in iter_entries(ledger)
+        if row.get("disposition") == DISPOSITION_SOURCE_WITHDRAWAL
+    )
 
 
 def summary_counts(ledger: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
@@ -256,12 +384,15 @@ def product_ids_for(
     provider_dir: str,
     *,
     dispositions: Optional[Sequence[str]] = None,
+    dataset: Optional[str] = None,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> frozenset[str]:
     allowed = frozenset(dispositions) if dispositions is not None else KNOWN_DISPOSITIONS
     out: set[str] = set()
     for row in iter_entries(ledger):
         if row.get("providerDir") != provider_dir:
+            continue
+        if dataset is not None and row.get("dataset") != dataset:
             continue
         if row.get("disposition") not in allowed:
             continue
