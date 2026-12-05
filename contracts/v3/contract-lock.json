@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "algorithm": "sha256-canonical-json-schema-set-v1",
-  "schema_set_sha256": "94ac90e09f1a86c894ac8168bd5d44f8eb50675a37435b3a05f1b8f14d690964",
+  "schema_set_sha256": "649ef38af54ac9604c6bb659b95fff759f8de346469dd47334413b2625bbba91",
   "schemas": [
     "asset-descriptor-v3.schema.json",
     "canonical-core-v3.schema.json",

@@ -80,9 +80,9 @@ sample-to-production publisher in this repository.
 ## Deferred bank rate history capability
 
 The critical schema-v1 core excludes both raw history namespaces and retains its
-1 MiB compressed transfer limit. Current details are limited to 8 MiB, search
-to 2 MiB, and the combined rolling release to 16 MiB, as enforced by
-`app_payload_network_budget.py` for expanded financial-provider coverage.
+1 MiB compressed transfer limit. Current details are limited to 12 MiB (dual-schema
+legacy + `standardized` packing), search to 2 MiB, and the combined rolling release
+to 16 MiB, as enforced by `app_payload_network_budget.py`.
 The optional catalogue is outside `manifest.files`, so
 older installed clients ignore it instead of eagerly downloading and parsing it:
 

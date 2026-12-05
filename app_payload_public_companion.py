@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app_payload_network_budget import DETAILS_MAX_BYTES
 from app_payload_optional_assets import iter_payload_assets
 from app_payload_public_github import BRANCH, TAG, PublicGitHubStore, public_asset
 from app_payload_revisions_github import write_once
@@ -82,7 +83,7 @@ def publish_companion(archive: Path, canonical_store, state: Path, *, public_sto
     public = public_store or PublicGitHubStore(canonical_store.repo, gh=canonical_store.gh)
     head, tree, existing = public.snapshot()
     if "latest/dates-index.json" in existing:
-        _monotonic(public.read(head, "latest/dates-index.json", 8 * 1024 * 1024), index, canonical_store.repo)
+        _monotonic(public.read(head, "latest/dates-index.json", DETAILS_MAX_BYTES), index, canonical_store.repo)
     latest_head = index["revision_heads"].get(index["latest_date"])
     if not latest_head:
         raise RevisionError("Selected latest public head is missing")
@@ -91,14 +92,15 @@ def publish_companion(archive: Path, canonical_store, state: Path, *, public_sto
     if latest_path in files:
         latest_raw = files[latest_path]
     elif latest_path in existing:
-        latest_raw = public.read(head, latest_path, 8 * 1024 * 1024)
+        latest_raw = public.read(head, latest_path, DETAILS_MAX_BYTES)
     else:
         raise RevisionError("Publish the selected latest edition before historical public mirroring")
     _selected(decode_document(latest_raw), latest_raw, index)
     files.update({"latest/manifest.json": latest_raw, "latest/dates-index.json": index_raw})
     unchanged = True
     for path, expected in files.items():
-        limit = 8 * 1024 * 1024 if path.startswith("latest/") else len(expected)
+        # latest/ may include the dual-schema details asset up to DETAILS_MAX_BYTES.
+        limit = DETAILS_MAX_BYTES if path.startswith("latest/") else len(expected)
         observed = public.read(head, path, limit) if path in existing else None
         if observed != expected:
             unchanged = False
