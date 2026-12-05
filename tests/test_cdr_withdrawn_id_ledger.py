@@ -224,3 +224,19 @@ def test_expected_source_withdrawal_keys_cover_bankvic():
     keys = ledger.expected_source_withdrawal_keys()
     assert {pid for provider, pid in keys if provider == "BankVic"} == BANKVIC_TEN
     assert ("CommFCU", "BP-INVPI-1YRF-LVR80") not in keys
+
+
+def test_quality_section_gaps_mark_1244_ids_expected():
+    from cdr_quality_section_coverage import _section_gaps, unexplained_membership_gaps
+
+    bankvic = ledger.product_ids_for("BankVic", dataset="Mortgage")
+    previous = {"BankVic": set(bankvic) | {"still-here"}}
+    current = {"BankVic": {"still-here"}}
+    gaps = _section_gaps(previous, current, set(), dataset="Mortgage")
+    assert gaps[0]["expected_ledger_absent"] == 10
+    assert gaps[0]["unexplained_absent"] == 0
+    assert unexplained_membership_gaps({"comparisons": [{"membership_gaps": {"Mortgage": gaps}}]}) is False
+    previous["BankVic"].add("mystery")
+    gaps2 = _section_gaps(previous, current, set(), dataset="Mortgage")
+    assert gaps2[0]["unexplained_absent"] == 1
+    assert unexplained_membership_gaps({"comparisons": [{"membership_gaps": {"Mortgage": gaps2}}]}) is True

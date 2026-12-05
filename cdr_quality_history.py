@@ -28,6 +28,8 @@ def history_context(results: list[dict], current: dict | None) -> dict:
             if cursor.isoformat() not in by_date:
                 missing_dates.append(cursor.isoformat())
             cursor += timedelta(days=1)
+    from cdr_withdrawn_id_ledger import annotate_gaps
+
     membership = (current or {}).get("products", {})
     absent = {key: value for key, value in seen_products.items() if key not in membership}
     previous_dates = [d for d in dates if current and d < current["run_date"]]
@@ -35,6 +37,12 @@ def history_context(results: list[dict], current: dict | None) -> dict:
     if previous_dates:
         for row in by_date[previous_dates[-1]]:
             previous_products.update(row["products"])
+    absent_since_previous = sorted(set(previous_products) - set(membership))
+    absent_ledger = annotate_gaps([
+        previous_products[key]
+        for key in absent_since_previous
+        if isinstance(previous_products.get(key), dict)
+    ])
     # Every revision is compared with the selected generation, never silently
     # flattened into one daily count. Absence alone is not proof of data loss.
     revisions = []
@@ -50,9 +58,10 @@ def history_context(results: list[dict], current: dict | None) -> dict:
         "observation_count": len(results), "date_count": len(dates), "first_date": dates[0] if dates else None,
         "last_date": dates[-1] if dates else None, "missing_retained_dates": missing_dates,
         "unique_products_ever": len(seen_products), "products_absent_from_selected": absent,
-        "absent_since_previous_observed_day": sorted(set(previous_products) - set(membership)),
+        "absent_since_previous_observed_day": absent_since_previous,
+        "absent_since_previous_ledger": absent_ledger,
         "providers_ever": {p: {"days": len(ds), "first": min(ds), "last": max(ds)} for p, ds in provider_days.items()},
         "failure_recurrence": dict(failures), "same_day_revision_comparisons": revisions,
         "section_coverage": section_coverage_context(by_date, current),
-        "absence_semantics": "Unconfirmed: investigate expiry, provider/category changes, request failures and register history before calling this lost coverage.",
+        "absence_semantics": "Unconfirmed: investigate expiry, provider/category changes, request failures and register history before calling this lost coverage. Expected ledger withdrawals are classified in absent_since_previous_ledger / section membership gaps.",
     }

@@ -154,13 +154,15 @@ def _audit_locked(data_root: Path, run_date: str, *, output: Path, scrub: bool,
         warnings.append("current_upstream_coverage_incomplete")
     if history["missing_retained_dates"]:
         warnings.append("historical_calendar_gaps")
-    if history["absent_since_previous_observed_day"]:
+    from cdr_quality_section_coverage import unexplained_membership_gaps
+
+    absent_ledger = history.get("absent_since_previous_ledger") or {}
+    if int(absent_ledger.get("unexplainedCount", len(history["absent_since_previous_observed_day"]))):
         warnings.append("product_membership_changes_require_disposition")
     section_coverage = history["section_coverage"]
     if current and section_coverage["status"] == "UNKNOWN":
         warnings.append("section_membership_comparison_unverified")
-    if any(gaps for comparison in section_coverage["comparisons"]
-           for gaps in comparison["membership_gaps"].values()):
+    if unexplained_membership_gaps(section_coverage):
         warnings.append("section_membership_gaps_require_disposition")
     if any(type(section[field]) is int and section[field] < 0
            for comparison in section_coverage["comparisons"]
