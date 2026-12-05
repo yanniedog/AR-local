@@ -320,6 +320,46 @@ def routine_partial(state_root, date):
         return False
 
 
+def catalogue_drop_check(store, state_root, date, *, capture_ok):
+    """Open a catalogue-drop incident when unexplained loss remains after ledger exclusion.
+
+    Capture completeness and publication currency are separate observations. A
+    COMPLETE day can still fail this SLO (silent bank/product drop).
+    """
+    if not capture_ok:
+        return {"status": "SKIPPED", "reason": "capture_not_ok"}
+    try:
+        from catalogue_drop_slo import (
+            evaluate_catalogue_drop_slo,
+            report_path,
+            write_report,
+        )
+
+        report = evaluate_catalogue_drop_slo(Path(state_root), date)
+        try:
+            write_report(report_path(Path(state_root), date), report)
+        except OSError:
+            pass
+    except Exception as exc:  # noqa: BLE001 — fail closed into an incident signal
+        report = {
+            "status": "UNKNOWN",
+            "incident": True,
+            "reasons": ["catalogue_drop_slo_check_failed", type(exc).__name__],
+        }
+    healthy = not bool(report.get("incident"))
+    store.observe(
+        "catalogue-slo:" + date,
+        "Pi catalogue drop SLO: " + date,
+        "CATALOGUE_DROP_SLO",
+        healthy=healthy,
+    )
+    return {
+        "status": report.get("status"),
+        "incident": bool(report.get("incident")),
+        "reasons": list(report.get("reasons") or []),
+    }
+
+
 def ingest_checks(store, state_root, now, units=None, timer_triggered=None):
     due = latest_daily_due_utc(now); date = expected_run_date_for_due(due)
     if now < due + timedelta(minutes=30):
@@ -352,10 +392,14 @@ def ingest_checks(store, state_root, now, units=None, timer_triggered=None):
     sampled = datetime.now(timezone.utc)
     status = completion(state_root, date)
     routine = status == "PARTIAL" and routine_partial(state_root, date)
+    capture_ok = status == "COMPLETE" or routine
     store.observe("ingest:" + date, "Pi ingest needs attention: " + date,
-                  "INGEST_" + status, healthy=status == "COMPLETE" or routine,
+                  "INGEST_" + status, healthy=capture_ok,
                   **({"recovery_started_at": sampled} if routine else {}))
-    return {"status": status, "date": date}
+    # Catalogue drop SLO runs even when the edition is COMPLETE/CURRENT: a
+    # present receipt must not hide unexplained bank/product loss vs T-1.
+    catalogue = catalogue_drop_check(store, state_root, date, capture_ok=capture_ok)
+    return {"status": status, "date": date, "catalogue_drop_slo": catalogue}
 
 
 def failure_event(store, unit, now):

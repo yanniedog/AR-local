@@ -291,6 +291,7 @@ class AlertStore:
             "INGEST_RUNTIME_EXCEEDED": "An observed ingest/check service exceeded the runtime threshold. This does not establish a finalized capture or publication outcome.",
             "INGEST_WATCHDOG_FAILED": "A watchdog/check service failure was recorded. Its underlying capture and publication results are unverified by this event; it does not by itself prove the ingest failed or never ran.",
             "SCHEDULED_INGEST_NOT_STARTED": "The scheduled-start detector could not establish a start for this due date; capture completeness and publication are checked separately.",
+            "CATALOGUE_DROP_SLO": "Catalogue product counts or unexplained drops vs T-1 breached the ingest SLO. A current publication edition does not clear this; known withdrawn IDs from the withdrawn-ID ledger are excluded.",
         }.get(row["category"], "")
         return "\n".join([
             row["marker"], "", "Automatically reported by the AR-local Pi.", "",
