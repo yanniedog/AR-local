@@ -30,7 +30,8 @@ Default run date folder uses UTC (YYYY-MM-DD). Banking layout:
 
 Each leaf includes ``product-id.txt`` with the canonical CDR ``productId``; the directory
 name is a sanitized segment plus a short hash (Windows-safe, collision-resistant).
-Failed detail GET bodies are written as ``product-detail.error.txt`` next to the leaf.
+Failed detail GET bodies are written as ``product-detail.error.txt`` next to the leaf,
+with ``product-detail.failure.json`` classifying decisive upstream defects.
 
 Public PRD only: no consumer consent, no Cloudflare, no Australian Rates API.
 

@@ -19,6 +19,12 @@ from cdr_compatibility import (
     HolderVersionCache, ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
     compact_failure_evidence,
 )
+from cdr_detail_failure_account import (
+    clear_detail_failure,
+    failure_record,
+    summarize_detail_errors,
+    write_detail_failure,
+)
 from cdr_partial_index import provider_index_diagnostics as _provider_index_diagnostics
 from cdr_ingest_resume import existing_product_leaves, usable_cached_detail
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError, sanitize_url
@@ -219,19 +225,33 @@ def _fetch_bank_detail(
     parsed = res.data
     if res.ok and parsed is not None and not has_cdr_errors(parsed):
         detail_path.write_text(res.text, encoding="utf-8")
+        clear_detail_failure(leaf)
         return _DetailOutcome(True, _provider_available(res)) if with_availability else True
+    fields = _fetch_failure_fields(res)
     append_failure(
         date_root,
         {
             "phase": "product_detail",
             "bank": bank_dir_name,
             "product_id": pid,
-            **_fetch_failure_fields(res),
+            **fields,
             "snippet": (res.text or "")[:500],
         },
         lock=failure_lock,
     )
-    (leaf / "product-detail.error.txt").write_text(res.text or "", encoding="utf-8")
+    # Sidecar + body replace together so audits never pair a new body with a stale class.
+    write_detail_failure(
+        leaf,
+        body=res.text or "",
+        record=failure_record(
+            product_id=pid,
+            status=fields["status"],
+            text=res.text or "",
+            failure_category=fields["failure_category"],
+            retryable=fields["retryable"],
+            version=res.version,
+        ),
+    )
     return _DetailOutcome(False, _provider_available(res)) if with_availability else False
 
 
@@ -695,6 +715,7 @@ def _persist_ingest_status(
     """Publish a discoverable evidence pointer on success and every early exit."""
     banks_root.mkdir(parents=True, exist_ok=True)
     status = summarize_failures(banks_root)
+    status["detail_error_accounting"] = summarize_detail_errors(banks_root)
     status["index_diagnostics"] = _provider_index_diagnostics(banks_root, bank_work)
     status["register_attempts"] = snapshot.register_attempts
     status["register_provenance_complete"] = snapshot.register_provenance_complete

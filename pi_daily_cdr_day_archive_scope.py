@@ -323,6 +323,7 @@ _WIRE_BASENAMES = frozenset({
     "product-detail.json",
     "product-id.txt",
     "product-detail.error.txt",
+    "product-detail.failure.json",
 })
 _WIRE_DIR_TOKENS = ("_raw-attempt-journals", "attempt-evidence", "_failed_attempts")
 
