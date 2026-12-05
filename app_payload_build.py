@@ -79,45 +79,18 @@ def _ingest_schedule() -> Dict[str, Any]:
 
 
 def _gzip_bytes(obj: Any) -> bytes:
-    raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    from app_payload_core_budget import gzip_core
+
     # mtime=0 keeps output stable across runs for the same input.
-    return gzip.compress(raw, compresslevel=9, mtime=0)
+    return gzip_core(obj)
 
 
 def _core_with_logo_budget(core, available_bytes):
-    """Keep rates and details publishable when artwork would exceed the core cap."""
-    wire = _gzip_bytes(core)
-    if len(wire) <= available_bytes:
-        return core, wire
-    if "exact_rate_moves" in core:
-        # Preserve the daily catalogue on editions where optional evidence cannot fit.
-        core = {key: value for key, value in core.items() if key != "exact_rate_moves"}
-        wire = _gzip_bytes(core)
-        if len(wire) <= available_bytes:
-            return core, wire
-    from app_payload_provider_avatar import provider_avatar
+    """Back-compat wrapper: prefer ``fit_core_to_budget`` for the trim report."""
+    from app_payload_core_budget import fit_core_to_budget
 
-    artwork = sorted(
-        (name for name, brand in core.get("brands", {}).items() if brand.get("logo_source") == "artwork"),
-        key=lambda name: (-len(core["brands"][name]["logo"]), name),
-    )
-    if not artwork:
-        return core, wire
-    brands = core["brands"].copy()
-    compact_core = {**core, "brands": brands}
-    start, batch = 0, max(1, len(artwork) // 16)
-    while start < len(artwork):
-        end = min(start + batch, len(artwork))
-        for name in artwork[start:end]:
-            brand = brands[name]
-            brands[name] = {**brand, "logo": provider_avatar(brand["short"], brand["color"]),
-                            "logo_source": "monogram"}
-        wire = _gzip_bytes(compact_core)
-        if len(wire) <= available_bytes:
-            break
-        start, batch = end, batch * 2
-    print(f"[app_payload] core byte budget replaced {end} artwork entries with monograms", flush=True)
-    return compact_core, wire
+    fitted, wire, _report = fit_core_to_budget(core, available_bytes)
+    return fitted, wire
 
 
 def _asset(
@@ -646,9 +619,15 @@ def _package(
     release_base = f"https://github.com/{repo}/releases/download/{tag}"
     from app_payload_bank_history_asset import ASSET_KIND, NAMESPACE, critical_core, encode_envelope
     catalogue = core.get(NAMESPACE)
+    from app_payload_core_budget import core_budget_manifest_entry, fit_core_to_budget
     from app_payload_network_budget import CORE_MAX_BYTES
+    from payload_crypto import ASSET_ENC_OVERHEAD
 
-    core, core_wire = _core_with_logo_budget(critical_core(core), CORE_MAX_BYTES)
+    core, core_wire, core_budget_report = fit_core_to_budget(
+        critical_core(core),
+        CORE_MAX_BYTES,
+        transfer_overhead=ASSET_ENC_OVERHEAD if enc_key else 0,
+    )
     files: Dict[str, Any] = {
         "core": _asset(out_dir, "core", run_date, core_wire, release_base, enc_key),
         "details": _asset(out_dir, "details", run_date, _gzip_bytes(details), release_base, enc_key),
@@ -698,6 +677,7 @@ def _package(
         "tag": tag,
         "counts": counts,
         "schedule": _ingest_schedule(),
+        "core_budget": core_budget_manifest_entry(core_budget_report),
         "files": files,
     }
     if direct_delivery:

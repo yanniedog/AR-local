@@ -25,6 +25,12 @@ MANIFEST_MAX_BYTES = 64 * KIB
 # undersized for the locked dual-schema rollout on real CDR shape. 12 MiB
 # keeps a finite mobile ceiling with headroom; ROLLING_TOTAL stays 16 MiB so
 # core+details+search for that observation (~11.3 MiB) still fit.
+#
+# Core hard cap stays 1 MiB (AR-app startup-core contract). Logo-heavy editions
+# measured 988,171 B (~94%) on 2026-12-05; the old trim order silently stripped
+# `exact_rate_moves` before demoting artwork. Soft utilization target 80% and
+# logo-first demotion live in `app_payload_core_budget.py`; omit moves only as
+# last resort with an explicit manifest `core_budget` flag (synthesis P0.4).
 CORE_MAX_BYTES = 1 * MIB
 DETAILS_MAX_BYTES = 12 * MIB
 SEARCH_INDEX_MAX_BYTES = 2 * MIB
