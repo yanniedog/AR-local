@@ -63,7 +63,9 @@ def test_capture_deadline_reserves_cleanup_before_quiet_hours():
     assert recovery.capture_timeout(late + timedelta(minutes=1)) == 15
 
 
-@pytest.mark.parametrize("status", [403, 404, 406, 429, 500, "invalid_response", "circuit_open"])
+@pytest.mark.parametrize("status", [
+    403, 404, 406, 429, 500, "invalid_response", "upstream_gateway_html", "circuit_open",
+])
 def test_every_failure_category_remains_eligible_for_later_probe(tmp_path, status):
     requests = [{"provider_dir": "Provider", "phase": "product_detail", "product_id": "p1",
                  "request_key": "r1", "url": "https://bank.example/p1", "status": status}]

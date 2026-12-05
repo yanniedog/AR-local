@@ -62,6 +62,12 @@ class FetchFailure(NamedTuple):
     negotiate: bool
 
 
+def _looks_like_html_gateway(text: str) -> bool:
+    """True when a 2xx body is an HTML interstitial instead of CDR JSON."""
+    head = str(text or "").lstrip("\ufeff \t\r\n")[:256].lower()
+    return head.startswith("<!doctype html") or head.startswith("<html")
+
+
 def _authentication_evidence(status: Any, text: str = "") -> Optional[str]:
     """Return a compact matching clause from the normalized response input."""
     if dependency_failure_evidence(status, text) is not None:
@@ -182,6 +188,11 @@ def classify_fetch_failure(status: Any, text: str = "") -> FetchFailure:
         return FetchFailure("transient_upstream", True, False)
     if isinstance(status, int) and 500 <= status <= 595:
         return FetchFailure("transient_upstream", True, True)
+    if isinstance(status, int) and 200 <= status < 400 and _looks_like_html_gateway(original):
+        # Bank of China (and similar gateways) intermittently return a portal HTML
+        # page with HTTP 200 instead of CDR JSON. Version negotiation cannot repair
+        # that; retry the same request when the budget allows.
+        return FetchFailure("upstream_gateway_html", True, False)
     if isinstance(status, int) and 200 <= status < 400:
         return FetchFailure("invalid_response", False, True)
     return FetchFailure("upstream_rejection", False, True)

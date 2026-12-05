@@ -437,15 +437,19 @@ def fetch_with_retries(
         last_status, last_text = status, text
         last_retry_after = retry_after
         failure = classify_fetch_failure(status, text)
-        if status < 400 or not retry_on(status) or not failure.retryable:
+        gateway_html = failure.category == "upstream_gateway_html"
+        # HTML gateway interstitials arrive as HTTP 200; do not treat them as
+        # successful JSON captures. Retry when the failure is marked retryable.
+        should_retry = gateway_html or (status >= 400 and retry_on(status) and failure.retryable)
+        if not should_retry:
             return FetchResult(
-                ok=200 <= status < 300,
+                ok=200 <= status < 300 and not gateway_html,
                 status=status,
                 url=url,
                 text=text,
                 attempts=attempt,
                 retry_after=retry_after,
-                failure_category=None if 200 <= status < 300 else failure.category,
+                failure_category=None if (200 <= status < 300 and not gateway_html) else failure.category,
                 retryable=failure.retryable,
                 body_sha256=last_body_sha256,
             )
