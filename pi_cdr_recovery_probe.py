@@ -84,6 +84,14 @@ def probe_request(url: str, *, phase: str, product_id: str = "", deadline: float
                 attempt["validation_error"] = shape_error
             if failure.category == "incompatible_version":
                 versions = [v for v in parse_supported_versions(text) if v not in attempted_versions] + versions
+            if (failure.category == "upstream_gateway_html" and failure.retryable
+                    and len(attempts) < PROBE_HTTP_POLICY.max_total_attempts
+                    and time.monotonic() < stop):
+                # Same-version retry only — HTML interstitials are not version faults.
+                attempted_versions.discard(version)
+                versions.insert(0, version)
+                time.sleep(min(PROBE_DNS_RETRY_DELAY_SECONDS, max(0.0, stop - time.monotonic())))
+                continue
             if not failure.negotiate:
                 break
         except HttpPolicyError as error:

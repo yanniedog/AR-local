@@ -63,9 +63,31 @@ class FetchFailure(NamedTuple):
 
 
 def _looks_like_html_gateway(text: str) -> bool:
-    """True when a 2xx body is an HTML interstitial instead of CDR JSON."""
-    head = str(text or "").lstrip("\ufeff \t\r\n")[:256].lower()
-    return head.startswith("<!doctype html") or head.startswith("<html")
+    """True when a 2xx body is an HTML interstitial instead of CDR JSON.
+
+    Tolerates a bounded leading preamble (BOM, whitespace, HTML comments, XML
+    declarations) before the doctype or root element.
+    """
+    head = str(text or "").lstrip("\ufeff")[:2048]
+    remaining = head
+    for _ in range(8):
+        remaining = remaining.lstrip(" \t\r\n")
+        lower = remaining.lower()
+        if lower.startswith("<!--"):
+            end = remaining.find("-->")
+            if end < 0:
+                return False
+            remaining = remaining[end + 3:]
+            continue
+        if lower.startswith("<?xml"):
+            end = remaining.find("?>")
+            if end < 0:
+                return False
+            remaining = remaining[end + 2:]
+            continue
+        break
+    check = remaining.lstrip(" \t\r\n")[:256].lower()
+    return check.startswith("<!doctype html") or check.startswith("<html")
 
 
 def _authentication_evidence(status: Any, text: str = "") -> Optional[str]:

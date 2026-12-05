@@ -224,6 +224,29 @@ def test_probe_negotiates_advertised_version_with_small_budget(monkeypatch):
     assert result["complete_capture"] is False
 
 
+def test_probe_retries_gateway_html_on_the_same_version(monkeypatch):
+    body = (Path(__file__).parent / "fixtures" / "cdr-september7" / "defence.json").read_text()
+    detail = json.loads(body)["product_detail"]["body"]
+    product_id = detail["data"]["productId"]
+    html = b"<!-- interstitial --><!DOCTYPE html><html><body>gateway</body></html>"
+    fetch = Mock(side_effect=[
+        SimpleNamespace(status=200, body=html),
+        SimpleNamespace(status=200, body=json.dumps(detail).encode()),
+    ])
+    monkeypatch.setattr(probe, "request_https", fetch)
+    monkeypatch.setattr(probe.time, "sleep", Mock())
+    result = probe.probe_request(
+        "https://bank.example/products/" + product_id,
+        phase="product_detail", product_id=product_id,
+        deadline=probe.time.monotonic() + 60,
+    )
+    assert result["ok"] is True
+    assert [(row["status"], row["version"], row.get("failure_category")) for row in result["attempts"]] == [
+        (200, 7, "upstream_gateway_html"), (200, 7, None),
+    ]
+    assert fetch.call_args_list[0].args == fetch.call_args_list[1].args
+
+
 @pytest.mark.parametrize("fixture", [
     "cdr-canary-2026-09-07/Police Bank-null-detail.json",
     "public_rates/anz-progress-saver-cdr-20261014.json",

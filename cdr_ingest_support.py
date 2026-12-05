@@ -33,7 +33,8 @@ from cdr_product_classification import (
 from cdr_raw_attempt_journal import RawAttemptJournal, utc_now as attempt_utc_now
 from cdr_register_validation import register_summary_error
 from cdr_compatibility import (
-    classify_fetch_failure, parse_supported_versions, response_shape_error,
+    _looks_like_html_gateway, classify_fetch_failure, parse_supported_versions,
+    response_shape_error,
 )
 
 # -----------------------------------------------------------------------------
@@ -348,7 +349,13 @@ def http_request(
         redirects = response.redirects
         retry_after = _parse_retry_after(response.headers.get("retry-after"))
         text = body.decode("utf-8", errors="replace")
-        outcome = "success" if status < 400 else "http_error"
+        if status < 400 and _looks_like_html_gateway(text):
+            # Wire status is 2xx, but the body is a gateway interstitial — not CDR JSON.
+            outcome = "http_error"
+            error_code = "upstream_gateway_html"
+            error_message = "HTML gateway interstitial instead of CDR JSON"
+        else:
+            outcome = "success" if status < 400 else "http_error"
     except HttpPolicyError as error:
         status = error.status
         retry_after = None
@@ -633,6 +640,24 @@ def fetch_cdr_json(
                     if x in queue:
                         queue.remove(x)
                     queue.insert(0, x)
+
+        # Gateway HTML cannot be repaired by version negotiation, but remaining
+        # shared attempts should stay on the same x-v instead of being stranded
+        # in the multi-version reserve.
+        if (failure.category == "upstream_gateway_html" and failure.retryable
+                and remaining > 0 and (deadline is None or time.monotonic() < deadline)):
+            tried.discard(v)
+            if v in queue:
+                queue.remove(v)
+            queue.insert(0, v)
+            pace = max(sleep_ms / 1000.0, 0.25)
+            if res.retry_after:
+                pace = max(pace, res.retry_after)
+            if deadline is not None:
+                pace = min(pace, max(0.0, deadline - time.monotonic()))
+            if pace > 0:
+                time.sleep(pace)
+            continue
 
         # Version changes cannot repair DNS, authentication, missing endpoints
         # or explicit invalid provider data. Keep the real error and stop here.
