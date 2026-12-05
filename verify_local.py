@@ -108,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         "site/ar-ribbon-tree.js",
         "api/latest",
         "api/ingest-schedule",
+        "api/catalogue/health",
         "economic-data/",
         "api/economic-data/catalog",
         "api/home-loan-rates/rba/history",
