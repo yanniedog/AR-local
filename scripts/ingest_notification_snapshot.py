@@ -196,7 +196,16 @@ def remote_snapshot():
         ingest = {"status": "CHECK_FAILED"}
     else:
         try:
-            ingest = watch.ingest_checks(Observer(), root, now, units=units)
+            try:
+                ingest = watch.ingest_checks(
+                    Observer(), root, now, units=units,
+                    persist_catalogue_report=False,
+                )
+            except TypeError:
+                # Pre-catalogue-SLO detectors lack the kwarg; still read-only.
+                ingest = watch.ingest_checks(
+                    Observer(), root, now, units=units
+                )
         except Exception:
             ingest = {"status": "CHECK_FAILED"}
     safe_units = []
@@ -294,9 +303,13 @@ def _pi_facets(value, now, expected, start_due):
             unknown.append("ingest_facets_unverified")
         else:
             for row in facets:
-                if (isinstance(row, dict) and row.get("key") == "ingest-schedule:" + expected
-                        and row.get("healthy") is False):
+                if not isinstance(row, dict) or row.get("healthy") is not False:
+                    continue
+                key = row.get("key")
+                if key == "ingest-schedule:" + expected:
                     failures.append("scheduled_ingest_not_started")
+                elif key == "catalogue-slo:" + expected:
+                    failures.append("catalogue_drop_slo")
         daily = next(row for row in units if row["unit"] == UNITS[0])
         if (_timestamp(daily.get("started_at")) or datetime.min.replace(tzinfo=timezone.utc)) < start_due - timedelta(minutes=30):
             failures.append("scheduled_ingest_not_started")
