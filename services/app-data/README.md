@@ -22,7 +22,9 @@ limits are enforced. The service naming expression is checked against the publis
 contract in CI. Mutable upstream requests carry a freshness nonce, and both legacy
 representations vary by digest header; internal cache namespace 2 avoids older cached
 responses. Current asset inventory
-is below the 8MiB encoded-content cap; oversized future assets fail explicitly.
+is below the 12MiB encoded-content cap (aligned with DETAILS_MAX_BYTES); oversized
+future assets fail explicitly. Per-isolate concurrency allows up to 8 in-flight
+upstream fetches so parallel manifest+core+dates cold starts do not 503.
 Content-Encoding is intentionally absent: frozen gzip bytes and hashes must survive
 HTTP delivery unchanged. Mutable aliases cache for30seconds, revision tags for1year.
 Historical ARE1 decoding additionally requires the exact frozen ciphertext SHA256;
