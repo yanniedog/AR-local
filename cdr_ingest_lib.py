@@ -19,6 +19,7 @@ from cdr_compatibility import (
     HolderVersionCache, ProductIndexTracker, classify_fetch_failure, pagination_accounting_error,
     compact_failure_evidence,
 )
+from cdr_detail_failure_account import failure_record, write_detail_failure
 from cdr_partial_index import provider_index_diagnostics as _provider_index_diagnostics
 from cdr_ingest_resume import existing_product_leaves, usable_cached_detail
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError, sanitize_url
@@ -220,18 +221,32 @@ def _fetch_bank_detail(
     if res.ok and parsed is not None and not has_cdr_errors(parsed):
         detail_path.write_text(res.text, encoding="utf-8")
         return _DetailOutcome(True, _provider_available(res)) if with_availability else True
+    fields = _fetch_failure_fields(res)
     append_failure(
         date_root,
         {
             "phase": "product_detail",
             "bank": bank_dir_name,
             "product_id": pid,
-            **_fetch_failure_fields(res),
+            **fields,
             "snippet": (res.text or "")[:500],
         },
         lock=failure_lock,
     )
     (leaf / "product-detail.error.txt").write_text(res.text or "", encoding="utf-8")
+    # Sidecar lets audits distinguish decisive upstream defects from unexplained gaps
+    # without inventing a product body or borrowing public reference rates.
+    write_detail_failure(
+        leaf,
+        failure_record(
+            product_id=pid,
+            status=fields["status"],
+            text=res.text or "",
+            failure_category=fields["failure_category"],
+            retryable=fields["retryable"],
+            version=res.version,
+        ),
+    )
     return _DetailOutcome(False, _provider_available(res)) if with_availability else False
 
 

@@ -9,7 +9,7 @@ those attempts.
 Included when the file still exists:
 
 - `runs/<day>/` including `banks/` (`product-detail.json`, `product-id.txt`,
-  `product-detail.error.txt`, `failures.jsonl`), `holders/`,
+  `product-detail.error.txt`, `product-detail.failure.json`, `failures.jsonl`), `holders/`,
   `_raw-attempt-journals`, `attempt-evidence`, `_failed_attempts`, `_revisions`
 - `_exports/` for that day, including `local-cdr.sqlite` and
   `banks-YYYY-MM-DD.json` / `.xlsx` when those are the surviving reconstruction
@@ -171,7 +171,7 @@ The manifest `coverage` is one of `wire_raw`, `exports_only`, `partial`, or
 
 | Class | Meaning |
 |--------|---------|
-| `wire_raw` | A banks-tree `product-detail.json` / `product-id.txt` / `product-detail.error.txt`, or bytes under `_raw-attempt-journals`, `attempt-evidence`, or `_failed_attempts`, still exist |
+| `wire_raw` | A banks-tree `product-detail.json` / `product-id.txt` / `product-detail.error.txt` / `product-detail.failure.json`, or bytes under `_raw-attempt-journals`, `attempt-evidence`, or `_failed_attempts`, still exist |
 | `exports_only` | Surviving `_exports` (including sqlite and `banks-YYYY-MM-DD.json` / `.xlsx`) and no wire body |
 | `partial` | Some other day-keyed bytes, and neither wire bodies nor exports |
 | `gap` | Permanent gaps `2026-05-14`, `2026-06-26`, `2026-10-08`, `2026-10-09` and `2026-10-10` only. `YYYY-MM-DD.GAP.json` markers, no fabricated archive |
