@@ -17,10 +17,16 @@ MIB = 1024 * KIB
 MANIFEST_MAX_BYTES = 64 * KIB
 # Historical catalogues are a deferred optional capability, never critical core.
 # Expanded banking/non-bank capture measured 611,125 B core and 5,102,102 B
-# details (2026-11-14). Keep finite ceilings and history detached, without
-# dropping current products to meet the former banking-only transfer policy.
+# details (2026-11-14, legacy projection only). Schema-v2 dual packing keeps
+# every legacy product field and attaches `standardized` (PR #1242); the
+# 2026-12-05 guarded canary details asset measured 9,513,543 B gzip
+# (`quality-operation-gh-47437635487-1`, commit 6b07e514…), while the same
+# catalogue's legacy-only projection stayed ~5.15 MiB. 8 MiB was therefore
+# undersized for the locked dual-schema rollout on real CDR shape. 12 MiB
+# keeps a finite mobile ceiling with headroom; ROLLING_TOTAL stays 16 MiB so
+# core+details+search for that observation (~11.3 MiB) still fit.
 CORE_MAX_BYTES = 1 * MIB
-DETAILS_MAX_BYTES = 8 * MIB
+DETAILS_MAX_BYTES = 12 * MIB
 SEARCH_INDEX_MAX_BYTES = 2 * MIB
 OTHER_ASSET_MAX_BYTES = 1 * MIB
 ROLLING_TOTAL_MAX_BYTES = 16 * MIB
