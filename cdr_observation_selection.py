@@ -280,14 +280,17 @@ def same_day_selection_reason(state: Path, current: Mapping, incoming: Mapping,
                                for provider, pid in sorted(gone & withdrawals)]
         ledger_withdrawals = [{"provider": provider, "product_id": pid}
                               for provider, pid in sorted(ledger_expected)]
-        # Only actually removed identities earn an allowance. Scope exclusions,
-        # fresh-index withdrawals, and durable ledger source withdrawals qualify.
-        allowance = list(exclusions) + removed_withdrawals + ledger_withdrawals
-        removed_rates = add_excluded_rate_counts(old, allowance)
+        # Only query the rate DB when scope exclusions exist (prior semantics).
+        # When that path is open, also credit ledger source withdrawals.
+        rate_allowance = list(exclusions) + removed_withdrawals
+        if exclusions and ledger_withdrawals:
+            rate_allowance = rate_allowance + ledger_withdrawals
+        removed_rates = add_excluded_rate_counts(
+            old, rate_allowance if exclusions else [])
         excluded_rates = sum(row["previous_rate_rows"] for row in exclusions)
         withdrawn_rates = removed_rates - excluded_rates
         unexplained = missing - {(row["provider"], row["product_id"]) for row in exclusions}
-        if (exclusions or ledger_expected or removed_withdrawals) and reconciliation is not None:
+        if (exclusions or ledger_expected) and reconciliation is not None:
             reconciliation.update(
                 schema_version=1, policy="verified_explicit_cdr_scope_exclusions",
                 previous_products=len(before), candidate_products=len(after),
@@ -304,7 +307,7 @@ def same_day_selection_reason(state: Path, current: Mapping, incoming: Mapping,
             )
         if unexplained:
             return "previously_captured_products_missing_without_fresh_withdrawal"
-        if (allowance and int(new_coverage.get("eligible_rate_rows") or 0)
+        if (exclusions and int(new_coverage.get("eligible_rate_rows") or 0)
                 < int(old_coverage.get("eligible_rate_rows") or 0) - removed_rates):
             return "in_scope_rate_coverage_regressed"
         improved = bool(after - before)
