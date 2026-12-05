@@ -180,3 +180,61 @@ def test_package_manifest_exposes_core_budget_and_keeps_moves(tmp_path) -> None:
     assert budget["core_max_bytes"] == CORE_MAX_BYTES
     assert budget["within_utilization_target"] is True
     assert budget["core_utilization"] <= CORE_UTILIZATION_TARGET
+
+
+def test_absent_moves_are_not_reported_as_retained() -> None:
+    core = {"brands": {}, "sections": {}}
+    _fitted, _wire, report = fit_core_to_budget(core, CORE_MAX_BYTES)
+    assert report["exact_rate_moves_retained"] is False
+    assert report["exact_rate_moves_omitted"] is False
+    assert core_budget_manifest_entry(report)["exact_rate_moves"] == "absent"
+
+
+def test_demotion_skips_replacements_that_grow_wire() -> None:
+    # Tiny already-monogram-sized "artwork" that a real monogram cannot beat.
+    tiny = "data:image/png;base64," + base64.b64encode(b"x").decode()
+    core = {
+        "brands": {
+            "Tiny": {
+                "logo": tiny,
+                "logo_source": "artwork",
+                "short": "T",
+                "color": "#123456",
+            }
+        },
+        "exact_rate_moves": {"Savings": {"p": {"previous": 0.01, "current": 0.02}}},
+    }
+    before = len(gzip_core(core))
+    fitted, wire, report = fit_core_to_budget(core, max(64, before - 1))
+    assert "exact_rate_moves" in fitted or report["exact_rate_moves_omitted"]
+    # Must not keep a larger monogram in place of the tiny artwork.
+    if report["artwork_demoted"] == 0:
+        assert fitted["brands"]["Tiny"]["logo_source"] == "artwork"
+        assert fitted["brands"]["Tiny"]["logo"] == tiny
+    assert len(wire) <= before or "exact_rate_moves" not in fitted
+
+
+def test_encrypted_fit_reserves_are1_overhead(tmp_path) -> None:
+    from payload_crypto import ASSET_ENC_OVERHEAD
+    from app_payload_build import _package
+
+    assert ASSET_ENC_OVERHEAD == 32
+    core = _pressure_core(brands=80, moves=500)
+    # Near soft target with overhead reserved — must still package cleanly.
+    key = hashlib.sha256(b"core-budget-enc-test").digest()
+    manifest = _package(
+        core,
+        {"schema_version": 1, "products": {}},
+        "2026-12-05",
+        tmp_path / "enc",
+        repo="yanniedog/AR-local",
+        tag="app-payload-rolling",
+        counts={"products": 1},
+        enc_key=key,
+    )
+    budget = manifest["core_budget"]
+    assert budget["transfer_overhead"] == ASSET_ENC_OVERHEAD
+    assert budget["core_bytes"] == manifest["files"]["core"]["bytes"]
+    assert budget["gzip_bytes"] + ASSET_ENC_OVERHEAD == budget["core_bytes"]
+    assert budget["exact_rate_moves"] == "retained"
+    assert budget["core_bytes"] <= CORE_MAX_BYTES

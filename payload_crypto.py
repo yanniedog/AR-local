@@ -30,6 +30,8 @@ from typing import Optional
 MAGIC = b"ARE1"
 NONCE_LEN = 12
 KEY_LEN = 32
+# ARE1 | 12-byte nonce | ciphertext+16-byte GCM tag
+ASSET_ENC_OVERHEAD = len(MAGIC) + NONCE_LEN + 16
 ALG = "aes-256-gcm"
 
 ENV_FLAG = "AR_LOCAL_PAYLOAD_ENC"

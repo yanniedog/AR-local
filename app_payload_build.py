@@ -621,9 +621,12 @@ def _package(
     catalogue = core.get(NAMESPACE)
     from app_payload_core_budget import core_budget_manifest_entry, fit_core_to_budget
     from app_payload_network_budget import CORE_MAX_BYTES
+    from payload_crypto import ASSET_ENC_OVERHEAD
 
     core, core_wire, core_budget_report = fit_core_to_budget(
-        critical_core(core), CORE_MAX_BYTES
+        critical_core(core),
+        CORE_MAX_BYTES,
+        transfer_overhead=ASSET_ENC_OVERHEAD if enc_key else 0,
     )
     files: Dict[str, Any] = {
         "core": _asset(out_dir, "core", run_date, core_wire, release_base, enc_key),

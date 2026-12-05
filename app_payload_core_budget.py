@@ -3,13 +3,16 @@
 `exact_rate_moves` is product differentiation. Under byte pressure the trim order
 is:
 
-1. Demote embedded artwork logos to monograms.
-2. Only if still over the hard cap, omit `exact_rate_moves` and return an
+1. Demote embedded artwork logos to monograms (only when the replacement shrinks
+   compressed size).
+2. Only if still over the hard transfer cap, omit `exact_rate_moves` and return an
    explicit report so the publisher can surface a manifest flag — never a silent
    strip.
 
 Artwork demotion is preferred over raising the download forever; the hard core
-cap itself lives in ``app_payload_network_budget.CORE_MAX_BYTES``.
+cap itself lives in ``app_payload_network_budget.CORE_MAX_BYTES``. Callers that
+encrypt assets must pass the ARE1 envelope overhead so fitting uses transferred
+bytes.
 """
 
 from __future__ import annotations
@@ -41,12 +44,23 @@ def _artwork_names(brands: Mapping[str, Any]) -> list[str]:
     )
 
 
+def _monogram_brand(brand: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        **brand,
+        "logo": provider_avatar(
+            str(brand.get("short") or "?"),
+            str(brand.get("color") or "#0b1220"),
+        ),
+        "logo_source": "monogram",
+    }
+
+
 def _demote_artwork(
     core: MutableMapping[str, Any],
     *,
     available_bytes: int,
 ) -> tuple[dict[str, Any], bytes, int]:
-    """Replace artwork logos with monograms until the wire fits or none remain."""
+    """Replace artwork with monograms only when the gzip wire shrinks."""
     brands_src = core.get("brands")
     if not isinstance(brands_src, Mapping):
         wire = gzip_core(core)
@@ -64,16 +78,30 @@ def _demote_artwork(
     wire = gzip_core(compact_core)
     while start < len(artwork) and len(wire) > available_bytes:
         end = min(start + batch, len(artwork))
-        for name in artwork[start:end]:
-            brand = brands[name]
-            brands[name] = {
-                **brand,
-                "logo": provider_avatar(str(brand.get("short") or "?"), str(brand.get("color") or "#0b1220")),
-                "logo_source": "monogram",
-            }
-            demoted += 1
-        wire = gzip_core(compact_core)
-        start, batch = end, batch * 2
+        names = artwork[start:end]
+        snapshot = {name: brands[name] for name in names}
+        for name in names:
+            brands[name] = _monogram_brand(brands[name])
+        candidate = gzip_core(compact_core)
+        if len(candidate) < len(wire):
+            wire = candidate
+            demoted += len(names)
+            start, batch = end, batch * 2
+            continue
+        for name, brand in snapshot.items():
+            brands[name] = brand
+        for name in names:
+            if len(wire) <= available_bytes:
+                break
+            previous = brands[name]
+            brands[name] = _monogram_brand(previous)
+            candidate = gzip_core(compact_core)
+            if len(candidate) < len(wire):
+                wire = candidate
+                demoted += 1
+            else:
+                brands[name] = previous
+        start, batch = end, max(1, batch // 2)
     if demoted:
         print(
             f"[app_payload] core byte budget replaced {demoted} artwork entries with monograms",
@@ -82,59 +110,95 @@ def _demote_artwork(
     return compact_core, wire, demoted
 
 
+def _moves_disposition(*, had_moves: bool, omitted: bool, retained: bool) -> str:
+    if omitted:
+        return "omitted"
+    if retained:
+        return "retained"
+    if had_moves:
+        return "omitted"
+    return "absent"
+
+
 def _report_for(
     working: Mapping[str, Any],
     wire: bytes,
     *,
     available_bytes: int,
+    transfer_overhead: int,
     artwork_demoted: int,
     exact_rate_moves_omitted: bool,
+    had_moves: bool,
 ) -> dict[str, Any]:
+    transferred = len(wire) + transfer_overhead
     target_bytes = int(available_bytes * CORE_UTILIZATION_TARGET)
+    retained = "exact_rate_moves" in working
+    disposition = _moves_disposition(
+        had_moves=had_moves, omitted=exact_rate_moves_omitted, retained=retained
+    )
     return {
-        "exact_rate_moves_retained": "exact_rate_moves" in working,
+        "exact_rate_moves_retained": retained,
         "exact_rate_moves_omitted": exact_rate_moves_omitted,
+        "exact_rate_moves_disposition": disposition,
+        "exact_rate_moves_present_in_input": had_moves,
         "artwork_demoted": artwork_demoted,
-        "core_bytes": len(wire),
+        "gzip_bytes": len(wire),
+        "transfer_overhead": transfer_overhead,
+        "core_bytes": transferred,
         "core_max_bytes": available_bytes,
-        "core_utilization": round(len(wire) / available_bytes, 4),
+        "core_utilization": round(transferred / available_bytes, 4),
         "utilization_target_bytes": target_bytes,
-        "within_utilization_target": len(wire) <= target_bytes,
+        "within_utilization_target": transferred <= target_bytes,
     }
 
 
 def fit_core_to_budget(
     core: Mapping[str, Any],
     available_bytes: int,
+    *,
+    transfer_overhead: int = 0,
 ) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
-    """Return ``(core, wire, report)`` that respects ``available_bytes``.
+    """Return ``(core, wire, report)`` that respects transferred ``available_bytes``.
 
-    Trim order:
+    ``transfer_overhead`` is added to gzip wire size for budget math (ARE1 envelope
+    when packaging encrypted assets). Trim order:
 
     1. If over the soft utilization target (~80%), demote artwork toward that
-       target while keeping ``exact_rate_moves``.
-    2. If still over the hard cap, demote any remaining artwork.
+       target while keeping ``exact_rate_moves`` (skip replacements that grow).
+    2. If still over the hard transfer cap, demote any remaining artwork.
     3. Only then omit ``exact_rate_moves``, and report it so the publisher can
        set an explicit manifest flag — never a silent strip.
     """
     if not isinstance(available_bytes, int) or isinstance(available_bytes, bool) or available_bytes <= 0:
         raise ValueError("core budget must be a positive integer")
+    if (
+        not isinstance(transfer_overhead, int)
+        or isinstance(transfer_overhead, bool)
+        or transfer_overhead < 0
+    ):
+        raise ValueError("transfer overhead must be a non-negative integer")
+    payload_budget = available_bytes - transfer_overhead
+    if payload_budget <= 0:
+        raise ValueError("transfer overhead leaves no room for core gzip bytes")
 
+    had_moves = "exact_rate_moves" in core
     working = dict(core)
     wire = gzip_core(working)
     demoted = 0
-    target_bytes = int(available_bytes * CORE_UTILIZATION_TARGET)
+    target_payload = max(1, int(available_bytes * CORE_UTILIZATION_TARGET) - transfer_overhead)
 
-    if len(wire) > target_bytes:
-        working, wire, demoted = _demote_artwork(working, available_bytes=target_bytes)
+    if len(wire) > target_payload:
+        working, wire, demoted = _demote_artwork(working, available_bytes=target_payload)
 
-    if len(wire) > available_bytes:
-        more_core, more_wire, more_demoted = _demote_artwork(working, available_bytes=available_bytes)
+    if len(wire) > payload_budget:
+        more_core, more_wire, more_demoted = _demote_artwork(
+            working, available_bytes=payload_budget
+        )
         working, wire = more_core, more_wire
         demoted += more_demoted
 
     omitted = False
-    if len(wire) > available_bytes and "exact_rate_moves" in working:
+    if len(wire) > payload_budget and "exact_rate_moves" in working:
         # Last resort only — caller must publish this on the manifest.
         working = {key: value for key, value in working.items() if key != "exact_rate_moves"}
         wire = gzip_core(working)
@@ -149,18 +213,29 @@ def fit_core_to_budget(
         working,
         wire,
         available_bytes=available_bytes,
+        transfer_overhead=transfer_overhead,
         artwork_demoted=demoted,
         exact_rate_moves_omitted=omitted,
+        had_moves=had_moves,
     )
 
 
 def core_budget_manifest_entry(report: Mapping[str, Any]) -> dict[str, Any]:
     """Stable manifest field for consumers and publish-day health checks."""
-    omitted = bool(report.get("exact_rate_moves_omitted"))
+    disposition = str(
+        report.get("exact_rate_moves_disposition")
+        or _moves_disposition(
+            had_moves=bool(report.get("exact_rate_moves_present_in_input")),
+            omitted=bool(report.get("exact_rate_moves_omitted")),
+            retained=bool(report.get("exact_rate_moves_retained")),
+        )
+    )
     return {
-        "exact_rate_moves": "omitted" if omitted else "retained",
+        "exact_rate_moves": disposition,
         "artwork_demoted": int(report.get("artwork_demoted") or 0),
         "core_bytes": int(report["core_bytes"]),
+        "gzip_bytes": int(report.get("gzip_bytes") or report["core_bytes"]),
+        "transfer_overhead": int(report.get("transfer_overhead") or 0),
         "core_max_bytes": int(report["core_max_bytes"]),
         "core_utilization": report["core_utilization"],
         "utilization_target": CORE_UTILIZATION_TARGET,
