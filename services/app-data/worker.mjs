@@ -1,5 +1,8 @@
 // Public app data, private release keys. Never serve a key or accept an arbitrary URL.
-export const MAX_BYTES = 8 * 1024 * 1024;
+// Align with DETAILS_MAX_BYTES (12 MiB) so dual-schema details (~9.5 MiB) fit.
+export const MAX_BYTES = 12 * 1024 * 1024;
+// Parallel cold-start (manifest + core + dates + details) needs headroom past 2.
+export const MAX_ACTIVE = 8;
 const MAGIC = new TextEncoder().encode('ARE2');
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
@@ -159,7 +162,7 @@ export async function handleRequest(request, env, ctx, fetcher = fetch, cache = 
     const edge = route.uncached ? null : cache;
     const cached = await edge?.match(cacheKey.toString());
     if (cached) return cached;
-    if (active >= 2) return failure(503);
+    if (active >= MAX_ACTIVE) return failure(503);
     active++;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);

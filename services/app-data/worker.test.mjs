@@ -2,7 +2,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { MAX_BYTES, PAYLOAD, decodeRelease, handleRequest, releaseRoute } from './worker.mjs';
+import { MAX_ACTIVE, MAX_BYTES, PAYLOAD, decodeRelease, handleRequest, releaseRoute } from './worker.mjs';
 
 const keyBytes = new Uint8Array(32).fill(31);
 const hex = b => Buffer.from(b).toString('hex');
@@ -349,6 +349,35 @@ test('older candidate index fetch can never overwrite a newer one', async () => 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(puts, []);
+});
+
+test('caps align with dual-schema details and parallel cold-start headroom', () => {
+  assert.equal(MAX_BYTES, 12 * 1024 * 1024);
+  assert.equal(MAX_ACTIVE, 8);
+});
+
+test('per-isolate concurrency saturates at MAX_ACTIVE with 503', async () => {
+  let releaseGate;
+  const gate = new Promise(resolve => { releaseGate = resolve; });
+  let started = 0;
+  const blockedOrigin = async () => {
+    started++;
+    await gate;
+    return new Response(wire);
+  };
+  const inFlight = Array.from({ length: MAX_ACTIVE }, () =>
+    handleRequest(request(), env, context, blockedOrigin, null));
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (started === MAX_ACTIVE) break;
+  }
+  const saturated = await handleRequest(request(), env, context, blockedOrigin, null);
+  assert.equal(saturated.status, 503);
+  assert.equal(saturated.headers.get('retry-after'), '2');
+  assert.equal(started, MAX_ACTIVE);
+  releaseGate();
+  const results = await Promise.all(inFlight);
+  assert.deepEqual(results.map(response => response.status), Array(MAX_ACTIVE).fill(200));
 });
 
 test('capability retains encrypted, redirect, rate, size and secret boundaries', async () => {
