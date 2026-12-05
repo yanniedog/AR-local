@@ -120,3 +120,95 @@ def test_hosted_client_binds_precheck_and_accepted_status(monkeypatch, fault, ex
         with pytest.raises(ValueError):
             execute()
     assert calls == expected
+
+
+def test_restricted_exit_codes_are_distinct_literals():
+    import pi_ci_client as client
+    import pi_deploy_verify as verify
+
+    assert verify.EXIT_VERIFY_FAIL == 1
+    assert verify.EXIT_SSH == 3
+    assert client.EXIT_VERIFY_FAIL == 1
+    assert client.EXIT_SSH == 3
+    assert verify.EXIT_SSH != verify.EXIT_VERIFY_FAIL
+    assert client.EXIT_SSH == verify.EXIT_SSH
+
+
+def test_restricted_ci_maps_ssh_transport_255_to_exit_ssh(monkeypatch, capsys):
+    """Hosted watchdog must not collapse SSH 255 into generic verify-fail (1)."""
+    import subprocess
+
+    import pi_ci_client as client
+    import pi_deploy_verify as verify
+
+    commit = "a" * 40
+    monkeypatch.setattr(verify, "origin_main_sha_local", lambda: commit)
+
+    def boom(*_a, **_k):
+        raise subprocess.CalledProcessError(
+            client.SSH_TRANSPORT_EXIT,
+            ["ssh", "ar-local-pi5", "status"],
+        )
+
+    monkeypatch.setattr(client, "execute", boom)
+    args = verify.build_parser().parse_args(["--restricted-ci", "--verify"])
+    code = verify.cmd_restricted_ci(args)
+    assert code == 3
+    assert code == verify.EXIT_SSH
+    assert code != verify.EXIT_VERIFY_FAIL
+    err = capsys.readouterr().err
+    assert "Restricted Pi verification failed" in err
+    assert "EXIT_SSH=3" in err
+    assert "CI_PI_ACCESS.md" in err
+
+
+def test_restricted_ci_protocol_errors_stay_verify_fail(monkeypatch):
+    import pi_ci_client as client
+    import pi_deploy_verify as verify
+
+    commit = "a" * 40
+    monkeypatch.setattr(verify, "origin_main_sha_local", lambda: commit)
+    monkeypatch.setattr(
+        client,
+        "execute",
+        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("no")),
+    )
+    args = verify.build_parser().parse_args(["--restricted-ci", "--verify"])
+    code = verify.cmd_restricted_ci(args)
+    assert code == 1
+    assert code == verify.EXIT_VERIFY_FAIL
+    assert code != verify.EXIT_SSH
+
+
+def test_git_ls_remote_timeout_is_verify_fail_not_ssh(monkeypatch, capsys):
+    import subprocess
+
+    import pi_deploy_verify as verify
+
+    monkeypatch.setattr(
+        verify,
+        "origin_main_sha_local",
+        lambda: (_ for _ in ()).throw(
+            subprocess.TimeoutExpired(cmd=["git", "ls-remote", "origin", "refs/heads/main"], timeout=120)
+        ),
+    )
+    args = verify.build_parser().parse_args(["--restricted-ci", "--verify"])
+    code = verify.cmd_restricted_ci(args)
+    assert code == 1
+    assert "expected commit lookup failed" in capsys.readouterr().err
+
+
+def test_activate_transport_loss_warns_ambiguous(monkeypatch, capsys):
+    import subprocess
+
+    import pi_ci_client as client
+
+    err = subprocess.TimeoutExpired(
+        cmd=["ssh", "ar-local-pi5", "activate " + ("a" * 64)],
+        timeout=3900,
+    )
+    assert client.map_hosted_error(err) == 3
+    text = capsys.readouterr().err
+    assert "Ambiguous restricted activation outcome" in text
+    assert "Do not retry the same plan" in text or "do not retry the same plan" in text
+    assert "receipts" in text

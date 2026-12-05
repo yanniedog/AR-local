@@ -4,8 +4,71 @@ import json
 import os
 import re
 import subprocess
+import sys
+from pathlib import Path
 
 from pi_ci_snapshot import MANAGER_WATCHDOGS_OFF, check_snapshot
+
+# Align with pi_deploy_verify EXIT_*; keep local to avoid import cycles.
+EXIT_VERIFY_FAIL = 1
+EXIT_SSH = 3
+SSH_TRANSPORT_EXIT = 255
+
+
+def _error_cmd(error: BaseException) -> list[str]:
+    cmd = getattr(error, "cmd", None)
+    if isinstance(cmd, (list, tuple)):
+        return [str(part) for part in cmd]
+    if isinstance(cmd, str) and cmd.strip():
+        return cmd.split()
+    return []
+
+
+def _is_ssh_cmd(cmd: list[str]) -> bool:
+    return bool(cmd) and Path(cmd[0]).name == "ssh"
+
+
+def _remote_request(cmd: list[str]) -> str:
+    return cmd[-1] if len(cmd) >= 2 and _is_ssh_cmd(cmd) else ""
+
+
+def transport_failure(error: BaseException) -> bool:
+    """True when restricted SSH failed before a protocol JSON response."""
+    cmd = _error_cmd(error)
+    if not _is_ssh_cmd(cmd):
+        return False
+    if isinstance(error, subprocess.TimeoutExpired):
+        return True
+    return (
+        isinstance(error, subprocess.CalledProcessError)
+        and getattr(error, "returncode", None) == SSH_TRANSPORT_EXIT
+    )
+
+
+def map_hosted_error(error: BaseException) -> int:
+    """Classify hosted --restricted-ci failures; SSH 255/timeout -> EXIT_SSH."""
+    print("Restricted Pi verification failed: " + str(error), file=sys.stderr)
+    if not transport_failure(error):
+        return EXIT_VERIFY_FAIL
+    request = _remote_request(_error_cmd(error))
+    if request.startswith("activate "):
+        # Activate may have claimed the plan before the transport died.
+        print(
+            "Ambiguous restricted activation outcome (EXIT_SSH=3): "
+            "do not retry the same plan. Inspect Pi status/receipts "
+            "to learn whether production switched.",
+            file=sys.stderr,
+        )
+        return EXIT_SSH
+    # #1226 (manager watchdogs) does not install ar-local-ci; see CI_PI_ACCESS.md.
+    print(
+        "Restricted SSH transport failed (map to EXIT_SSH=3). "
+        "Workflow User=ar-local-ci; commission via "
+        "docs/CI_PI_ACCESS.md / deploy/pi/install-ci-access.sh "
+        "before treating this as deploy drift.",
+        file=sys.stderr,
+    )
+    return EXIT_SSH
 
 
 def call(command, *, host, timeout=120):
@@ -52,3 +115,20 @@ def execute(args, *, host, expected_commit, canary_sha256='', canary_tag=''):
                         or snapshot.get('acceptance') != 'POST_SWITCH_D027_VERIFIED'):
         raise ValueError('post-switch accepted release receipt differs')
     return 0
+
+
+def run_hosted(args, *, host, expected_commit, canary_sha256='', canary_tag='', smoke=None):
+    """Execute restricted protocol then optional HTTP smoke; map transport errors."""
+    try:
+        result = execute(
+            args,
+            host=host,
+            expected_commit=expected_commit,
+            canary_sha256=canary_sha256,
+            canary_tag=canary_tag,
+        )
+        if result or args.dry_run or smoke is None:
+            return result
+        return smoke()
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        return map_hosted_error(error)
