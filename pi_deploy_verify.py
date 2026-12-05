@@ -333,7 +333,11 @@ def run_ssh(
 def origin_main_sha_local() -> Optional[str]:
     # Read-only remote query: the immutable, root-owned production checkout has
     # no writable FETCH_HEAD or refs for the unprivileged watchdog.
-    query = run_local(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"])
+    try:
+        query = run_local(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"])
+    except subprocess.TimeoutExpired:
+        print("pi_deploy_verify: git ls-remote timed out", file=sys.stderr)
+        return None
     if query.returncode != 0:
         print(f"pi_deploy_verify: git ls-remote failed: {query.stderr.strip()}", file=sys.stderr)
         return None
@@ -951,25 +955,23 @@ def cmd_needs_pi(args: argparse.Namespace) -> int:
 
 def cmd_restricted_ci(args: argparse.Namespace) -> int:
     """Hosted CI path: status/check/activate only; never remote shell programs."""
-    from pi_ci_client import execute, map_hosted_error
+    from pi_ci_client import run_hosted
 
+    # Expected commit outside SSH mapping so git timeouts stay verify-fail.
     try:
         expected = args.expected_commit or origin_main_sha_local()
-        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{40}", expected):
-            print("restricted CI verification: expected commit unavailable", file=sys.stderr)
-            return EXIT_VERIFY_FAIL
-        result = execute(
-            args,
-            host=ssh_host(),
-            expected_commit=expected,
-            canary_sha256=os.environ.get("AR_PI_CANARY_MANIFEST_SHA256", ""),
-            canary_tag=os.environ.get("AR_PI_CANARY_RELEASE_TAG", ""),
-        )
-        if result or args.dry_run:
-            return result
-        return wait_for_http_smoke(pi_base_url(), require_rates=True)
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
-        return map_hosted_error(error)
+    except (OSError, subprocess.SubprocessError) as error:
+        print("restricted CI verification: expected commit lookup failed: " + str(error), file=sys.stderr)
+        return EXIT_VERIFY_FAIL
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{40}", expected):
+        print("restricted CI verification: expected commit unavailable", file=sys.stderr)
+        return EXIT_VERIFY_FAIL
+    return run_hosted(
+        args, host=ssh_host(), expected_commit=expected,
+        canary_sha256=os.environ.get("AR_PI_CANARY_MANIFEST_SHA256", ""),
+        canary_tag=os.environ.get("AR_PI_CANARY_RELEASE_TAG", ""),
+        smoke=lambda: wait_for_http_smoke(pi_base_url(), require_rates=True),
+    )
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
