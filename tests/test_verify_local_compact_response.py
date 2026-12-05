@@ -41,7 +41,10 @@ def transport():
             state["paths"].append(parsed.path)
             status = 404 if parsed.path == "/api/energy" else 200
             payload = {}
-            if parsed.path == "/api/latest":
+            if parsed.path == "/api/catalogue/health":
+                payload = {"ok": True, "service": "catalogue", "api_base_path": "/api/catalogue",
+                           "served_by": "ar-local", "counts": {"total": 0}}
+            elif parsed.path == "/api/latest":
                 payload = {"run_date": DAY, "banks_counts": {"rates": 1}}
             elif parsed.path.startswith("/api/banks/"):
                 section = parse_qs(parsed.query).get("section", [""])[0]

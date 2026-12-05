@@ -42,6 +42,7 @@ from cdr_economic_local import (
     is_series_request_local,
 )
 from cdr_economic_proxy import ProxyUpstreamError, proxy_upstream_get
+from cdr_withdrawn_id_ledger import health_payload_bytes as catalogue_health_payload
 from cdr_ribbon_normalize import (
     aggregate_ribbon,
     compact_history,
@@ -1096,6 +1097,9 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
             if path == "/api/ingest-schedule":
                 body = ingest_schedule_payload()
                 return body, "application/json; charset=utf-8", maybe_gzip(body, "application/json")
+            if path == "/api/catalogue/health":
+                body, ctype = catalogue_health_payload()
+                return body, ctype, maybe_gzip(body, ctype)
             if path == "/api/rba":
                 body = rba_payload()
                 return body, "application/json; charset=utf-8", maybe_gzip(body, "application/json")

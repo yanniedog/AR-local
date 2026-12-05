@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "schemaId": "ar-local-withdrawn-product-ids-v1",
+  "title": "Expected catalogue withdrawals and accounted terminal detail IDs",
+  "asOf": "2026-12-05",
+  "sourceIssue": 1244,
+  "sourcePrs": [1248, 1249],
+  "notes": [
+    "IDs listed here are expected absences or accounted terminal upstream defects.",
+    "Daily catalogue audits must not treat matching missing/error IDs as unexplained bugs.",
+    "Bank of China gaps are recoverable gateway/outage — intentionally absent from this ledger.",
+    "Credit Union SA / Defence TD shortfalls vs page-size=100 are undeployed #1236, not withdrawals (except Defence 240)."
+  ],
+  "entries": [
+    {
+      "providerDir": "BankVic",
+      "productId": "L6_Variable_Home_Loan_IC70",
+      "dataset": "Mortgage",
+      "productName": "Home Loan Variable Rate",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L6_Police_Variable_Home_Loan_IC72",
+      "dataset": "Mortgage",
+      "productName": "Police Variable Home Loan Rate",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L6_Offset_Variable_Home_Loan_IC82",
+      "dataset": "Mortgage",
+      "productName": "Offset Variable Rate Home Loan",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L6_Offset_Police_Variable_Home_Loan_IC83",
+      "dataset": "Mortgage",
+      "productName": "Offset Police Variable Rate Home Loan",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L7_Investment_Varioable_Rate_IC76",
+      "dataset": "Mortgage",
+      "productName": "Investor Variable Rate Home Loan",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination. Upstream ID spelling retained.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L7_Investment_Variable_IO_Loan_IC77",
+      "dataset": "Mortgage",
+      "productName": "Investor Variable Rate IO Loan",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L7_Investment_Police_Variable_Rate_IC78",
+      "dataset": "Mortgage",
+      "productName": "Police Investor Variable Home Loan",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L7_Police_Investor_IO_Variable_IC79",
+      "dataset": "Mortgage",
+      "productName": "Police Investor IO Variable Rate Loan",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L7_Investment_Offset_Variable_Rate_IC85",
+      "dataset": "Mortgage",
+      "productName": "Offset Investor Variable Rate Home Loan",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "BankVic",
+      "productId": "L7_Investment_Offset_Police_Variable_Rate_IC84",
+      "dataset": "Mortgage",
+      "productName": "Offset Police Investor Variable Rate Home",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live listing page-size=100 and from 5 Dec capture vs 2 Dec; not pagination.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "Bank Australia",
+      "productId": "a2b5b53d-d5a8-4ad0-bfbf-20e6dfeeb142",
+      "dataset": "Savings",
+      "productName": "Christmas Saver",
+      "disposition": "source_withdrawal",
+      "evidence": "Live detail HTTP 404 Resource/Unavailable; remaining 41 products recovered via #1232.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "Bank Australia",
+      "productId": "21c92bb6-21ed-427a-9e1e-2b10a38532cf",
+      "dataset": "Savings",
+      "productName": "Pension Access",
+      "disposition": "source_withdrawal",
+      "evidence": "Live detail HTTP 404 Resource/Unavailable; remaining 41 products recovered via #1232.",
+      "refs": ["#1244", "#1249"]
+    },
+    {
+      "providerDir": "Defence Bank",
+      "productId": "240",
+      "dataset": "TD",
+      "productName": "Term Deposit 2 months",
+      "disposition": "source_withdrawal",
+      "evidence": "Absent from live page-size=100 listing; detail Resource/Invalid on x-v 6/7. Separate from undeployed #1236 pagination gaps.",
+      "refs": ["#1244", "#1249", "#1236"]
+    },
+    {
+      "providerDir": "CommFCU",
+      "productId": "BP-INVPI-1YRF-LVR80",
+      "dataset": "Mortgage",
+      "productName": "Boost Package fixed investment 1-year 80% LVR",
+      "disposition": "accounted_terminal_upstream",
+      "failureCategory": "product_inactive",
+      "evidence": "Persistent detail HTTP 400 product_inactive; index still lists ID. Public reference rates remain reference_only (#1248).",
+      "refs": ["#1244", "#1248"]
+    },
+    {
+      "providerDir": "CommFCU",
+      "productId": "BP-INVPI-1YRF-LVR95",
+      "dataset": "Mortgage",
+      "productName": "Boost Package fixed investment 1-year 95% LVR",
+      "disposition": "accounted_terminal_upstream",
+      "failureCategory": "product_inactive",
+      "evidence": "Persistent detail HTTP 400 product_inactive; index still lists ID. Public reference rates remain reference_only (#1248).",
+      "refs": ["#1244", "#1248"]
+    },
+    {
+      "providerDir": "CommFCU",
+      "productId": "CA-INVPI-2YRF",
+      "dataset": "Mortgage",
+      "productName": "Community Advantage fixed investment 2-year",
+      "disposition": "accounted_terminal_upstream",
+      "failureCategory": "product_inactive",
+      "evidence": "Persistent detail HTTP 400 product_inactive; index still lists ID. Public reference rates remain reference_only (#1248).",
+      "refs": ["#1244", "#1248"]
+    },
+    {
+      "providerDir": "Bank of Sydney",
+      "productId": "usd_fccy_account",
+      "dataset": "Savings",
+      "productName": "USD Foreign Currency Account",
+      "disposition": "accounted_terminal_upstream",
+      "failureCategory": "upstream_schema_invalid",
+      "evidence": "Persistent detail HTTP 422 PCUA008 depositRates applicationType; sibling FX accounts succeed. Public reference rates remain reference_only (#1248).",
+      "refs": ["#1244", "#1248"]
+    }
+  ]
+}

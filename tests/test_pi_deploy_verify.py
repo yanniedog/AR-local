@@ -22,6 +22,12 @@ def test_app_payload_changes_require_pi_deploy():
     assert pi_deploy_verify.paths_touch_pi_deploy(["app_payload.py"])
 
 
+def test_withdrawn_id_ledger_contract_requires_pi_deploy():
+    assert pi_deploy_verify.paths_touch_pi_deploy(
+        ["contracts/catalogue/withdrawn-product-ids-v1.json"]
+    )
+
+
 def test_docs_changes_do_not_require_pi_deploy():
     assert not pi_deploy_verify.paths_touch_pi_deploy(
         ["docs/HANDOFF.md", "docs/MOBILE_APP.md"]

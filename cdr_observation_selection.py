@@ -267,21 +267,30 @@ def same_day_selection_reason(state: Path, current: Mapping, incoming: Mapping,
     before, after = captured_identities(old), captured_identities(new)
     withdrawals = _withdrawals(new, old)
     excluded_rates = 0
+    ledger_expected: set[tuple[str, str]] = set()
     if before is not None and after is not None:
         from cdr_observation_scope import add_excluded_rate_counts, verified_scope_exclusions
+        from cdr_withdrawn_id_ledger import expected_source_withdrawal_keys
 
-        missing = before - after - withdrawals
+        gone = before - after
+        ledger_expected = gone & expected_source_withdrawal_keys()
+        missing = gone - withdrawals - ledger_expected
         exclusions = verified_scope_exclusions(new, old, missing)
         removed_withdrawals = [{"provider": provider, "product_id": pid}
-                               for provider, pid in sorted((before - after) & withdrawals)]
-        # Only actually removed identities earn an allowance. The exclusion
-        # list is disjoint because verified withdrawals were removed above.
+                               for provider, pid in sorted(gone & withdrawals)]
+        ledger_withdrawals = [{"provider": provider, "product_id": pid}
+                              for provider, pid in sorted(ledger_expected)]
+        # Only query the rate DB when scope exclusions exist (prior semantics).
+        # When that path is open, also credit ledger source withdrawals.
+        rate_allowance = list(exclusions) + removed_withdrawals
+        if exclusions and ledger_withdrawals:
+            rate_allowance = rate_allowance + ledger_withdrawals
         removed_rates = add_excluded_rate_counts(
-            old, exclusions + removed_withdrawals if exclusions else [])
+            old, rate_allowance if exclusions else [])
         excluded_rates = sum(row["previous_rate_rows"] for row in exclusions)
         withdrawn_rates = removed_rates - excluded_rates
         unexplained = missing - {(row["provider"], row["product_id"]) for row in exclusions}
-        if exclusions and reconciliation is not None:
+        if (exclusions or ledger_expected) and reconciliation is not None:
             reconciliation.update(
                 schema_version=1, policy="verified_explicit_cdr_scope_exclusions",
                 previous_products=len(before), candidate_products=len(after),
@@ -289,6 +298,7 @@ def same_day_selection_reason(state: Path, current: Mapping, incoming: Mapping,
                 candidate_rate_rows=int(new_coverage.get("eligible_rate_rows") or 0),
                 scope_exclusions=exclusions, scope_excluded_rate_rows=excluded_rates,
                 removed_withdrawals=removed_withdrawals, withdrawn_rate_rows=withdrawn_rates,
+                expected_ledger_withdrawals=ledger_withdrawals,
                 unexplained_missing_products=[list(key) for key in sorted(unexplained)],
                 rate_delta_after_scope_exclusions=(int(new_coverage.get("eligible_rate_rows") or 0)
                     - int(old_coverage.get("eligible_rate_rows") or 0) + excluded_rates),
@@ -308,7 +318,7 @@ def same_day_selection_reason(state: Path, current: Mapping, incoming: Mapping,
     if (reused and "final_gap_pass" in reused and not improved
             and new_coverage["failure_records"] >= old_coverage["failure_records"]):
         return "final_gap_pass_did_not_improve_coverage"
-    if not improved and not withdrawals:
+    if not improved and not withdrawals and not ledger_expected:
         if int(new_coverage.get("failure_records") or 0) > int(old_coverage.get("failure_records") or 0):
             return "unresolved_failures_increased_without_coverage_gain"
         if (reused and int(new_coverage.get("eligible_rate_rows") or 0)

@@ -162,11 +162,16 @@ def test_section_membership_reports_provider_still_present_elsewhere(public, mis
                                 "source_rate_rows": 0, "eligible_rate_rows": 0}
             prior_count = comparison["sections"][section]["observed_products"]
             assert prior_count > 0
-            assert comparison["membership_gaps"][section] == [{
-                "provider": "Westpac", "previous_products": prior_count, "current_products": 0,
-                "prior_products_absent": prior_count, "section_absent": True,
-                "provider_observed_other_sections": True,
-            }]
+            gap, = comparison["membership_gaps"][section]
+            assert gap["provider"] == "Westpac"
+            assert gap["previous_products"] == prior_count
+            assert gap["current_products"] == 0
+            assert gap["prior_products_absent"] == prior_count
+            assert gap["section_absent"] is True
+            assert gap["provider_observed_other_sections"] is True
+            assert gap["unexplained_absent"] == prior_count
+            assert gap["expected_ledger_absent"] == 0
+            assert len(gap["absent_product_ids"]) == prior_count
         else:
             assert coverage["observed_products"] > 0
             assert coverage["source_rate_rows"] > 0

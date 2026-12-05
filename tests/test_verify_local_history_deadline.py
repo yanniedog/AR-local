@@ -31,8 +31,15 @@ def endpoint_calls(monkeypatch):
             return {**common, "rates": [], "counts": {"rates": 0}}
         return {**common, "include_non_standard": False, "run_dates": [], "points": [], "providers": []}
     monkeypatch.setattr(verify_local, "read_json", get_json)
-    monkeypatch.setattr(verify_local.urllib.request, "urlopen", lambda *_args, **_kwargs:
-        io.BytesIO(json.dumps({"run_date": "2026-09-12", "banks_counts": {"rates": 1}}).encode()))
+    def open_json(request, timeout=None):
+        url = request if isinstance(request, str) else getattr(request, "full_url", request)
+        if "api/catalogue/health" in str(url):
+            body = {"ok": True, "service": "catalogue", "api_base_path": "/api/catalogue",
+                    "served_by": "ar-local", "counts": {"total": 0}}
+        else:
+            body = {"run_date": "2026-09-12", "banks_counts": {"rates": 1}}
+        return io.BytesIO(json.dumps(body).encode())
+    monkeypatch.setattr(verify_local.urllib.request, "urlopen", open_json)
     return calls
 
 

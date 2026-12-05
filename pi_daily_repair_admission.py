@@ -20,7 +20,7 @@ INGEST_UNITS = ("ar-local-daily.service", "ar-local-ingest-now.service")
 # Runtime units invoke the verifier shipped with this exact checkout. Keep its
 # reviewed bytes pinned; a verifier change requires updating this contract too.
 VALIDATOR = Path(__file__).resolve().with_name("verify_local.py")
-VALIDATOR_SHA256 = "625b5f774985e6763523b8157693aac365dbe07672c90309b5b16eeb31eefaf2"
+VALIDATOR_SHA256 = "b84684e3bbde5b3f4768c4d58697959b7ebfa786e5d3e53302fb72eb82b82fb7"
 PROPERTIES = "LoadState,ActiveState,MainPID,ControlPID,ControlGroup,Result,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic,InactiveEnterTimestampMonotonic,WorkingDirectory"
 UNIT_PATHS = {
     INGEST_UNITS[0]: "/org/freedesktop/systemd1/unit/ar_2dlocal_2ddaily_2eservice",

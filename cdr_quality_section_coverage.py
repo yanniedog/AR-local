@@ -34,20 +34,40 @@ def _source_summary(source, membership):
     }
 
 
-def _section_gaps(previous, current, current_providers):
+def _section_gaps(previous, current, current_providers, *, dataset: str):
+    from cdr_withdrawn_id_ledger import annotate_gaps
+
     gaps = []
     for provider, prior_ids in sorted(previous.items()):
         current_ids = current.get(provider, set())
-        absent = prior_ids - current_ids
-        if absent:
-            gaps.append({
-                "provider": provider,
-                "previous_products": len(prior_ids),
-                "current_products": len(current_ids),
-                "prior_products_absent": len(absent),
-                "section_absent": not current_ids,
-                "provider_observed_other_sections": provider in current_providers,
-            })
+        absent = sorted(prior_ids - current_ids)
+        if not absent:
+            continue
+        classified = annotate_gaps([
+            {"provider": provider, "product_id": product_id, "dataset": dataset}
+            for product_id in absent
+        ])
+        gaps.append({
+            "provider": provider,
+            "previous_products": len(prior_ids),
+            "current_products": len(current_ids),
+            "prior_products_absent": len(absent),
+            "absent_product_ids": absent,
+            "expected_ledger_absent": classified["expectedCount"],
+            "unexplained_absent": classified["unexplainedCount"],
+            "ledger_classification": {
+                "expected": [
+                    {"productId": row["productId"], "disposition": row["disposition"]}
+                    for row in classified["expected"]
+                ],
+                "unexplained": [
+                    {"productId": row["productId"], "disposition": row["disposition"]}
+                    for row in classified["unexplained"]
+                ],
+            },
+            "section_absent": not current_ids,
+            "provider_observed_other_sections": provider in current_providers,
+        })
     return gaps
 
 
@@ -55,9 +75,19 @@ def _compare_sections(previous, current):
     return {
         section: _section_gaps(previous[section], current[section], {
             provider for other in SECTIONS if other != section for provider in current[other]
-        })
+        }, dataset=section)
         for section in SECTIONS
     }
+
+
+def unexplained_membership_gaps(section_coverage: dict) -> bool:
+    """True when any adjacent-day membership gap is not an expected ledger withdrawal."""
+    for comparison in section_coverage.get("comparisons") or []:
+        for gaps in (comparison.get("membership_gaps") or {}).values():
+            for gap in gaps or []:
+                if int(gap.get("unexplained_absent", gap.get("prior_products_absent") or 0)) > 0:
+                    return True
+    return False
 
 
 def _rate_comparisons(previous, current, previous_counts, current_counts):
