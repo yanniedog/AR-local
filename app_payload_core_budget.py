@@ -209,6 +209,13 @@ def fit_core_to_budget(
             flush=True,
         )
 
+    if len(wire) > payload_budget:
+        raise ValueError(
+            f"core gzip bytes {len(wire)} (+{transfer_overhead} transfer overhead) "
+            f"still exceed payload budget {payload_budget} after artwork demotion"
+            + (" and exact_rate_moves omission" if omitted else "")
+        )
+
     return working, wire, _report_for(
         working,
         wire,

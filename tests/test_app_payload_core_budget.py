@@ -109,10 +109,13 @@ def test_soft_target_demotes_artwork_while_retaining_moves() -> None:
 
 def test_forced_move_omit_is_explicit_never_silent() -> None:
     core = _pressure_core(brands=12, moves=300)
-    mono_bytes = len(gzip_core(_monogram_core(core)))
-    # Cap below monogram+moves so demotion alone cannot fit.
-    budget = max(512, mono_bytes // 4)
-    assert budget < mono_bytes
+    mono = _monogram_core(core)
+    mono_with_moves = len(gzip_core(mono))
+    mono_without = {k: v for k, v in mono.items() if k != "exact_rate_moves"}
+    mono_without_bytes = len(gzip_core(mono_without))
+    # Cap fits monograms alone but not monograms+moves.
+    budget = (mono_without_bytes + mono_with_moves) // 2
+    assert mono_without_bytes <= budget < mono_with_moves
 
     fitted, wire, report = fit_core_to_budget(core, available_bytes=budget)
     assert "exact_rate_moves" not in fitted
@@ -124,6 +127,15 @@ def test_forced_move_omit_is_explicit_never_silent() -> None:
     assert entry["artwork_demoted"] == report["artwork_demoted"]
     assert entry["core_bytes"] == len(wire)
     assert entry["utilization_target"] == CORE_UTILIZATION_TARGET
+    assert len(wire) <= budget
+
+
+def test_still_over_budget_after_omit_is_rejected() -> None:
+    import pytest
+
+    core = _pressure_core(brands=12, moves=50)
+    with pytest.raises(ValueError, match="still exceed payload budget"):
+        fit_core_to_budget(core, available_bytes=64)
 
 
 def test_fit_within_soft_target_keeps_artwork_and_moves() -> None:
