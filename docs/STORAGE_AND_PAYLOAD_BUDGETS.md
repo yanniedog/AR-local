@@ -20,17 +20,18 @@ No retained CDR evidence may be retired until a byte-verified, independently res
 
 Budgets are enforced against the compressed/encrypted bytes declared in `manifest.json` and rechecked against local release assets before publication:
 
-The compatibility-v1 details asset contains only the presentation and
-suitability fields consumed by current mobile clients. Normalized product facts
-remain losslessly retained in the daily exports and canonical v3 assets; they
-must not be duplicated into v1 because that adds several compressed MiB without
-adding a v1 consumer capability.
+The compatibility-v1 details asset keeps the legacy presentation fields current
+mobile clients already consume and, since schema-v2 dual packing (PR #1242), also
+attaches `standardized` for progressive AR-app adoption. That dual packing measured
+9,513,543 B gzip on the 2026-12-05 guarded canary catalogue, so the details ceiling
+is 12 MiB. Lossless normalized facts also remain in daily exports and canonical v3
+assets.
 
 | Asset/journey | Budget |
 | --- | ---: |
 | Manifest | 64 KiB |
 | Critical core | 1 MiB |
-| Details (on demand) | 8 MiB |
+| Details (on demand) | 12 MiB |
 | Search index (on demand) | 2 MiB |
 | Bank rate catalogue envelope (deferred optional asset) | 8 MiB compressed / 24 MiB decoded |
 | Inner bank rate catalogue archive | 16 MiB compressed / 128 MiB decoded |
@@ -39,8 +40,8 @@ adding a v1 consumer capability.
 | Product history sidecar (on demand) | 8 MiB |
 | Economic sidecar (on demand) | 1 MiB |
 
-These active transfer limits match `app_payload_network_budget.py`, updated for
-expanded financial-provider coverage on 2026-11-14. Separate deferred-history
+These active transfer limits match `app_payload_network_budget.py` (details raised
+2026-12-05 for dual-schema packing; rolling total unchanged). Separate deferred-history
 decode and v2 sidecar budgets are unchanged. The measurements below are historical
 evidence, not estimates for the larger current population.
 

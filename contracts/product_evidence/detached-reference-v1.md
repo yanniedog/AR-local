@@ -44,7 +44,7 @@ writable locks or modify any source. It is not a validator for an archive with
 reservation or other protocol-control documents. Runtime adapter integration must
 define those control inventories explicitly, not silently ignore them.
 
-Existing core 1 MiB/details 8 MiB/aggregate 16 MiB budgets apply unchanged to the
+Existing core 1 MiB/details 12 MiB/aggregate 16 MiB budgets apply unchanged to the
 base asset inventory. Each explicit evidence lane retains its independent held
 limits. Unknown namespaces cannot claim the exemption. The result reports base,
 lane and full transfer totals separately, with `selection_verified=false` and

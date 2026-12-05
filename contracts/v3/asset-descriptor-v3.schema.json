@@ -79,7 +79,7 @@
     },
     "v1DetailsLimit": {
       "if": { "properties": { "capability": { "const": "v1_details_compatibility" } }, "required": ["capability"] },
-      "then": { "properties": { "compressed_bytes": { "maximum": 8388608 }, "uncompressed_bytes": { "maximum": 100663296 } } }
+      "then": { "properties": { "compressed_bytes": { "maximum": 12582912 }, "uncompressed_bytes": { "maximum": 134217728 } } }
     },
     "detailIndexLimit": {
       "if": { "properties": { "capability": { "const": "detail_index" } }, "required": ["capability"] },

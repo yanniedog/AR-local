@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "generated_at": "2026-08-15T10:00:00+10:00",
-  "contract_sha256": "94ac90e09f1a86c894ac8168bd5d44f8eb50675a37435b3a05f1b8f14d690964",
+  "contract_sha256": "649ef38af54ac9604c6bb659b95fff759f8de346469dd47334413b2625bbba91",
   "latest_observation": {
     "generation_id": "gen-2026-08-14-r0001-4debad48f7d3",
     "generation_revision": 1,

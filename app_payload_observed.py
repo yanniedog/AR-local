@@ -14,6 +14,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
+from app_payload_network_budget import DETAILS_MAX_BYTES
 from app_payload_revisions_github import GitHubRevisionStore, write_once
 from app_payload_revisions_state import (
     RevisionError, bundle_sha256, canonical, decode_document, digest, validate_date,
@@ -26,7 +27,9 @@ REPO = "yanniedog/AR-local"
 CHANNEL = "observed-population-v1"
 INDEX_TAG = "app-payload-observed-v1-candidate"
 PREFIX = "app-payload-observed-v1-"
-MAX_FILE = 8 * 1024 * 1024
+# Candidate directories include the dual-schema details asset; keep this at the
+# details network ceiling so observed publication cannot undercut packaging.
+MAX_FILE = DETAILS_MAX_BYTES
 HASH = re.compile(r"[0-9a-f]{64}")
 HEAD_KEYS = {"revision", "generation_id", "manifest_url", "manifest_sha256", "bundle_sha256"}
 

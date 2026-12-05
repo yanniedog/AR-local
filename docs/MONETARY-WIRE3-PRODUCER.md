@@ -32,7 +32,7 @@ Historical graph members remain limited to 2 MiB each, 32 MiB raw and 24 MiB
 decoded per operation. Current adopted core/details and fetched monetary bodies
 use a separate 24 MiB expanded public-snapshot budget. The manifest inventory
 uses the current 16 MiB compressed rolling aggregate limit, with 1 MiB core,
-8 MiB details and 2 MiB search caps (`app_payload_network_budget.py`). This does
+12 MiB details and 2 MiB search caps (`app_payload_network_budget.py`). This does
 not increase the monetary operation or public-snapshot decode budgets above.
 Decoded historical bytes
 are reused once; no global source or authorization cache is introduced.
