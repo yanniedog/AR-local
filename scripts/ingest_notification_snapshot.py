@@ -196,9 +196,16 @@ def remote_snapshot():
         ingest = {"status": "CHECK_FAILED"}
     else:
         try:
-            ingest = watch.ingest_checks(
-                Observer(), root, now, units=units, persist_catalogue_report=False
-            )
+            try:
+                ingest = watch.ingest_checks(
+                    Observer(), root, now, units=units,
+                    persist_catalogue_report=False,
+                )
+            except TypeError:
+                # Pre-catalogue-SLO detectors lack the kwarg; still read-only.
+                ingest = watch.ingest_checks(
+                    Observer(), root, now, units=units
+                )
         except Exception:
             ingest = {"status": "CHECK_FAILED"}
     safe_units = []

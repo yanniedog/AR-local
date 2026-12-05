@@ -256,9 +256,9 @@ def test_calendar_retry_independent_of_previous_failed_service():
 def test_queued_delivery_still_reports_unsuccessful_transport(tmp_path, monkeypatch, capsys):
     import pi_drive_access_probe
     monkeypatch.setattr(watch, 'configured_store', lambda: AlertStore(tmp_path))
-    monkeypatch.setattr(watch, 'ingest_checks', lambda *a: {'status': 'COMPLETE'})
-    monkeypatch.setattr(watch, 'backup_check', lambda *a: {'status': 'RUNNING'})
-    monkeypatch.setattr(pi_drive_access_probe, 'probe', lambda *a: {'status': 'PASS', 'category': 'OK'})
+    monkeypatch.setattr(watch, 'ingest_checks', lambda *a, **k: {'status': 'COMPLETE'})
+    monkeypatch.setattr(watch, 'backup_check', lambda *a, **k: {'status': 'RUNNING'})
+    monkeypatch.setattr(pi_drive_access_probe, 'probe', lambda *a, **k: {'status': 'PASS', 'category': 'OK'})
     monkeypatch.setattr(watch, 'deliver', lambda *_: {'result': 'QUEUED', 'category': 'GITHUB_REQUEST_TIMEOUT'})
     assert watch.main([]) == 1
     assert json.loads(capsys.readouterr().out)['delivery']['result'] == 'QUEUED'
@@ -269,9 +269,9 @@ def test_checks_only_never_opens_alert_store(tmp_path, monkeypatch, capsys, spoo
     import pi_drive_access_probe
     spool = tmp_path / 'absent-alert-spool'
     monkeypatch.setenv('AR_LOCAL_ALERT_SPOOL', str(spool) if spool_kind == 'absent' else 'relative/invalid')
-    monkeypatch.setattr(watch, 'ingest_checks', lambda *a: {'status': 'COMPLETE'})
-    monkeypatch.setattr(watch, 'backup_check', lambda *a: {'status': 'NO_CURRENT_VERIFIED_RECOVERY'})
-    monkeypatch.setattr(pi_drive_access_probe, 'probe', lambda *a: {'status': 'PASS', 'category': 'OK'})
+    monkeypatch.setattr(watch, 'ingest_checks', lambda *a, **k: {'status': 'COMPLETE'})
+    monkeypatch.setattr(watch, 'backup_check', lambda *a, **k: {'status': 'NO_CURRENT_VERIFIED_RECOVERY'})
+    monkeypatch.setattr(pi_drive_access_probe, 'probe', lambda *a, **k: {'status': 'PASS', 'category': 'OK'})
     monkeypatch.setattr(watch, 'deliver', lambda *_: pytest.fail('read-only delivered an issue'))
     assert watch.main(['--checks-only']) == 0
     assert json.loads(capsys.readouterr().out)['delivery']['result'] == 'NOT_REQUESTED'
