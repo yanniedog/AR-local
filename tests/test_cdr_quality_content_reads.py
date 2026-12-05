@@ -323,3 +323,86 @@ def test_canary_reconciliation_read_uses_required_capture(monkeypatch, tmp_path,
             assert namespace['exported'] == {'products': []}
     expected = tmp_path / 'dashboard-cache' / '2026-01-01' / 'banks.json'
     assert calls == [(expected, {'capture': True, 'max_bytes': 512 * 1024**2})]
+
+
+def test_canary_details_reconcile_applies_detail_standardization():
+    """C3 failed after #1242 because packaging attaches standardized and canary did not."""
+    tree = ast.parse(Path(activate.__file__).read_text(encoding='utf-8'))
+    worker = next(node for node in tree.body
+                  if isinstance(node, ast.FunctionDef) and node.name == 'canary_worker')
+
+    def _name(node):
+        return node.id if isinstance(node, ast.Name) else None
+
+    standardize_calls = []
+    digest_compares = []
+    for node in ast.walk(worker):
+        if isinstance(node, ast.Call) and _name(node.func) == 'apply_detail_standardization':
+            assert len(node.args) >= 2 and _name(node.args[1]) == 'expected_products'
+            standardize_calls.append(node)
+        if isinstance(node, ast.Compare):
+            digests = [
+                child for child in (node.left, *node.comparators)
+                if isinstance(child, ast.Call) and _name(child.func) == 'canonical_digest'
+            ]
+            if len(digests) == 2:
+                args = [_name(call.args[0]) if call.args else None for call in digests]
+                if 'expected_products' in args and any(
+                        isinstance(call.args[0], ast.Subscript) for call in digests):
+                    digest_compares.append(node)
+    assert len(standardize_calls) == 1
+    assert len(digest_compares) == 1
+    assert standardize_calls[0].lineno < digest_compares[0].lineno
+    # Hints must come from verified export rates, not candidate core.sections.
+    assert _name(standardize_calls[0].args[2]) == 'hint_sections'
+    source = ast.unparse(worker)
+    assert 'hint_sections' in source
+    assert "exported.get('rates')" in source or 'exported.get("rates")' in source
+    assert 'canonical_digest(build_details(' not in source
+
+
+def test_canary_expected_details_match_standardized_packaging_digest():
+    """Behavioral lock: bare build_details differs; export-rate hints match attach path."""
+    from app_payload_details import build_details
+    from app_payload_detail_standardize import apply_detail_standardization, attach_standardized_details
+    from app_payload_common import section_filter
+    from cdr_quality_accounting import SECTIONS, canonical_digest
+
+    fixture = Path(__file__).parent / 'fixtures' / 'amp-rate-scope-real-20260519.json'
+    rec = json.loads(fixture.read_bytes())
+    rec = rec.get('data') or rec.get('record') or rec
+    brand = rec.get('brand') or 'Unknown'
+    pk = f"{brand}|{rec.get('productId')}|{rec.get('productCategory')}|{rec.get('name')}"
+    product = {
+        'product_key': pk, 'dataset': 'Mortgage', 'provider': brand,
+        'product_id': rec.get('productId'), 'product_name': rec.get('name'),
+        'category': rec.get('productCategory'), 'description': rec.get('description'),
+        'details_json': json.dumps(rec),
+    }
+    rate = {
+        'dataset': 'Mortgage', 'product_key': pk, 'provider': brand,
+        'product_id': rec.get('productId'), 'account_class': 'non_standard',
+        'rate': '0.05', 'lvr_tier': 'lvr_unspecified',
+    }
+    products = [product]
+    rates = [rate]
+    hint_sections = {
+        section: {
+            'rates': [row for row in rates
+                      if row.get('dataset') == section
+                      and section_filter(section, row, require_absolute=False)]
+        }
+        for section in SECTIONS
+    }
+    bare = build_details(products)
+    expected = build_details(products)
+    apply_detail_standardization(products, expected, hint_sections)
+    attached = build_details(products)
+    attach_standardized_details(
+        products, attached,
+        unspecified_lvr_products={pk},
+    )
+    assert 'standardized' not in bare[pk]
+    assert 'standardized' in expected[pk]
+    assert canonical_digest(bare) != canonical_digest(expected)
+    assert canonical_digest(expected) == canonical_digest(attached)
