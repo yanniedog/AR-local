@@ -109,6 +109,16 @@ def test_reconciled_high_volume_retains_partial_status(contract):
     assert contract['observation_state'] == 'partial'
 
 
+def test_upstream_gateway_html_failures_remain_reconciled_partial(contract):
+    """Allowlist entry for upstream_gateway_html must stay independently covered."""
+    provider = next(p for p in contract['provider_states'] if p['failure_records'])
+    provider['failure_categories'] = {'upstream_gateway_html': provider['failure_records']}
+    seal(contract)
+    assert gate.reconciled_partial_v1_allowed(contract)
+    assert gate.publication_allowed(contract) == (True, 'reconciled_partial')
+    assert contract['observation_state'] == 'partial'
+
+
 def test_whole_provider_failure_is_disclosed_and_reconciled(contract):
     provider = next(p for p in contract['provider_states'] if p['state'] == 'partial')
     provider['state'] = 'failed'

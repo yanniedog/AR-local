@@ -60,6 +60,66 @@ def test_real_failure_dispositions(provider, status, category, retryable):
     assert (result.category, result.retryable) == (category, retryable)
 
 
+BOC_GATEWAY_HTML = (
+    "\ufeff<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" "
+    "\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">"
+    "<html><head><title>Bank of China</title></head><body></body></html>"
+)
+BOC_GATEWAY_HTML_PREAMBLE = (
+    "<!-- gateway interstitial -->\n<?xml version=\"1.0\"?>\n" + BOC_GATEWAY_HTML.lstrip("\ufeff")
+)
+RETAINED_INDEX_BODY = json.dumps(DEFENCE["products_index"]["body"], separators=(",", ":"))
+
+
+def test_html_gateway_interstitial_is_retryable_without_version_negotiation():
+    result = classify_fetch_failure(200, BOC_GATEWAY_HTML)
+    assert result == ("upstream_gateway_html", True, False)
+    assert classify_fetch_failure(200, BOC_GATEWAY_HTML_PREAMBLE).category == "upstream_gateway_html"
+    assert classify_fetch_failure(200, '{"data":{"products":[]}}').category == "invalid_response"
+
+
+def test_html_gateway_interstitial_retries_same_version(monkeypatch):
+    calls = []
+    bodies = [BOC_GATEWAY_HTML, RETAINED_INDEX_BODY]
+
+    def fake_http(url, headers, **_):
+        calls.append(headers.get("x-v"))
+        return 200, bodies.pop(0), None
+
+    monkeypatch.setattr(support, "http_request", fake_http)
+    monkeypatch.setattr(support.time, "sleep", lambda _: None)
+    result = support.fetch_cdr_json(
+        "https://api-gateway.bankofchina.com.au/cds-au/v1/banking/products",
+        timeout=5, max_retries=2, sleep_ms=0, versions=[5],
+        attempt_context={"phase": "products_index"},
+    )
+    assert result.ok and result.attempts == 2 and calls == ["5", "5"]
+    assert result.data["data"]["products"][0]["productId"] == (
+        DEFENCE["products_index"]["body"]["data"]["products"][0]["productId"]
+    )
+
+
+def test_html_gateway_reuses_remaining_budget_without_version_walk(monkeypatch):
+    """Reserved later-version attempts must return to same-x-v HTML retries."""
+    calls = []
+    # First preferred-version call exhausts its reduced allowance with HTML; the
+    # leftover shared budget must retry the same version and then succeed.
+    bodies = [BOC_GATEWAY_HTML, BOC_GATEWAY_HTML, RETAINED_INDEX_BODY]
+
+    def fake_http(url, headers, **_):
+        calls.append(headers.get("x-v"))
+        return 200, bodies.pop(0), None
+
+    monkeypatch.setattr(support, "http_request", fake_http)
+    monkeypatch.setattr(support.time, "sleep", lambda _: None)
+    result = support.fetch_cdr_json(
+        "https://api-gateway.bankofchina.com.au/cds-au/v1/banking/products",
+        timeout=5, max_retries=1, sleep_ms=0, versions=[5, 4, 3],
+        max_total_attempts=3, attempt_context={"phase": "products_index"},
+    )
+    assert result.ok and calls == ["5", "5", "5"] and result.attempts == 3
+
+
 @pytest.mark.parametrize("provider,status", [
     ("Aussie Home Loans", 404), ("Bank of Sydney", 422),
     ("Bank of Queensland Limited", 500), ("Geelong Bank", 400),
