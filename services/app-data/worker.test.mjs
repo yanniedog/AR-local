@@ -360,6 +360,8 @@ test('per-isolate concurrency saturates at MAX_ACTIVE with 503', async () => {
   let releaseGate;
   const gate = new Promise(resolve => { releaseGate = resolve; });
   let started = 0;
+  let released = false;
+  let earlyError = null;
   const blockedOrigin = async () => {
     started++;
     await gate;
@@ -367,14 +369,26 @@ test('per-isolate concurrency saturates at MAX_ACTIVE with 503', async () => {
   };
   const inFlight = Array.from({ length: MAX_ACTIVE }, () =>
     handleRequest(request(), env, context, blockedOrigin, null));
-  for (;;) {
-    await new Promise(resolve => setTimeout(resolve, 0));
-    if (started === MAX_ACTIVE) break;
+  for (const pending of inFlight) {
+    pending.then(response => {
+      if (!released) earlyError = new Error(`request settled early status=${response.status}`);
+    }, err => { earlyError = err; });
+  }
+  const deadline = Date.now() + 2000;
+  while (started < MAX_ACTIVE) {
+    if (earlyError) { released = true; releaseGate(); throw earlyError; }
+    if (Date.now() > deadline) {
+      released = true;
+      releaseGate();
+      assert.fail(`only ${started}/${MAX_ACTIVE} upstreams started before deadline`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 5));
   }
   const saturated = await handleRequest(request(), env, context, blockedOrigin, null);
   assert.equal(saturated.status, 503);
   assert.equal(saturated.headers.get('retry-after'), '2');
   assert.equal(started, MAX_ACTIVE);
+  released = true;
   releaseGate();
   const results = await Promise.all(inFlight);
   assert.deepEqual(results.map(response => response.status), Array(MAX_ACTIVE).fill(200));
