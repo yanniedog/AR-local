@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 import json
 import logging
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -20,16 +21,21 @@ from typing import Any, Mapping, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
+REPO_ROOT = Path(__file__).resolve().parent
+LEDGER_JSON = REPO_ROOT / "contracts" / "catalogue" / "withdrawn-product-ids-v1.json"
+
 SCHEMA_VERSION = 1
 # Absolute floors: a "current" edition below these is never healthy coverage.
 MIN_PRODUCTS_FLOOR = 2500
 MIN_NONEMPTY_PROVIDERS_FLOOR = 80
 # After ledger exclusions, any unexplained missing product ID is an incident.
-# Aggregate ratio is a second tripwire for mass loss when ID sets are truncated.
 MAX_UNEXPLAINED_DROP_RATIO = 0.005
 MAX_GAPS_IN_REPORT = 64
 READ_BUDGET_SECONDS = 6.0
 MAX_PRODUCT_ROWS = 200_000
+
+# providerDir -> set of (dataset, productId)
+Inventory = dict[str, set[tuple[str, str]]]
 
 
 class CatalogueSloError(ValueError):
@@ -49,22 +55,102 @@ def _budget(deadline: float) -> None:
         raise CatalogueSloError("catalogue_drop_slo_budget_exhausted")
 
 
+def _load_ledger_json(path: Path) -> Optional[dict[str, Any]]:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 1_048_576:
+            return None
+        value = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(value, dict) or value.get("schemaVersion") != 1:
+        return None
+    entries = value.get("entries")
+    if not isinstance(entries, list) or not entries:
+        return None
+    return value
+
+
 def load_withdrawn_ledger(path: Optional[Path] = None) -> Optional[Mapping[str, Any]]:
-    """Soft-load AR-60 ledger; absence is logged, not a ship blocker for this PR."""
+    """Load AR-60 ledger via module or the durable JSON contract path."""
+    target = Path(path) if path is not None else LEDGER_JSON
     try:
-        from cdr_withdrawn_id_ledger import load_ledger, ledger_path
-    except ImportError:
-        logger.warning(
-            "catalogue_drop_slo: cdr_withdrawn_id_ledger unavailable; "
-            "all product drops treated as unexplained until AR-60 merges"
-        )
-        return None
-    target = path or ledger_path()
-    try:
+        from cdr_withdrawn_id_ledger import load_ledger
+
         return load_ledger(str(target) if path is not None else None)
-    except Exception as exc:  # LedgerError or OSError — keep SLO running
+    except ImportError:
+        doc = _load_ledger_json(target)
+        if doc is None:
+            logger.warning(
+                "catalogue_drop_slo: withdrawn ledger unavailable; "
+                "T-1 drop compare deferred (floors still enforced)"
+            )
+        return doc
+    except Exception as exc:  # LedgerError or OSError
         logger.warning("catalogue_drop_slo: withdrawn ledger unreadable (%s)", exc)
-        return None
+        doc = _load_ledger_json(target)
+        if doc is None:
+            logger.warning(
+                "catalogue_drop_slo: withdrawn ledger JSON fallback missing; "
+                "T-1 drop compare deferred (floors still enforced)"
+            )
+        return doc
+
+
+def _annotate_from_entries(
+    gaps: Sequence[Mapping[str, Any]],
+    ledger: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Local annotate when ``cdr_withdrawn_id_ledger`` is not importable."""
+    known: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in ledger.get("entries") or []:
+        if not isinstance(row, dict):
+            continue
+        provider = str(row.get("providerDir") or "").strip()
+        product_id = str(row.get("productId") or "").strip()
+        if provider and product_id:
+            known[(provider, product_id)] = row
+    expected: list[dict[str, Any]] = []
+    unexplained: list[dict[str, Any]] = []
+    for gap in gaps:
+        provider = str(gap.get("providerDir") or gap.get("provider") or "").strip()
+        product_id = str(gap.get("productId") or gap.get("product_id") or "").strip()
+        match = known.get((provider, product_id))
+        if match is None:
+            unexplained.append(
+                {
+                    "providerDir": provider,
+                    "productId": product_id,
+                    "dataset": gap.get("dataset"),
+                    "expected": False,
+                    "disposition": "unexplained_catalogue_gap",
+                    "auditLabel": "bug_candidate",
+                    "input": dict(gap),
+                }
+            )
+            continue
+        disposition = str(match.get("disposition") or "")
+        expected.append(
+            {
+                "providerDir": provider,
+                "productId": product_id,
+                "dataset": match.get("dataset") or gap.get("dataset"),
+                "expected": True,
+                "disposition": disposition,
+                "auditLabel": (
+                    "expected_withdrawal"
+                    if disposition == "source_withdrawal"
+                    else "expected_accounted_terminal"
+                ),
+                "input": dict(gap),
+            }
+        )
+    return {
+        "schemaVersion": 1,
+        "expectedCount": len(expected),
+        "unexplainedCount": len(unexplained),
+        "expected": expected,
+        "unexplained": unexplained,
+    }
 
 
 def annotate_missing(
@@ -72,20 +158,24 @@ def annotate_missing(
     *,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Any]:
-    """Split gaps into expected (ledger) vs unexplained; soft-fail without ledger."""
+    """Split gaps into expected (ledger) vs unexplained."""
     if ledger is not None:
         try:
             from cdr_withdrawn_id_ledger import annotate_gaps
 
             return annotate_gaps(gaps, ledger=ledger)
+        except ImportError:
+            return _annotate_from_entries(gaps, ledger)
         except Exception as exc:
             logger.warning("catalogue_drop_slo: annotate_gaps failed (%s)", exc)
+            return _annotate_from_entries(gaps, ledger)
     unexplained = []
     for gap in gaps:
         unexplained.append(
             {
                 "providerDir": str(gap.get("providerDir") or gap.get("provider") or ""),
                 "productId": str(gap.get("productId") or gap.get("product_id") or ""),
+                "dataset": gap.get("dataset"),
                 "expected": False,
                 "disposition": "unexplained_catalogue_gap",
                 "auditLabel": "bug_candidate",
@@ -98,7 +188,7 @@ def annotate_missing(
         "unexplainedCount": len(unexplained),
         "expected": [],
         "unexplained": unexplained,
-        "ledgerUnavailable": ledger is None,
+        "ledgerUnavailable": True,
     }
 
 
@@ -107,8 +197,11 @@ def read_product_inventory(
     run_date: str,
     *,
     deadline: Optional[float] = None,
-) -> dict[str, set[str]]:
-    """Return provider_dir -> product_id set from an immutable local-cdr.sqlite."""
+) -> Inventory:
+    """Return providerDir -> {(dataset, productId)} from sealed local-cdr.sqlite.
+
+    Columns match ``cdr_outputs`` bank_products (provider, product_id, dataset).
+    """
     deadline = deadline if deadline is not None else _deadline()
     _budget(deadline)
     if not db_path.is_file() or db_path.is_symlink():
@@ -117,7 +210,7 @@ def read_product_inventory(
         sidecar = db_path.with_name(db_path.name + suffix)
         if sidecar.is_file() and sidecar.stat().st_size > 0:
             raise CatalogueSloError("catalogue_inventory_requires_sealed_database")
-    inventory: dict[str, set[str]] = {}
+    inventory: Inventory = {}
     with closing(
         sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     ) as connection:
@@ -125,26 +218,27 @@ def read_product_inventory(
         connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10000)
         try:
             rows = connection.execute(
-                "select provider, product_id from bank_products where run_date=?",
+                "select provider, dataset, product_id from bank_products where run_date=?",
                 (run_date,),
             )
+            total = 0
+            for provider, dataset, product_id in rows:
+                _budget(deadline)
+                if not isinstance(provider, str) or not provider:
+                    continue
+                if not isinstance(product_id, str) or not product_id:
+                    continue
+                section = dataset if isinstance(dataset, str) and dataset else ""
+                inventory.setdefault(provider, set()).add((section, product_id))
+                total += 1
+                if total > MAX_PRODUCT_ROWS:
+                    raise CatalogueSloError("catalogue_inventory_row_limit")
         except sqlite3.Error as exc:
             raise CatalogueSloError("catalogue_inventory_query_failed") from exc
-        total = 0
-        for provider, product_id in rows:
-            _budget(deadline)
-            if not isinstance(provider, str) or not provider:
-                continue
-            if not isinstance(product_id, str) or not product_id:
-                continue
-            inventory.setdefault(provider, set()).add(product_id)
-            total += 1
-            if total > MAX_PRODUCT_ROWS:
-                raise CatalogueSloError("catalogue_inventory_row_limit")
     return inventory
 
 
-def inventory_totals(inventory: Mapping[str, set[str]]) -> dict[str, int]:
+def inventory_totals(inventory: Mapping[str, set[tuple[str, str]]]) -> dict[str, int]:
     products = sum(len(ids) for ids in inventory.values())
     nonempty = sum(1 for ids in inventory.values() if ids)
     return {
@@ -155,15 +249,17 @@ def inventory_totals(inventory: Mapping[str, set[str]]) -> dict[str, int]:
 
 
 def missing_product_gaps(
-    current: Mapping[str, set[str]],
-    previous: Mapping[str, set[str]],
+    current: Mapping[str, set[tuple[str, str]]],
+    previous: Mapping[str, set[tuple[str, str]]],
 ) -> list[dict[str, str]]:
-    """Product IDs present at T-1 but absent today (per provider key)."""
+    """(dataset, productId) present at T-1 but absent today (per providerDir)."""
     gaps: list[dict[str, str]] = []
     for provider, prior_ids in sorted(previous.items()):
         present = current.get(provider, set())
-        for product_id in sorted(prior_ids - present):
-            gaps.append({"providerDir": provider, "productId": product_id})
+        for dataset, product_id in sorted(prior_ids - present):
+            gaps.append(
+                {"providerDir": provider, "productId": product_id, "dataset": dataset}
+            )
     return gaps
 
 
@@ -191,8 +287,8 @@ def floor_breaches(totals: Mapping[str, int]) -> list[dict[str, Any]]:
 
 
 def provider_silent_drops(
-    current: Mapping[str, set[str]],
-    previous: Mapping[str, set[str]],
+    current: Mapping[str, set[tuple[str, str]]],
+    previous: Mapping[str, set[tuple[str, str]]],
     *,
     annotated: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
@@ -224,12 +320,13 @@ def provider_silent_drops(
 
 
 def evaluate_inventories(
-    current: Mapping[str, set[str]],
-    previous: Optional[Mapping[str, set[str]]],
+    current: Mapping[str, set[tuple[str, str]]],
+    previous: Optional[Mapping[str, set[tuple[str, str]]]],
     *,
     run_date: str,
     prior_date: Optional[str] = None,
     ledger: Optional[Mapping[str, Any]] = None,
+    compare_drops: bool = True,
 ) -> dict[str, Any]:
     """Core SLO verdict from two in-memory inventories."""
     current_totals = inventory_totals(current)
@@ -253,20 +350,39 @@ def evaluate_inventories(
         "status": "PASS",
         "reasons": [],
         "incident": False,
+        "clears_incident": False,
     }
-    if previous is None:
+    if previous is None or not compare_drops:
+        reason = (
+            "prior_inventory_unavailable"
+            if previous is None
+            else "drop_compare_skipped"
+        )
+        report["status"] = "FAIL" if breaches else "SKIP"
+        report["reasons"] = [row["code"] for row in breaches] if breaches else [reason]
+        report["incident"] = bool(breaches)
+        # SKIP must not clear an active catalogue incident (no verified T-1).
+        report["clears_incident"] = False
+        if ledger is None and previous is not None and compare_drops is False:
+            report["reasons"] = list(dict.fromkeys([*report["reasons"], "ledger_unavailable"]))
+        return report
+
+    if ledger is None:
+        # Without the withdrawn ledger, T-1 ID drops would false-page known
+        # withdrawals. Enforce floors only until AR-60 ledger is readable.
         report["status"] = "FAIL" if breaches else "SKIP"
         report["reasons"] = (
-            [row["code"] for row in breaches] if breaches else ["prior_inventory_unavailable"]
+            [row["code"] for row in breaches] if breaches else ["ledger_unavailable_skip_drop_compare"]
         )
         report["incident"] = bool(breaches)
+        report["clears_incident"] = False
+        report["prior"] = inventory_totals(previous)
         return report
 
     prior_totals = inventory_totals(previous)
     report["prior"] = prior_totals
     gaps = missing_product_gaps(current, previous)
     annotated = annotate_missing(gaps, ledger=ledger)
-    # Bound public/ops samples; counts remain exact.
     sample_expected = list(annotated.get("expected") or [])[:MAX_GAPS_IN_REPORT]
     sample_unexplained = list(annotated.get("unexplained") or [])[:MAX_GAPS_IN_REPORT]
     report["gaps"] = {
@@ -299,6 +415,7 @@ def evaluate_inventories(
     report["reasons"] = reasons
     report["incident"] = incident
     report["status"] = "FAIL" if incident else "PASS"
+    report["clears_incident"] = not incident
     return report
 
 
@@ -321,6 +438,40 @@ def _read_json(path: Path, *, maximum: int) -> dict[str, Any]:
     return value
 
 
+def _verify_database_artifact(
+    state_root: Path,
+    pointer: Mapping[str, Any],
+    export_root: Path,
+    *,
+    deadline: float,
+) -> None:
+    """Refuse inventories from a database that no longer matches its contract."""
+    from cdr_export_contract import hash_file
+
+    _budget(deadline)
+    marker_rel = pointer.get("marker_path")
+    if not isinstance(marker_rel, str) or not marker_rel:
+        raise CatalogueSloError("pointer_missing_marker")
+    marker = _read_json(_safe_child(state_root, marker_rel), maximum=65536)
+    contract_rel = marker.get("export_contract_path")
+    if not isinstance(contract_rel, str) or not contract_rel:
+        raise CatalogueSloError("marker_missing_contract")
+    contract = _read_json(_safe_child(state_root, contract_rel), maximum=8 * 1024 * 1024)
+    db_path = export_root / "local-cdr.sqlite"
+    records = [row for row in (contract.get("artifacts") or []) if row.get("path") == db_path.name]
+    if len(records) != 1:
+        raise CatalogueSloError("database_not_uniquely_bound")
+    record = records[0]
+    if int(record.get("bytes", -1)) != db_path.stat().st_size:
+        raise CatalogueSloError("database_size_mismatch")
+
+    def budget(**_unused: Any) -> None:
+        _budget(deadline)
+
+    if hash_file(db_path, budget=budget) != record.get("sha256"):
+        raise CatalogueSloError("database_digest_mismatch")
+
+
 def resolve_selected_export(
     state_root: Path,
     run_date: str,
@@ -337,17 +488,14 @@ def resolve_selected_export(
         export_path = str(pointer.get("export_path") or "")
         if not export_path:
             raise CatalogueSloError("latest_pointer_missing_export_path")
-        # export_path is relative to the data root (parent of state), matching
-        # existing Pi layout: /srv/ar-local/data/runs/... and .../state.
         data_root = state_root.parent
         export_root = _safe_child(data_root, export_path)
         return export_root, pointer
 
-    # Historical selection for T-1 (same bounded path as population history).
     try:
         from cdr_population_history import historical_pointer
 
-        def budget() -> None:
+        def budget(**_unused: Any) -> None:
             _budget(deadline)
 
         hist = historical_pointer(state_root, run_date, budget)
@@ -368,13 +516,11 @@ def evaluate_catalogue_drop_slo(
     *,
     ledger: Optional[Mapping[str, Any]] = None,
     ledger_path: Optional[Path] = None,
-    current_inventory: Optional[Mapping[str, set[str]]] = None,
-    prior_inventory: Optional[Mapping[str, set[str]]] = None,
+    current_inventory: Optional[Mapping[str, set[tuple[str, str]]]] = None,
+    prior_inventory: Optional[Mapping[str, set[tuple[str, str]]]] = None,
+    compare_drops: bool = True,
 ) -> dict[str, Any]:
-    """Evaluate catalogue SLO for the selected observation date.
-
-    When inventories are supplied (tests), filesystem/SQLite reads are skipped.
-    """
+    """Evaluate catalogue SLO for the selected observation date."""
     deadline = _deadline()
     if ledger is None:
         ledger = load_withdrawn_ledger(ledger_path)
@@ -382,21 +528,27 @@ def evaluate_catalogue_drop_slo(
     prior_date = (date.fromisoformat(run_date) - timedelta(days=1)).isoformat()
     try:
         if current_inventory is None:
-            export_root, _pointer = resolve_selected_export(
+            export_root, pointer = resolve_selected_export(
                 state_root, run_date, deadline=deadline
+            )
+            _verify_database_artifact(
+                Path(state_root), pointer, export_root, deadline=deadline
             )
             current_inventory = read_product_inventory(
                 export_root / "local-cdr.sqlite", run_date, deadline=deadline
             )
-        if prior_inventory is None:
+        if prior_inventory is None and compare_drops:
             try:
-                prior_root, _ = resolve_selected_export(
+                prior_root, prior_pointer = resolve_selected_export(
                     state_root, prior_date, deadline=deadline
+                )
+                _verify_database_artifact(
+                    Path(state_root), prior_pointer, prior_root, deadline=deadline
                 )
                 prior_inventory = read_product_inventory(
                     prior_root / "local-cdr.sqlite", prior_date, deadline=deadline
                 )
-            except CatalogueSloError as exc:
+            except (CatalogueSloError, sqlite3.Error) as exc:
                 logger.warning(
                     "catalogue_drop_slo: prior inventory unavailable for %s (%s)",
                     prior_date,
@@ -410,10 +562,9 @@ def evaluate_catalogue_drop_slo(
             run_date=run_date,
             prior_date=prior_date if prior_inventory is not None else None,
             ledger=ledger,
+            compare_drops=compare_drops,
         )
     except CatalogueSloError as exc:
-        # Current inventory unreadable on a finalized day is actionable; do not
-        # page solely because T-1 selection history is incomplete (handled above).
         logger.error("catalogue_drop_slo: current inventory verification failed (%s)", exc)
         report = {
             "schema_version": SCHEMA_VERSION,
@@ -423,6 +574,7 @@ def evaluate_catalogue_drop_slo(
             "status": "UNKNOWN",
             "reasons": [str(exc)],
             "incident": True,
+            "clears_incident": False,
             "floor_breaches": [],
             "gaps": {"expectedCount": 0, "unexplainedCount": 0, "expected": [], "unexplained": []},
             "silent_bank_drops": [],
@@ -453,9 +605,16 @@ def log_report(report: Mapping[str, Any]) -> None:
 def write_report(path: Path, report: Mapping[str, Any]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(dict(report), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    temporary = path.with_name(
+        f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    )
+    try:
+        temporary.write_text(
+            json.dumps(dict(report), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def report_path(state_root: Path, run_date: str) -> Path:

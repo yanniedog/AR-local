@@ -320,14 +320,18 @@ def routine_partial(state_root, date):
         return False
 
 
-def catalogue_drop_check(store, state_root, date, *, capture_ok):
+def catalogue_drop_check(store, state_root, date, *, capture_ok, complete,
+                         persist_report=True, observation_at=None):
     """Open a catalogue-drop incident when unexplained loss remains after ledger exclusion.
 
     Capture completeness and publication currency are separate observations. A
-    COMPLETE day can still fail this SLO (silent bank/product drop).
+    COMPLETE day can still fail this SLO (silent bank/product drop). Routine
+    partials only enforce absolute floors (failure-provenance gaps are not
+    compared as unexplained T-1 drops).
     """
     if not capture_ok:
         return {"status": "SKIPPED", "reason": "capture_not_ok"}
+    observed = observation_at or datetime.now(timezone.utc)
     try:
         from catalogue_drop_slo import (
             evaluate_catalogue_drop_slo,
@@ -335,24 +339,38 @@ def catalogue_drop_check(store, state_root, date, *, capture_ok):
             write_report,
         )
 
-        report = evaluate_catalogue_drop_slo(Path(state_root), date)
-        try:
-            write_report(report_path(Path(state_root), date), report)
-        except OSError:
-            pass
+        report = evaluate_catalogue_drop_slo(
+            Path(state_root), date, compare_drops=bool(complete)
+        )
+        if persist_report:
+            try:
+                write_report(report_path(Path(state_root), date), report)
+            except OSError:
+                pass
     except Exception as exc:  # noqa: BLE001 — fail closed into an incident signal
         report = {
             "status": "UNKNOWN",
             "incident": True,
+            "clears_incident": False,
             "reasons": ["catalogue_drop_slo_check_failed", type(exc).__name__],
         }
-    healthy = not bool(report.get("incident"))
-    store.observe(
-        "catalogue-slo:" + date,
-        "Pi catalogue drop SLO: " + date,
-        "CATALOGUE_DROP_SLO",
-        healthy=healthy,
-    )
+    if report.get("incident"):
+        store.observe(
+            "catalogue-slo:" + date,
+            "Pi catalogue drop SLO: " + date,
+            "CATALOGUE_DROP_SLO",
+            healthy=False,
+            observation_at=observed,
+        )
+    elif report.get("clears_incident"):
+        # Only a verified PASS (with T-1 + ledger) may clear an open incident.
+        store.observe(
+            "catalogue-slo:" + date,
+            "Pi catalogue drop SLO: " + date,
+            "CATALOGUE_DROP_SLO",
+            healthy=True,
+            observation_at=observed,
+        )
     return {
         "status": report.get("status"),
         "incident": bool(report.get("incident")),
@@ -360,7 +378,8 @@ def catalogue_drop_check(store, state_root, date, *, capture_ok):
     }
 
 
-def ingest_checks(store, state_root, now, units=None, timer_triggered=None):
+def ingest_checks(store, state_root, now, units=None, timer_triggered=None,
+                  persist_catalogue_report=True):
     due = latest_daily_due_utc(now); date = expected_run_date_for_due(due)
     if now < due + timedelta(minutes=30):
         return {"status": "GRACE", "date": date}
@@ -398,7 +417,12 @@ def ingest_checks(store, state_root, now, units=None, timer_triggered=None):
                   **({"recovery_started_at": sampled} if routine else {}))
     # Catalogue drop SLO runs even when the edition is COMPLETE/CURRENT: a
     # present receipt must not hide unexplained bank/product loss vs T-1.
-    catalogue = catalogue_drop_check(store, state_root, date, capture_ok=capture_ok)
+    catalogue = catalogue_drop_check(
+        store, state_root, date, capture_ok=capture_ok,
+        complete=(status == "COMPLETE"),
+        persist_report=persist_catalogue_report,
+        observation_at=sampled,
+    )
     return {"status": status, "date": date, "catalogue_drop_slo": catalogue}
 
 
@@ -534,7 +558,12 @@ def main(argv=None):
         target = store
         refresh_current_ingest_presentations(store, now)
     try:
-        ingest = ingest_checks(target, Path(os.environ.get("AR_LOCAL_DATA_ROOT", "/srv/ar-local/data")) / "state", now)
+        ingest = ingest_checks(
+            target,
+            Path(os.environ.get("AR_LOCAL_DATA_ROOT", "/srv/ar-local/data")) / "state",
+            now,
+            persist_catalogue_report=not args.checks_only,
+        )
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError):
         ingest = {"status": "CHECK_FAILED"}
         target.observe("ingest-monitor", "Pi ingest monitoring needs attention", "INGEST_MONITOR_FAILED", healthy=False)

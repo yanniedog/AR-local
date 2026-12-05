@@ -137,7 +137,8 @@ def test_ssh_is_fixed_readonly_stdin_and_bounded(monkeypatch):
     assert captured["timeout"] <= 35 and captured["shell"] is False
     source = captured["input"]
     compile(source, "remote-read-only", "exec")
-    assert "ingest_checks(Observer()" in source
+    assert "ingest_checks(" in source and "Observer()" in source
+    assert "persist_catalogue_report=False" in source
     assert "signal.alarm(25)" in source
     assert not any(text in source for text in ["configured_store(", "deliver(", "watch.main(", "probe(", "sqlite", "notify.env"])
 
@@ -168,8 +169,9 @@ def test_remote_collects_only_ingest_with_memory_observer(monkeypatch):
     monkeypatch.setattr(watch, "unit_state", lambda name: {
         "ActiveState": "inactive", "Result": "success", "ExecMainStatus": "0", "started_at": DUE,
         "private": "not-returned"})
-    def ingest(store, root, now, *, units):
+    def ingest(store, root, now, *, units, persist_catalogue_report=True):
         assert set(units) == set(snapshot.UNITS)
+        assert persist_catalogue_report is False
         store.observe("ingest:" + DAY, "private title", "INGEST_PARTIAL", healthy=False)
         return {"status": "PARTIAL", "date": DAY, "private": "not-returned"}
     monkeypatch.setattr(watch, "ingest_checks", ingest)
@@ -196,11 +198,15 @@ def test_remote_observer_accepts_real_watchdog_recovery_without_hiding_capture(m
     monkeypatch.setattr(watch, "unit_state", lambda name: units[name])
     original_checks = watch.ingest_checks
 
-    def fixed_time_checks(store, root, now, *, units):
-        return original_checks(store, root, NOW, units=units)
+    def fixed_time_checks(store, root, now, *, units, persist_catalogue_report=True):
+        assert persist_catalogue_report is False
+        return original_checks(
+            store, root, NOW, units=units, persist_catalogue_report=False
+        )
 
     monkeypatch.setattr(watch, "ingest_checks", fixed_time_checks)
     monkeypatch.setattr(watch, "completion", lambda *_: capture_status)
+    monkeypatch.setattr(watch, "catalogue_drop_check", lambda *a, **k: {"status": "SKIPPED", "reason": "test"})
     monkeypatch.setattr(watch, "read_json", lambda *a, **k: {})
     monkeypatch.setattr(watch, "configured_store", lambda: pytest.fail("spool must not be created"))
     monkeypatch.setattr(watch, "backup_check", lambda *a, **k: pytest.fail("Drive must not be checked"))
