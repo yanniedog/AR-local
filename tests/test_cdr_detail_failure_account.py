@@ -51,7 +51,7 @@ def test_retained_persistent_detail_errors_are_accounted_terminal(tmp_path):
             product_id=product_id, status=status, text=row["body"],
             failure_category=category, retryable=False, version=row["version"],
         )
-        account.write_detail_failure(leaf, record)
+        account.write_detail_failure(leaf, body=row["body"], record=record)
         leaves.append(leaf)
         classified = account.classify_detail_error_leaf(leaf)
         assert classified["accountedTerminal"] is True
@@ -74,6 +74,19 @@ def test_missing_sidecar_still_classifies_from_retained_error_body(tmp_path):
     assert classified["accountedTerminal"] is True
     assert classified["failureCategory"] == "upstream_schema_invalid"
     assert classified["hasFailureSidecar"] is False
+
+
+def test_legacy_error_body_without_affirmative_evidence_stays_unexplained(tmp_path):
+    empty = _leaf(tmp_path, "Savings", "Bank of Sydney", "empty-transport", "")
+    opaque = _leaf(tmp_path, "Savings", "Bank of Sydney", "service-unavailable", "Service Unavailable")
+    for leaf in (empty, opaque):
+        classified = account.classify_detail_error_leaf(leaf)
+        assert classified["accountedTerminal"] is False
+        assert classified["disposition"] == "unexplained_detail_error"
+        assert classified["failureCategory"] == "unknown_legacy_detail_error"
+    summary = account.summarize_detail_errors(tmp_path)
+    assert summary["accountedTerminal"] == 0
+    assert summary["unexplained"] == 2
 
 
 def test_fetch_bank_detail_writes_failure_sidecar_for_inactive_product(tmp_path, monkeypatch):
@@ -104,6 +117,95 @@ def test_fetch_bank_detail_writes_failure_sidecar_for_inactive_product(tmp_path,
     assert written.replace("\r\n", "\n") == row["body"].replace("\r\n", "\n")
     failures = (banks / "failures.jsonl").read_text(encoding="utf-8")
     assert '"failure_category": "product_inactive"' in failures
+
+
+def test_successful_detail_clears_stale_failure_artifacts(tmp_path, monkeypatch):
+    leaf = tmp_path / "Savings" / "Bank of Sydney" / "USD" / "usd_fccy_account"
+    leaf.mkdir(parents=True)
+    (leaf / "product-id.txt").write_text("usd_fccy_account\n", encoding="utf-8")
+    (leaf / "product-detail.error.txt").write_text("stale", encoding="utf-8")
+    (leaf / "product-detail.failure.json").write_text('{"failureCategory":"product_inactive"}', encoding="utf-8")
+    body = json.dumps({"data": {"productId": "usd_fccy_account", "depositRates": []}})
+    result = FetchResult(ok=True, status=200, url="https://example/usd", text=body, version=7)
+    monkeypatch.setattr(lib, "_fetch_detail", lambda *args, **kwargs: result)
+    assert lib._fetch_bank_detail(
+        lib._BankWork(pid="usd_fccy_account", leaf=leaf, prefetched=None),
+        "https://example",
+        timeout=1, max_retries=0, sleep_ms=0, date_root=tmp_path / "banks",
+        bank_dir_name="Bank of Sydney", failure_lock=None,
+    ) is True
+    assert not (leaf / "product-detail.error.txt").exists()
+    assert not (leaf / "product-detail.failure.json").exists()
+    assert json.loads((leaf / "product-detail.json").read_text(encoding="utf-8"))["data"]["productId"] == "usd_fccy_account"
+
+
+def test_recovered_product_with_stale_error_file_is_not_counted(tmp_path):
+    row = _row("usd_fccy_account")
+    leaf = _leaf(tmp_path, "Savings", "Bank of Sydney", "usd_fccy_account", row["body"])
+    (leaf / "product-detail.json").write_text(
+        json.dumps({"data": {"productId": "usd_fccy_account", "depositRates": [{"depositRateType": "VARIABLE", "rate": "0.01"}]}}),
+        encoding="utf-8",
+    )
+    summary = account.summarize_detail_errors(tmp_path)
+    assert summary["totalDetailErrorLeaves"] == 0
+
+
+def test_malformed_sidecar_category_stays_unexplained(tmp_path):
+    leaf = _leaf(tmp_path, "Mortgage", "CommFCU", "bad-sidecar", "opaque")
+    (leaf / "product-detail.failure.json").write_text(
+        json.dumps({"status": 400, "failureCategory": ["not", "a", "string"], "retryable": False}),
+        encoding="utf-8",
+    )
+    classified = account.classify_detail_error_leaf(leaf)
+    assert classified["accountedTerminal"] is False
+    assert classified["disposition"] == "unexplained_detail_error"
+
+
+def test_persist_ingest_status_includes_detail_error_accounting(tmp_path, monkeypatch):
+    banks = tmp_path / "banks"
+    journal_root = tmp_path / "journal"
+    journal_root.mkdir()
+    for product_id, category, status_code in PERSISTENT:
+        row = _row(product_id)
+        provider = row["request"]["provider_dir"]
+        dataset = "Mortgage" if provider == "CommFCU" else "Savings"
+        leaf = _leaf(banks, dataset, provider, product_id, row["body"])
+        account.write_detail_failure(
+            leaf,
+            body=row["body"],
+            record=account.failure_record(
+                product_id=product_id, status=status_code, text=row["body"],
+                failure_category=category, retryable=False, version=row["version"],
+            ),
+        )
+    monkeypatch.setattr(lib, "summarize_failures", lambda _root: {
+        "total": 4, "by_provider": {}, "by_provider_failure_category": {},
+        "failure_provenance_complete": True, "incomplete": True,
+    })
+    monkeypatch.setattr(lib, "_provider_index_diagnostics", lambda *_args, **_kwargs: {})
+
+    class Journal:
+        root = journal_root
+
+        def summary(self, **kwargs):
+            return {}
+
+    import cdr_recovery_queue as recovery_queue
+    monkeypatch.setattr(recovery_queue, "add_recovery_requests", lambda *a, **k: None)
+    status = lib._persist_ingest_status(
+        banks_root=banks,
+        run_root=tmp_path,
+        snapshot=type("S", (), {
+            "register_attempts": [], "register_provenance_complete": True,
+            "banking_count_before_filter": 0,
+        })(),
+        bank_work=[],
+        attempt_journal=Journal(),
+    )
+    accounting = status["detail_error_accounting"]
+    assert accounting["accountedTerminal"] == 4
+    assert accounting["unexplained"] == 0
+    assert (banks / "ingest-status.json").is_file()
 
 
 def test_commfcu_and_banksyd_public_rates_do_not_become_cdr_product_keys():
