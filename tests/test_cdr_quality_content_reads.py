@@ -323,3 +323,17 @@ def test_canary_reconciliation_read_uses_required_capture(monkeypatch, tmp_path,
             assert namespace['exported'] == {'products': []}
     expected = tmp_path / 'dashboard-cache' / '2026-01-01' / 'banks.json'
     assert calls == [(expected, {'capture': True, 'max_bytes': 512 * 1024**2})]
+
+
+def test_canary_details_reconcile_applies_detail_standardization():
+    """C3 failed after #1242 because packaging attaches standardized and canary did not."""
+    tree = ast.parse(Path(activate.__file__).read_text(encoding='utf-8'))
+    worker = next(node for node in tree.body
+                  if isinstance(node, ast.FunctionDef) and node.name == 'canary_worker')
+    source = ast.unparse(worker)
+    assert 'apply_detail_standardization' in source
+    assert 'build_details(exported["products"])' in source or "build_details(exported['products'])" in source
+    assert 'canonical_digest(expected_products)' in source
+    bare = 'canonical_digest(build_details(exported["products"]))'
+    bare_alt = "canonical_digest(build_details(exported['products']))"
+    assert bare not in source and bare_alt not in source
