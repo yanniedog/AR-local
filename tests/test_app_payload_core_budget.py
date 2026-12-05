@@ -1,0 +1,182 @@
+"""Protect exact_rate_moves under core transfer-budget pressure (synthesis P0.4)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from copy import deepcopy
+
+from app_payload_core_budget import (
+    CORE_UTILIZATION_TARGET,
+    core_budget_manifest_entry,
+    fit_core_to_budget,
+    gzip_core,
+)
+from app_payload_network_budget import CORE_MAX_BYTES
+from app_payload_provider_avatar import provider_avatar
+
+
+def _unique_fat_logo(index: int) -> str:
+    # Per-brand entropy so gzip cannot collapse repeated artwork.
+    raw = hashlib.shake_256(f"logo-pressure-{index}".encode()).digest(12_000)
+    return "data:image/png;base64," + base64.b64encode(raw).decode()
+
+
+def _pressure_core(*, brands: int = 40, moves: int = 400) -> dict:
+    return {
+        "brands": {
+            f"Lender {i}": {
+                "logo": _unique_fat_logo(i),
+                "logo_source": "artwork",
+                "short": f"L{i}",
+                "color": "#123456",
+            }
+            for i in range(brands)
+        },
+        "exact_rate_moves": {
+            "Savings": {
+                f"product-{i}": {
+                    "previous": 0.04 + (i % 17) * 0.0001,
+                    "current": 0.045 + (i % 19) * 0.0001,
+                    "changed_on": "2026-12-01",
+                    "note": f"move-evidence-{i}-" + ("x" * (i % 32)),
+                }
+                for i in range(moves)
+            }
+        },
+        "sections": {
+            "Savings": [
+                {
+                    "product_key": f"product-{i}",
+                    "rate": 0.045 + (i % 19) * 0.0001,
+                    "label": f"row-{i}-" + ("y" * (i % 24)),
+                }
+                for i in range(moves)
+            ]
+        },
+    }
+
+
+def _monogram_core(core: dict) -> dict:
+    mono = deepcopy(core)
+    for brand in mono["brands"].values():
+        brand["logo"] = provider_avatar(brand["short"], brand["color"])
+        brand["logo_source"] = "monogram"
+    return mono
+
+
+def test_soft_target_and_hard_cap_constants() -> None:
+    assert CORE_MAX_BYTES == 1024 * 1024
+    assert CORE_UTILIZATION_TARGET == 0.80
+    # Measured 2026-12-05 logo-heavy core sat at ~94% — above the soft target.
+    assert 988_171 / CORE_MAX_BYTES > CORE_UTILIZATION_TARGET
+
+
+def test_budget_pressure_demotes_logos_before_dropping_moves() -> None:
+    core = _pressure_core()
+    full = gzip_core(core)
+    mono_wire = gzip_core(_monogram_core(core))
+    assert len(mono_wire) < len(full)
+    budget = (len(mono_wire) + len(full)) // 2
+    assert budget < len(full)
+
+    fitted, wire, report = fit_core_to_budget(core, budget)
+    assert "exact_rate_moves" in fitted
+    assert report["exact_rate_moves_retained"] is True
+    assert report["exact_rate_moves_omitted"] is False
+    assert report["artwork_demoted"] > 0
+    demoted = sum(1 for brand in fitted["brands"].values() if brand["logo_source"] == "monogram")
+    assert demoted == report["artwork_demoted"]
+    assert len(wire) <= budget
+    assert core["brands"]["Lender 0"]["logo_source"] == "artwork"
+
+
+def test_soft_target_demotes_artwork_while_retaining_moves() -> None:
+    """Ordinary publish days that would sit near the hard cap demote logos to ≪80%."""
+    core = _pressure_core(brands=80, moves=500)
+    full = len(gzip_core(core))
+    soft = int(CORE_MAX_BYTES * CORE_UTILIZATION_TARGET)
+    assert full > soft
+
+    fitted, wire, report = fit_core_to_budget(core, CORE_MAX_BYTES)
+    assert "exact_rate_moves" in fitted
+    assert report["exact_rate_moves_omitted"] is False
+    assert report["artwork_demoted"] > 0
+    assert len(wire) <= soft
+    assert report["within_utilization_target"] is True
+    assert core_budget_manifest_entry(report)["exact_rate_moves"] == "retained"
+
+
+def test_forced_move_omit_is_explicit_never_silent() -> None:
+    core = _pressure_core(brands=12, moves=300)
+    mono_bytes = len(gzip_core(_monogram_core(core)))
+    # Cap below monogram+moves so demotion alone cannot fit.
+    budget = max(512, mono_bytes // 4)
+    assert budget < mono_bytes
+
+    fitted, wire, report = fit_core_to_budget(core, available_bytes=budget)
+    assert "exact_rate_moves" not in fitted
+    assert report["exact_rate_moves_omitted"] is True
+    assert report["exact_rate_moves_retained"] is False
+    assert report["artwork_demoted"] > 0
+    entry = core_budget_manifest_entry(report)
+    assert entry["exact_rate_moves"] == "omitted"
+    assert entry["artwork_demoted"] == report["artwork_demoted"]
+    assert entry["core_bytes"] == len(wire)
+    assert entry["utilization_target"] == CORE_UTILIZATION_TARGET
+
+
+def test_fit_within_soft_target_keeps_artwork_and_moves() -> None:
+    core = _pressure_core(brands=2, moves=3)
+    wire = gzip_core(core)
+    assert len(wire) <= int(CORE_MAX_BYTES * CORE_UTILIZATION_TARGET)
+    fitted, out, report = fit_core_to_budget(core, CORE_MAX_BYTES)
+    assert fitted["exact_rate_moves"] == core["exact_rate_moves"]
+    assert fitted["brands"]["Lender 0"]["logo_source"] == "artwork"
+    assert report["artwork_demoted"] == 0
+    assert report["exact_rate_moves_omitted"] is False
+    assert core_budget_manifest_entry(report)["exact_rate_moves"] == "retained"
+    assert len(out) == len(wire)
+
+
+def test_legacy_wrapper_prefers_moves_over_artwork() -> None:
+    from app_payload_build import _core_with_logo_budget
+
+    core = {
+        "brands": {
+            "Example": {
+                "logo": _unique_fat_logo(99),
+                "logo_source": "artwork",
+                "short": "E",
+                "color": "#123456",
+            }
+        },
+        "exact_rate_moves": {"Savings": {"p": {"previous": 0.01, "current": 0.02}}},
+    }
+    result, wire = _core_with_logo_budget(core, len(gzip_core(core)) - 1)
+    assert "exact_rate_moves" in result
+    assert result["brands"]["Example"]["logo_source"] == "monogram"
+    assert len(wire) < len(gzip_core(core))
+
+
+def test_package_manifest_exposes_core_budget_and_keeps_moves(tmp_path) -> None:
+    from app_payload_build import _package
+
+    core = _pressure_core(brands=80, moves=500)
+    assert len(gzip_core(core)) > int(CORE_MAX_BYTES * CORE_UTILIZATION_TARGET)
+    manifest = _package(
+        core,
+        {"schema_version": 1, "products": {}},
+        "2026-12-05",
+        tmp_path / "out",
+        repo="yanniedog/AR-local",
+        tag="app-payload-rolling",
+        counts={"products": 1},
+    )
+    budget = manifest["core_budget"]
+    assert budget["exact_rate_moves"] == "retained"
+    assert budget["artwork_demoted"] > 0
+    assert budget["core_bytes"] == manifest["files"]["core"]["bytes"]
+    assert budget["core_max_bytes"] == CORE_MAX_BYTES
+    assert budget["within_utilization_target"] is True
+    assert budget["core_utilization"] <= CORE_UTILIZATION_TARGET
