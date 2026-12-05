@@ -34,12 +34,23 @@ MAX_GAPS_IN_REPORT = 64
 READ_BUDGET_SECONDS = 6.0
 MAX_PRODUCT_ROWS = 200_000
 
+# Mirror AR-60 ``cdr_withdrawn_id_ledger`` contract constants for JSON fallback.
+LEDGER_SCHEMA_ID = "ar-local-withdrawn-product-ids-v1"
+LEDGER_DISPOSITIONS = frozenset(
+    {"source_withdrawal", "accounted_terminal_upstream"}
+)
+LEDGER_DATASETS = frozenset({"Mortgage", "Savings", "TD"})
+
 # providerDir -> set of (dataset, productId)
 Inventory = dict[str, set[tuple[str, str]]]
 
 
 class CatalogueSloError(ValueError):
     """Catalogue inventory could not be verified within policy bounds."""
+
+
+class LedgerFallbackError(ValueError):
+    """JSON ledger fallback failed AR-60-equivalent contract validation."""
 
 
 def _utc_now() -> str:
@@ -55,23 +66,93 @@ def _budget(deadline: float) -> None:
         raise CatalogueSloError("catalogue_drop_slo_budget_exhausted")
 
 
+def _is_int_schema_version(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate_ledger_document(value: Any) -> dict[str, Any]:
+    """Validate a ledger document with the same rules as AR-60 ``validate_ledger``.
+
+    Used only when ``cdr_withdrawn_id_ledger`` is not importable. When the
+    module is present and rejects a document, callers must not soft-accept it.
+    """
+    if not isinstance(value, dict):
+        raise LedgerFallbackError("ledger root must be an object")
+    version = value.get("schemaVersion")
+    if not _is_int_schema_version(version) or version != 1:
+        raise LedgerFallbackError("ledger schemaVersion must be integer 1")
+    if value.get("schemaId") != LEDGER_SCHEMA_ID:
+        raise LedgerFallbackError("ledger schemaId mismatch")
+    for field in ("notes", "sourcePrs"):
+        field_value = value.get(field)
+        if field_value is not None and not isinstance(field_value, list):
+            raise LedgerFallbackError(f"{field} must be an array when present")
+    entries = value.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise LedgerFallbackError("ledger entries must be a non-empty array")
+    seen: set[tuple[str, str, str]] = set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise LedgerFallbackError(f"entries[{index}] must be an object")
+        provider = str(entry.get("providerDir") or "").strip()
+        product_id = str(entry.get("productId") or "").strip()
+        dataset = str(entry.get("dataset") or "").strip()
+        disposition = str(entry.get("disposition") or "").strip()
+        if not provider or not product_id:
+            raise LedgerFallbackError(
+                f"entries[{index}] requires providerDir and productId"
+            )
+        if dataset not in LEDGER_DATASETS:
+            raise LedgerFallbackError(
+                f"entries[{index}] dataset must be Mortgage|Savings|TD"
+            )
+        if disposition not in LEDGER_DISPOSITIONS:
+            raise LedgerFallbackError(
+                f"entries[{index}] unknown disposition {disposition!r}"
+            )
+        refs = entry.get("refs")
+        if refs is not None and not isinstance(refs, list):
+            raise LedgerFallbackError(f"entries[{index}].refs must be an array")
+        if disposition == "accounted_terminal_upstream":
+            category = entry.get("failureCategory")
+            if not isinstance(category, str) or not category.strip():
+                raise LedgerFallbackError(
+                    f"entries[{index}] accounted_terminal_upstream "
+                    "requires failureCategory"
+                )
+        key = (provider, dataset, product_id)
+        if key in seen:
+            raise LedgerFallbackError(
+                f"duplicate ledger key {provider!r}/{dataset!r}/{product_id!r}"
+            )
+        seen.add(key)
+    return value
+
+
 def _load_ledger_json(path: Path) -> Optional[dict[str, Any]]:
+    """Read and contract-validate the durable JSON ledger (module-absent path)."""
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 1_048_576:
             return None
         value = json.loads(path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return None
-    if not isinstance(value, dict) or value.get("schemaVersion") != 1:
+    try:
+        return validate_ledger_document(value)
+    except LedgerFallbackError as exc:
+        logger.warning(
+            "catalogue_drop_slo: withdrawn ledger JSON failed contract (%s)", exc
+        )
         return None
-    entries = value.get("entries")
-    if not isinstance(entries, list) or not entries:
-        return None
-    return value
 
 
 def load_withdrawn_ledger(path: Optional[Path] = None) -> Optional[Mapping[str, Any]]:
-    """Load AR-60 ledger via module or the durable JSON contract path."""
+    """Load AR-60 ledger via module, or validated JSON only when module absent.
+
+    When the module is importable and rejects the document (schema/disposition/
+    duplicate key), do **not** soft-accept via the weak JSON path — that would
+    suppress real catalogue incidents.
+    """
     target = Path(path) if path is not None else LEDGER_JSON
     try:
         from cdr_withdrawn_id_ledger import load_ledger
@@ -85,15 +166,37 @@ def load_withdrawn_ledger(path: Optional[Path] = None) -> Optional[Mapping[str, 
                 "T-1 drop compare deferred (floors still enforced)"
             )
         return doc
-    except Exception as exc:  # LedgerError or OSError
-        logger.warning("catalogue_drop_slo: withdrawn ledger unreadable (%s)", exc)
-        doc = _load_ledger_json(target)
-        if doc is None:
-            logger.warning(
-                "catalogue_drop_slo: withdrawn ledger JSON fallback missing; "
-                "T-1 drop compare deferred (floors still enforced)"
-            )
-        return doc
+    except Exception as exc:  # LedgerError or OSError — trust module rejection
+        logger.warning(
+            "catalogue_drop_slo: withdrawn ledger rejected by AR-60 module (%s); "
+            "T-1 drop compare deferred (floors still enforced)",
+            exc,
+        )
+        return None
+
+
+def _lookup_fallback_entry(
+    known: Mapping[tuple[str, str, str], Mapping[str, Any]],
+    *,
+    provider: str,
+    product_id: str,
+    dataset: Optional[str],
+) -> Optional[Mapping[str, Any]]:
+    """Match ledger entries by provider+dataset+productId (AR-60 ambiguity rules)."""
+    want_dataset = str(dataset or "").strip() or None
+    if want_dataset is not None:
+        return known.get((provider, want_dataset, product_id))
+    matches = [
+        row
+        for (prov, _dataset, pid), row in known.items()
+        if prov == provider and pid == product_id
+    ]
+    if not matches:
+        return None
+    # Ambiguous cross-dataset reuse without a dataset hint — refuse to guess.
+    if len(matches) > 1:
+        return None
+    return matches[0]
 
 
 def _annotate_from_entries(
@@ -101,26 +204,61 @@ def _annotate_from_entries(
     ledger: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Local annotate when ``cdr_withdrawn_id_ledger`` is not importable."""
-    known: dict[tuple[str, str], dict[str, Any]] = {}
-    for row in ledger.get("entries") or []:
-        if not isinstance(row, dict):
-            continue
+    try:
+        validated = validate_ledger_document(ledger)
+    except LedgerFallbackError as exc:
+        logger.warning(
+            "catalogue_drop_slo: in-memory ledger failed contract (%s)", exc
+        )
+        unexplained = []
+        for gap in gaps:
+            unexplained.append(
+                {
+                    "providerDir": str(
+                        gap.get("providerDir") or gap.get("provider") or ""
+                    ),
+                    "productId": str(
+                        gap.get("productId") or gap.get("product_id") or ""
+                    ),
+                    "dataset": gap.get("dataset") or gap.get("section"),
+                    "expected": False,
+                    "disposition": "unexplained_catalogue_gap",
+                    "auditLabel": "bug_candidate",
+                    "input": dict(gap),
+                }
+            )
+        return {
+            "schemaVersion": 1,
+            "expectedCount": 0,
+            "unexplainedCount": len(unexplained),
+            "expected": [],
+            "unexplained": unexplained,
+            "ledgerUnavailable": True,
+        }
+
+    known: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in validated.get("entries") or []:
         provider = str(row.get("providerDir") or "").strip()
         product_id = str(row.get("productId") or "").strip()
-        if provider and product_id:
-            known[(provider, product_id)] = row
+        dataset = str(row.get("dataset") or "").strip()
+        known[(provider, dataset, product_id)] = dict(row)
+
     expected: list[dict[str, Any]] = []
     unexplained: list[dict[str, Any]] = []
     for gap in gaps:
         provider = str(gap.get("providerDir") or gap.get("provider") or "").strip()
         product_id = str(gap.get("productId") or gap.get("product_id") or "").strip()
-        match = known.get((provider, product_id))
+        dataset_raw = gap.get("dataset") or gap.get("section")
+        dataset = str(dataset_raw).strip() if dataset_raw not in (None, "") else None
+        match = _lookup_fallback_entry(
+            known, provider=provider, product_id=product_id, dataset=dataset
+        )
         if match is None:
             unexplained.append(
                 {
                     "providerDir": provider,
                     "productId": product_id,
-                    "dataset": gap.get("dataset"),
+                    "dataset": dataset,
                     "expected": False,
                     "disposition": "unexplained_catalogue_gap",
                     "auditLabel": "bug_candidate",
@@ -133,7 +271,7 @@ def _annotate_from_entries(
             {
                 "providerDir": provider,
                 "productId": product_id,
-                "dataset": match.get("dataset") or gap.get("dataset"),
+                "dataset": match.get("dataset") or dataset,
                 "expected": True,
                 "disposition": disposition,
                 "auditLabel": (
@@ -167,8 +305,34 @@ def annotate_missing(
         except ImportError:
             return _annotate_from_entries(gaps, ledger)
         except Exception as exc:
+            # Module present but annotate failed — do not soft-accept; treat
+            # every gap as unexplained so malformed paths cannot suppress pages.
             logger.warning("catalogue_drop_slo: annotate_gaps failed (%s)", exc)
-            return _annotate_from_entries(gaps, ledger)
+            unexplained = []
+            for gap in gaps:
+                unexplained.append(
+                    {
+                        "providerDir": str(
+                            gap.get("providerDir") or gap.get("provider") or ""
+                        ),
+                        "productId": str(
+                            gap.get("productId") or gap.get("product_id") or ""
+                        ),
+                        "dataset": gap.get("dataset") or gap.get("section"),
+                        "expected": False,
+                        "disposition": "unexplained_catalogue_gap",
+                        "auditLabel": "bug_candidate",
+                        "input": dict(gap),
+                    }
+                )
+            return {
+                "schemaVersion": 1,
+                "expectedCount": 0,
+                "unexplainedCount": len(unexplained),
+                "expected": [],
+                "unexplained": unexplained,
+                "ledgerUnavailable": True,
+            }
     unexplained = []
     for gap in gaps:
         unexplained.append(

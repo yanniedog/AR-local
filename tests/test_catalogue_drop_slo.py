@@ -133,13 +133,130 @@ def test_annotate_missing_soft_fails_without_ledger_document():
 
 def test_annotate_missing_uses_ledger_entries_without_module():
     gaps = [
-        {"providerDir": "BankVic", "productId": "L6_Variable_Home_Loan_IC70"},
-        {"providerDir": "BankVic", "productId": "unexpected-loss"},
+        {
+            "providerDir": "BankVic",
+            "productId": "L6_Variable_Home_Loan_IC70",
+            "dataset": "Mortgage",
+        },
+        {
+            "providerDir": "BankVic",
+            "productId": "unexpected-loss",
+            "dataset": "Mortgage",
+        },
     ]
     annotated = slo.annotate_missing(gaps, ledger=LEDGER)
     assert annotated["expectedCount"] == 1
     assert annotated["unexplainedCount"] == 1
     assert annotated["unexplained"][0]["productId"] == "unexpected-loss"
+
+
+def test_fallback_matcher_requires_dataset_not_cross_section_collision():
+    """Mortgage withdrawal must not suppress a Savings gap with the same ID."""
+    ledger = {
+        "schemaVersion": 1,
+        "schemaId": "ar-local-withdrawn-product-ids-v1",
+        "entries": [
+            {
+                "providerDir": "SameBank",
+                "productId": "shared",
+                "dataset": "Mortgage",
+                "disposition": "source_withdrawal",
+            }
+        ],
+    }
+    gaps = [
+        {"providerDir": "SameBank", "productId": "shared", "dataset": "Savings"},
+        {"providerDir": "SameBank", "productId": "shared", "dataset": "Mortgage"},
+    ]
+    annotated = slo._annotate_from_entries(gaps, ledger)
+    assert annotated["expectedCount"] == 1
+    assert annotated["unexplainedCount"] == 1
+    assert annotated["expected"][0]["dataset"] == "Mortgage"
+    assert annotated["unexplained"][0]["dataset"] == "Savings"
+
+
+def test_fallback_ambiguous_without_dataset_refuses_guess():
+    ledger = {
+        "schemaVersion": 1,
+        "schemaId": "ar-local-withdrawn-product-ids-v1",
+        "entries": [
+            {
+                "providerDir": "SameBank",
+                "productId": "shared",
+                "dataset": "Mortgage",
+                "disposition": "source_withdrawal",
+            },
+            {
+                "providerDir": "SameBank",
+                "productId": "shared",
+                "dataset": "Savings",
+                "disposition": "source_withdrawal",
+            },
+        ],
+    }
+    gaps = [{"providerDir": "SameBank", "productId": "shared"}]
+    annotated = slo._annotate_from_entries(gaps, ledger)
+    assert annotated["expectedCount"] == 0
+    assert annotated["unexplainedCount"] == 1
+
+
+def test_malformed_ledger_document_rejected_by_fallback_validator():
+    bad = {
+        "schemaVersion": 1,
+        "schemaId": "wrong-schema",
+        "entries": [
+            {
+                "providerDir": "BankVic",
+                "productId": "x",
+                "dataset": "Mortgage",
+                "disposition": "source_withdrawal",
+            }
+        ],
+    }
+    try:
+        slo.validate_ledger_document(bad)
+        raise AssertionError("expected LedgerFallbackError")
+    except slo.LedgerFallbackError:
+        pass
+    annotated = slo._annotate_from_entries(
+        [{"providerDir": "BankVic", "productId": "x", "dataset": "Mortgage"}],
+        bad,
+    )
+    assert annotated["ledgerUnavailable"] is True
+    assert annotated["expectedCount"] == 0
+    assert annotated["unexplainedCount"] == 1
+
+
+def test_module_rejection_does_not_soft_accept_json(tmp_path, monkeypatch):
+    """When AR-60 load_ledger raises, do not accept the same file via weak parse."""
+    path = tmp_path / "withdrawn-product-ids-v1.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "schemaId": "ar-local-withdrawn-product-ids-v1",
+                "entries": [
+                    {
+                        "providerDir": "BankVic",
+                        "productId": "x",
+                        "dataset": "Mortgage",
+                        "disposition": "source_withdrawal",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class FakeLedger:
+        @staticmethod
+        def load_ledger(_path=None):
+            raise ValueError("schemaId mismatch")
+
+    import sys
+
+    monkeypatch.setitem(sys.modules, "cdr_withdrawn_id_ledger", FakeLedger)
+    assert slo.load_withdrawn_ledger(path) is None
 
 
 def test_ledger_unavailable_skips_drop_compare_without_false_incident():
