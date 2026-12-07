@@ -107,6 +107,21 @@ def test_soft_target_demotes_artwork_while_retaining_moves() -> None:
     assert core_budget_manifest_entry(report)["exact_rate_moves"] == "retained"
 
 
+def test_publish_path_refuses_move_omit() -> None:
+    import pytest
+
+    core = _pressure_core(brands=12, moves=300)
+    mono = _monogram_core(core)
+    mono_with_moves = len(gzip_core(mono))
+    mono_without = {k: v for k, v in mono.items() if k != "exact_rate_moves"}
+    mono_without_bytes = len(gzip_core(mono_without))
+    budget = (mono_without_bytes + mono_with_moves) // 2
+    assert mono_without_bytes <= budget < mono_with_moves
+
+    with pytest.raises(ValueError, match="would omit exact_rate_moves"):
+        fit_core_to_budget(core, available_bytes=budget)
+
+
 def test_forced_move_omit_is_explicit_never_silent() -> None:
     core = _pressure_core(brands=12, moves=300)
     mono = _monogram_core(core)
@@ -117,7 +132,9 @@ def test_forced_move_omit_is_explicit_never_silent() -> None:
     budget = (mono_without_bytes + mono_with_moves) // 2
     assert mono_without_bytes <= budget < mono_with_moves
 
-    fitted, wire, report = fit_core_to_budget(core, available_bytes=budget)
+    fitted, wire, report = fit_core_to_budget(
+        core, available_bytes=budget, require_exact_rate_moves=False
+    )
     assert "exact_rate_moves" not in fitted
     assert report["exact_rate_moves_omitted"] is True
     assert report["exact_rate_moves_retained"] is False
@@ -135,7 +152,9 @@ def test_still_over_budget_after_omit_is_rejected() -> None:
 
     core = _pressure_core(brands=12, moves=50)
     with pytest.raises(ValueError, match="still exceed payload budget"):
-        fit_core_to_budget(core, available_bytes=64)
+        fit_core_to_budget(
+            core, available_bytes=64, require_exact_rate_moves=False
+        )
 
 
 def test_fit_within_soft_target_keeps_artwork_and_moves() -> None:
@@ -217,7 +236,9 @@ def test_demotion_skips_replacements_that_grow_wire() -> None:
         "exact_rate_moves": {"Savings": {"p": {"previous": 0.01, "current": 0.02}}},
     }
     before = len(gzip_core(core))
-    fitted, wire, report = fit_core_to_budget(core, max(64, before - 1))
+    fitted, wire, report = fit_core_to_budget(
+        core, max(64, before - 1), require_exact_rate_moves=False
+    )
     assert "exact_rate_moves" in fitted or report["exact_rate_moves_omitted"]
     # Must not keep a larger monogram in place of the tiny artwork.
     if report["artwork_demoted"] == 0:
