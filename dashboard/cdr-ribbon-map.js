@@ -539,7 +539,12 @@
 
   function durationOrder(interval, term) {
     function parts(value) {
-      var match = /^P(\d{1,4})([DMWY])$/.exec(String(value || '').trim().toUpperCase());
+      var text = String(value || '').trim().toUpperCase();
+      if (/^P\d+Y\d+M$/.test(text)) {
+        var months = parseTermMonths(text);
+        return months ? { unit: 'month', count: months } : null;
+      }
+      var match = /^P(\d{1,4})([DMWY])$/.exec(text);
       if (!match || !Number(match[1])) return null;
       var unit = match[2];
       return { unit: 'DW'.includes(unit) ? 'day' : 'month', count: Number(match[1]) * ({W: 7, Y: 12}[unit] || 1) };

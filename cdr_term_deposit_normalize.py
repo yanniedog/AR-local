@@ -132,9 +132,14 @@ def _product_payment_disclosure(description, app_type, cadence, term_months, rat
 
 
 def _duration_order(interval: str, term: Any) -> Optional[int]:
-    """Compare single-unit ISO periods without converting calendar months to days."""
+    """Compare ISO periods without converting calendar months to days."""
     def parts(value):
-        match = re.fullmatch(r"P(\d{1,4})([DMWY])", str(value or "").strip().upper())
+        text = str(value or "").strip().upper()
+        compound = _YEARS_AND_MONTHS.fullmatch(text)
+        if compound:
+            months = parse_term_months(text)
+            return ("month", int(months)) if months is not None else None
+        match = re.fullmatch(r"P(\d{1,4})([DMWY])", text)
         if not match or int(match[1]) == 0:
             return None
         unit = match[2]

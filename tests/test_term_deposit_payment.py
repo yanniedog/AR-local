@@ -395,3 +395,16 @@ def test_december_8_published_tiers_and_dashboard_match():
     rate = dict(rates[0], applicationFrequency="P118D")
     assert ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"] == "unknown"
     assert dashboard_payments({}, [rate]) == ["unknown"]
+
+
+def test_compound_term_and_interval_compare_in_calendar_months():
+    terms = [{"applicationType": kind, "applicationFrequency": interval, "additionalValue": term}
+             for kind, interval, term in [
+                 ("MATURITY", "P1Y", "P1Y6M"),
+                 ("PERIODIC", "P1Y6M", "P18M"),
+                 ("PERIODIC", "P18M", "P1Y6M"),
+                 ("PERIODIC", "P1Y12M", "P24M")]]
+    expected = ["unknown", "at_maturity", "at_maturity", "unknown"]
+    assert [ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"]
+            for rate in terms] == expected
+    assert dashboard_payments({}, terms) == expected
