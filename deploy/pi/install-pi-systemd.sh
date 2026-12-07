@@ -69,6 +69,8 @@ data_dir="$(cd "$data_dir" && pwd)"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
+alert_spool="${AR_LOCAL_ALERT_SPOOL:-/var/lib/ar-local-alerts}"
+
 render_unit() {
   src="$1"
   dst="$2"
@@ -80,6 +82,7 @@ render_unit() {
     -e "s|{{AR_LOCAL_REPO}}|$repo_dir|g" \
     -e "s|{{AR_LOCAL_DATA_ROOT}}|$data_dir|g" \
     -e "s|{{AR_SITE_ROOT}}|$site_root|g" \
+    -e "s|{{AR_LOCAL_ALERT_SPOOL}}|$alert_spool|g" \
     "$src" > "$dst"
 }
 

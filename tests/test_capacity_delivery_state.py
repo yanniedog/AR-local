@@ -38,8 +38,11 @@ def test_unconfigured_notification_is_truthful_and_keeps_retry_reservation(tmp_p
     clock, state, args = configured(tmp_path, monkeypatch)
     attempts = []
     monkeypatch.setattr(monitor, "send_email", lambda *_: attempts.append(True) and False)
+    monkeypatch.setattr(monitor, "_github_capacity_alert", lambda *_a, **_k: False)
     assert monitor.main(args) == 1
     prior = json.loads(state.read_text())["notification"]
+    assert prior["channel"] == "github"
+    assert prior["status"] == "FAILED"
     clock[0] += timedelta(minutes=10)
     monkeypatch.setattr(monitor, "email_configured", lambda: False)
     assert monitor.main(args) == 1
@@ -50,7 +53,11 @@ def test_unconfigured_notification_is_truthful_and_keeps_retry_reservation(tmp_p
     clock[0] += timedelta(hours=1)
     monkeypatch.setattr(monitor, "email_configured", lambda: False)
     assert monitor.main(args) == 1
-    assert json.loads(state.read_text())["notification"] == {"status": "NOT_CONFIGURED"}
+    failed = json.loads(state.read_text())["notification"]
+    assert failed["status"] == "FAILED"
+    assert failed["channel"] == "github"
+    assert failed["capacity_status"] == "warning"
+    assert "retry_after" in failed
     assert monitor.main(args[:-1]) == 0  # Sampling remains independent from optional delivery.
 
 
@@ -140,25 +147,32 @@ def test_invalid_utf8_notification_config_retains_sanitized_failure_and_retry(tm
     assert str(config) not in output.out + output.err
 
 
-def test_unconfigured_severity_change_preserves_prior_attempt_reservation(tmp_path, monkeypatch):
+def test_unconfigured_severity_change_retries_github_without_waiting(tmp_path, monkeypatch):
     clock, state, args = configured(tmp_path, monkeypatch)
     attempts = []
     monkeypatch.setattr(monitor, "send_email", lambda *_: attempts.append(True) and False)
+    monkeypatch.setattr(monitor, "_github_capacity_alert", lambda *_a, **_k: False)
     assert monitor.main(args) == 1
     prior = json.loads(state.read_text())["notification"]
+    assert prior["capacity_status"] == "warning"
     clock[0] += timedelta(minutes=10)
     monkeypatch.setattr(monitor, "email_configured", lambda: False)
     monkeypatch.setattr(monitor.shutil, "disk_usage", lambda _: SimpleNamespace(
         total=1000 * monitor.GIB, used=950 * monitor.GIB, free=50 * monitor.GIB))
     assert monitor.main(args) == 1
     saved = json.loads(state.read_text())
-    assert saved["status"] == "critical" and saved["notification"] == prior
+    assert saved["status"] == "critical"
+    assert saved["notification"]["capacity_status"] == "critical"
+    assert saved["notification"]["channel"] == "github"
+    assert saved["notification"]["attempted_at"] > prior["attempted_at"]
     clock[0] += timedelta(minutes=10)
     monkeypatch.setattr(monitor, "email_configured", lambda: True)
     monkeypatch.setattr(monitor.shutil, "disk_usage", lambda _: SimpleNamespace(
         total=1000 * monitor.GIB, used=800 * monitor.GIB, free=200 * monitor.GIB))
     assert monitor.main(args) == 1
-    assert json.loads(state.read_text())["notification"] == prior and attempts == [True]
+    # Severity changed again (critical → warning), so delivery retries immediately.
+    assert attempts == [True, True]
+    assert json.loads(state.read_text())["notification"]["capacity_status"] == "warning"
 
 
 def test_configured_critical_escalation_does_not_wait_for_warning_retry(tmp_path, monkeypatch):

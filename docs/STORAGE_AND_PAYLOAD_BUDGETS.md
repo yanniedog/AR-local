@@ -14,6 +14,11 @@
 - warning: below 250 GiB free or 180 days estimated runway;
 - critical: below 100 GiB free or 60 days estimated runway.
 
+Delivery tries SMTP (`/etc/ar-local/notify.env`) first, then falls back to the
+GitHub incident spool (`CAPACITY_PRESSURE` via `pi_github_alerts`) when email is
+missing or fails. Neither path deletes evidence. Owner disposition of large
+stale restore/freeze/stage trees remains a separate Jan-gated ops action.
+
 No retained CDR evidence may be retired until a byte-verified, independently restorable, off-Pi object-locked copy exists. Storage pressure is handled by adding capacity or verified tiering, not silent deletion. Temporary build/cache cleanup must remain separately allowlisted and must never traverse retained run evidence.
 
 ## App transfer budget

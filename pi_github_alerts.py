@@ -292,6 +292,9 @@ class AlertStore:
             "INGEST_WATCHDOG_FAILED": "A watchdog/check service failure was recorded. Its underlying capture and publication results are unverified by this event; it does not by itself prove the ingest failed or never ran.",
             "SCHEDULED_INGEST_NOT_STARTED": "The scheduled-start detector could not establish a start for this due date; capture completeness and publication are checked separately.",
             "CATALOGUE_DROP_SLO": "Catalogue product counts or unexplained drops vs T-1 breached the ingest SLO. A current publication edition does not clear this; known withdrawn IDs from the withdrawn-ID ledger are excluded.",
+            "CAPACITY_PRESSURE": "Pi free space or estimated runway crossed the capacity monitor warning/critical thresholds. Daily ingest remains enabled; retained CDR evidence must not be deleted.",
+            "DEPLOY_WATCHDOG_SSH": "Hosted deploy watchdog could not authenticate as ar-local-ci. Commission docs/CI_PI_ACCESS.md; do not treat as checkout drift alone.",
+            "DEPLOY_WATCHDOG_VERIFY": "Hosted deploy watchdog verify failed for a reason other than restricted SSH transport.",
         }.get(row["category"], "")
         return "\n".join([
             row["marker"], "", "Automatically reported by the AR-local Pi.", "",

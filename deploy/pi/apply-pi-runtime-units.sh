@@ -82,6 +82,9 @@ site_esc="$(escape_sed "$site_root")"
 tmp_dir="$(mktemp -d)"
 case "$tmp_dir" in /tmp/*) ;; *) echo "Unexpected temporary path" >&2; exit 1;; esac
 
+alert_spool="${AR_LOCAL_ALERT_SPOOL:-/var/lib/ar-local-alerts}"
+alert_esc="$(escape_sed "$alert_spool")"
+
 render_unit() {
   src="$1"
   dst="$2"
@@ -93,6 +96,7 @@ render_unit() {
     -e "s|{{AR_LOCAL_REPO}}|$repo_esc|g" \
     -e "s|{{AR_LOCAL_DATA_ROOT}}|$data_esc|g" \
     -e "s|{{AR_SITE_ROOT}}|$site_esc|g" \
+    -e "s|{{AR_LOCAL_ALERT_SPOOL}}|$alert_esc|g" \
     "$src" > "$dst"
 }
 
