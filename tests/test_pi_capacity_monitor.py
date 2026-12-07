@@ -278,6 +278,7 @@ def test_healthy_recovery_clears_cooldown_for_same_severity_reopen(monkeypatch) 
     )
     assert monitor._maybe_notify(healthy, critical, base.replace(hour=6))
     assert "last_alert_at" not in healthy and "last_alert_status" not in healthy
+    assert "notification" not in healthy
     again = monitor.capacity_report(
         total_bytes=1_000 * monitor.GIB, used_bytes=950 * monitor.GIB,
         free_bytes=50 * monitor.GIB, prior_samples=healthy["samples"],
