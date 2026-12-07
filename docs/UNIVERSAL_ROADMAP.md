@@ -38,7 +38,7 @@ This section is intentionally practical. It should let a future LLM or human ope
 
 - Pi hostname: `pi5` (Tailscale node: `ar-local-pi5`)
 - Pi LAN IP: `192.168.20.19` (DHCP; rediscover before assuming it is permanent)
-- Pi Tailscale IP: `100.78.28.10`
+- Pi MagicDNS name: `ar-local-pi5`
 - Pi SSH user: `pi`
 - Local private key path on the Windows development machine: `%USERPROFILE%\.ssh\pi5`
 - Main repo: `https://github.com/yanniedog/AR-local.git`
@@ -63,7 +63,7 @@ The addresses above were verified on 2026-08-14. They are operational facts, not
 hostname -I
 ```
 
-The Pi currently advertises `192.168.20.19` on the LAN and `100.78.28.10` on Tailscale. Expect the LAN address to change unless it receives a DHCP reservation.
+The Pi currently advertises `192.168.20.19` on the LAN and resolves as `ar-local-pi5` over Tailscale. Expect the LAN address to change unless it receives a DHCP reservation.
 
 ### SSH from the Windows development machine
 
@@ -75,7 +75,7 @@ ssh -i "$env:USERPROFILE\.ssh\pi5" -o HostKeyAlias=10.0.0.92 pi@192.168.20.19
 
 The `HostKeyAlias` retains the trusted host key that was originally recorded when this same Pi used `10.0.0.92`; that address itself is obsolete.
 
-Port 22 on `100.78.28.10` currently uses Tailscale SSH. It is useful as a recovery route, but its tailnet policy can require interactive browser authentication and therefore must not be assumed to work for unattended deploys. Use the LAN alias below for unattended work while onsite. The dashboard itself remains reachable over Tailscale.
+Verify the SSH server and its pinned host key independently over the trusted LAN route before configuring the hosted runner. Use the Pi’s fully qualified MagicDNS name for `PI_SSH_HOST` and bind the known-hosts entry to that same name. A successful tailnet ping alone does not verify restricted account commissioning.
 
 Recommended `%USERPROFILE%\.ssh\config` entries:
 
@@ -88,11 +88,11 @@ Host ar-local-pi5-lan
   HostKeyAlias 10.0.0.92
 
 Host ar-local-pi5
-  HostName 100.78.28.10
+  HostName ar-local-pi5
   User pi
 
 Host ar-local-pi5-dashboard
-  HostName 100.78.28.10
+  HostName ar-local-pi5
   User pi
   IdentityFile ~/.ssh/pi5
   IdentitiesOnly yes
@@ -109,13 +109,13 @@ Use `HostKeyAlias=10.0.0.92` for the current LAN address because the same Pi hos
 Direct Tailscale URL (default HTTP port 80; no `:8808` in the address bar):
 
 ```text
-http://100.78.28.10/
+http://ar-local-pi5/
 ```
 
 Direct backend (optional, bypasses nginx):
 
 ```text
-http://100.78.28.10:8808/
+http://ar-local-pi5:8808/
 ```
 
 Local browser via SSH tunnel:
@@ -138,14 +138,14 @@ Netdata runs on the Pi as `netdata.service`, bound to **localhost** on port **19
 
 | Entry | URL |
 | --- | --- |
-| **Primary (local metrics UI)** | `http://100.78.28.10/netdata/v3/` |
-| Short redirect (same UI) | `http://100.78.28.10/netdata/` |
+| **Primary (local metrics UI)** | `http://ar-local-pi5/netdata/v3/` |
+| Short redirect (same UI) | `http://ar-local-pi5/netdata/` |
 | LAN IP equivalent | `http://192.168.20.19/netdata/v3/` (update after DHCP changes) |
 | Agent loopback (SSH on Pi only) | `http://127.0.0.1:19999/v3/` |
 
 No Netdata Cloud account is required for **metrics** (overview charts, nodes, alerts). Cloud is disabled; `cloud base url` points at the nginx `/netdata/` path so the bundled v3 UI loads from the agent instead of `app.netdata.cloud`.
 
-**Logs tab:** the v3 Logs Explorer calls the `systemd-journal` Netdata Function, which requires **Netdata Cloud sign-in** (HTTP 412 without it). With Cloud disabled you will see an empty Logs pane and a Sign in control — that is expected. Use **`http://100.78.28.10/netdata/v3/`** (overview/metrics), not `/netdata/v3/spaces/.../logs`. nginx redirects `/netdata/.../logs` to `/netdata/v3/`. For raw journal on the Pi: `journalctl` (install script adds `netdata` to the `systemd-journal` group for when Cloud is enabled later).
+**Logs tab:** the v3 Logs Explorer calls the `systemd-journal` Netdata Function, which requires **Netdata Cloud sign-in** (HTTP 412 without it). With Cloud disabled you will see an empty Logs pane and a Sign in control — that is expected. Use **`http://ar-local-pi5/netdata/v3/`** (overview/metrics), not `/netdata/v3/spaces/.../logs`. nginx redirects `/netdata/.../logs` to `/netdata/v3/`. For raw journal on the Pi: `journalctl` (install script adds `netdata` to the `systemd-journal` group for when Cloud is enabled later).
 
 Deep links under `/netdata/spaces/...` (without `/logs`) redirect to `/netdata/v3/`.
 
@@ -164,10 +164,10 @@ Verify:
 systemctl is-active netdata
 du -sh /srv/ar-local/data/netdata/cache /srv/ar-local/data/netdata/lib
 curl -fsS http://127.0.0.1:19999/api/v3/info | head -c 120
-curl -fsS http://100.78.28.10/netdata/api/v3/info | head -c 120
-curl -fsS "http://100.78.28.10/netdata/api/v1/data?chart=system.cpu&format=json&points=3" | head -c 200
-curl -fsSI http://100.78.28.10/netdata/v3/ | head -3
-curl -fsSI http://100.78.28.10/netdata/v3/spaces/pi5/rooms/local/logs | head -3
+curl -fsS http://ar-local-pi5/netdata/api/v3/info | head -c 120
+curl -fsS "http://ar-local-pi5/netdata/api/v1/data?chart=system.cpu&format=json&points=3" | head -c 200
+curl -fsSI http://ar-local-pi5/netdata/v3/ | head -3
+curl -fsSI http://ar-local-pi5/netdata/v3/spaces/pi5/rooms/local/logs | head -3
 # expect 302 Location: .../netdata/v3/
 ```
 
@@ -176,12 +176,12 @@ After `install-pi-dashboard-proxy.sh`, the public API path is `/netdata/api/v3/.
 From Windows (Tailscale):
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri http://100.78.28.10/netdata/v3/ -TimeoutSec 20
+Invoke-WebRequest -UseBasicParsing -Uri http://ar-local-pi5/netdata/v3/ -TimeoutSec 20
 ```
 
 The agent is **not** intended for the public internet; do not port-forward `:19999` or expose Netdata outside the LAN/Tailscale trust boundary without separate auth.
 
-`ar.local` is a LAN convenience name, not guaranteed over remote Tailscale unless Tailscale DNS, MagicDNS, or a split-DNS rule is explicitly configured and verified. When travelling, prefer the Tailscale IP or the SSH tunnel URL.
+`ar.local` is a LAN convenience name, not guaranteed over remote Tailscale unless Tailscale DNS, MagicDNS, or a split-DNS rule is explicitly configured and verified. When travelling, prefer the MagicDNS name or the SSH tunnel URL.
 
 ## Current Deployed Shape
 
@@ -332,11 +332,11 @@ State file: `/srv/ar-local/data/state/runtime_health.json`.
 
 | Secret / variable | Purpose |
 |-------------------|---------|
-| `PI_SSH_PRIVATE_KEY`, `PI_SSH_HOST` | SSH deploy target (same key as `ar-local-pi5`, e.g. `~/.ssh/pi5`, host `100.78.28.10`) |
+| `PI_SSH_PRIVATE_KEY`, `PI_SSH_HOST` | SSH deploy target (same key as `ar-local-pi5`, e.g. `~/.ssh/pi5`, host set to the Pi’s fully qualified MagicDNS name) |
 | `PI_SSH_USER` | Optional (default `pi`) |
 | `PI_SSH_KNOWN_HOSTS` | Required OpenSSH known-host entry with a pinned host key for the Pi; deployment never trusts `ssh-keyscan` output |
 | `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` | Tailscale OAuth client: **required** for GitHub-hosted runners to join the tailnet and reach the Pi |
-| `AR_PI_BASE_URL` (variable) | Smoke URL (default `http://100.78.28.10/` on port 80) |
+| `AR_PI_BASE_URL` (variable) | Smoke URL (default `http://ar-local-pi5/` on port 80) |
 | `AR_PI_CANARY_APPROVED_COMMIT` (variable) | Exact 40-character commit permitted for the next production activation |
 | `AR_PI_CANARY_MANIFEST_SHA256` (variable) | SHA-256 of the reviewed `canary-acceptance.json` for that commit |
 | `AR_PI_CANARY_RELEASE_TAG` (variable) | Published immutable release containing the sole `canary-acceptance.json`; its Git tag must resolve to the approved commit |
@@ -388,8 +388,8 @@ ssh ar-local-pi5 "cd /srv/ar-local/AR-local && git status --short --branch && gi
 Useful HTTP probes:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri http://100.78.28.10/ -TimeoutSec 20
-Invoke-RestMethod -Uri http://100.78.28.10/api/latest -TimeoutSec 20
+Invoke-WebRequest -UseBasicParsing -Uri http://ar-local-pi5/ -TimeoutSec 20
+Invoke-RestMethod -Uri http://ar-local-pi5/api/latest -TimeoutSec 20
 Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:18808/ -TimeoutSec 20
 Invoke-RestMethod -Uri http://127.0.0.1:18808/api/latest -TimeoutSec 20
 ```
@@ -470,7 +470,7 @@ Pi setup should also provide a stable LAN name:
 - `ar.local`: use Avahi/mDNS or a router DNS override pointing `ar.local` to the Pi IP.
 - Verification: from another PC, open `http://<pi-ip>/` and `http://ar.local/api/latest`.
 
-Remote note: `.local` mDNS names usually do not traverse Tailscale by default. This is not a dashboard failure if `http://100.78.28.10/` or the SSH tunnel works while travelling.
+Remote note: `.local` mDNS names usually do not traverse Tailscale by default. This is not a dashboard failure if `http://ar-local-pi5/` or the SSH tunnel works while travelling.
 
 ### Apply port-80 proxy on an existing Pi
 
@@ -651,7 +651,7 @@ curl -fsS http://ar.local/api/latest
 From a remote PC over Tailscale:
 
 ```sh
-curl -fsS http://100.78.28.10/api/latest
+curl -fsS http://ar-local-pi5/api/latest
 ssh -N ar-local-pi5-dashboard
 curl -fsS http://127.0.0.1:18808/api/latest
 ```

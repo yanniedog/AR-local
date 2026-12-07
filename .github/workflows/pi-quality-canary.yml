@@ -585,7 +585,7 @@ jobs:
           REMOTE
           )" || { echo "::error::no guarded canary PASS recorded on the Pi for $TARGET_COMMIT"; exit 1; }
           echo "canary PASS evidence: $PASSED"
-          BASE_URL="${AR_PI_BASE_URL:-http://100.78.28.10/}"
+          BASE_URL="${AR_PI_BASE_URL:-http://ar-local-pi5/}"
           export AR_PI_SSH_HOST=ar-local-pi5 AR_PI_EXPECTED_COMMIT="$TARGET_COMMIT"
           export AR_PI_BASE_URL="$BASE_URL"
           export AR_PI_BACKUP_GATE_MODE="${{ inputs.backup_gate_mode }}"
