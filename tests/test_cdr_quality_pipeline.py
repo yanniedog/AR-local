@@ -353,7 +353,8 @@ def test_revision_success_requires_every_asset_hash(public):
 def test_catalogue_membership_detects_equal_count_substitution_without_rates(tmp_path, corrupt_asset):
     original = real_product()
     day, key = original["run_date"], original["product_key"]
-    current = {**audit_rows([original], []), "run_date": day}
+    current = {**audit_rows([original, {**original, "product_key": None}], []), "run_date": day}
+    assert current["missing_product_keys"] == 1
     files = {}
     for asset in ("details", "search_index"):
         stored_key = key + "-wrong" if asset == corrupt_asset else key
