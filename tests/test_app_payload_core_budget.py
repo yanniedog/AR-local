@@ -122,6 +122,45 @@ def test_publish_path_refuses_move_omit() -> None:
         fit_core_to_budget(core, available_bytes=budget)
 
 
+def test_package_refuses_oversized_moves_before_writing_manifest(
+    tmp_path, monkeypatch
+) -> None:
+    import pytest
+    import app_payload_network_budget as net
+    from app_payload_build import _package
+
+    core = _pressure_core(brands=12, moves=300)
+    mono = _monogram_core(core)
+    mono_with_moves = len(gzip_core(mono))
+    mono_without = {k: v for k, v in mono.items() if k != "exact_rate_moves"}
+    mono_without_bytes = len(gzip_core(mono_without))
+    budget = (mono_without_bytes + mono_with_moves) // 2
+    assert mono_without_bytes <= budget < mono_with_moves
+    # Force packaging to use a cap that cannot retain moves after demotion.
+    monkeypatch.setattr(net, "CORE_MAX_BYTES", budget)
+
+    out = tmp_path / "out"
+    prior = '{"schema_version":1,"run_date":"2026-12-01","tag":"prior"}'
+    out.mkdir()
+    (out / "manifest.json").write_text(prior, encoding="utf-8")
+    (out / "stale-core.bin").write_bytes(b"prior-core")
+
+    with pytest.raises(ValueError, match="would omit exact_rate_moves"):
+        _package(
+            core,
+            {"schema_version": 1, "products": {}},
+            "2026-12-07",
+            out,
+            repo="yanniedog/AR-local",
+            tag="app-payload-rolling",
+            counts={"products": 1},
+        )
+
+    assert (out / "manifest.json").read_text(encoding="utf-8") == prior
+    assert (out / "stale-core.bin").read_bytes() == b"prior-core"
+    assert not any(out.glob("core-*"))
+
+
 def test_forced_move_omit_is_explicit_never_silent() -> None:
     core = _pressure_core(brands=12, moves=300)
     mono = _monogram_core(core)
