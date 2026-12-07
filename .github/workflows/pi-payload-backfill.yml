@@ -77,6 +77,7 @@ concurrency:
 jobs:
   payload-backfill:
     if: github.ref == 'refs/heads/main'
+    environment: pi-payload-backfill
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -122,14 +123,15 @@ jobs:
 
       - name: Require Pi and Tailscale credentials
         env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_SSH_PRIVATE_KEY }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_SSH_KNOWN_HOSTS }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_PAYLOAD_BACKFILL_SSH_PRIVATE_KEY }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
         run: |
           set -euo pipefail
-          for v in PI_SSH_PRIVATE_KEY PI_SSH_HOST PI_SSH_KNOWN_HOSTS TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do
+          for v in PI_SSH_CLIENT_FINGERPRINT PI_SSH_PRIVATE_KEY PI_SSH_HOST PI_SSH_KNOWN_HOSTS TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do
             test -n "${!v}" || { echo "::error::$v missing"; exit 1; }
           done
 
@@ -143,30 +145,12 @@ jobs:
 
       - name: Configure SSH for Pi
         env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_SSH_PRIVATE_KEY }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_SSH_KNOWN_HOSTS }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-          PI_SSH_USER: ${{ secrets.PI_SSH_USER }}
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$PI_SSH_PRIVATE_KEY" > ~/.ssh/pi_deploy_key
-          printf '%s\n' "$PI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/pi_deploy_key ~/.ssh/known_hosts
-          peer_ip="$(tailscale ip -1 "${PI_SSH_HOST:?missing Pi SSH host}")"
-          test -n "$peer_ip"
-          cat >> ~/.ssh/config <<EOF
-          Host ar-local-pi5
-            HostName ${peer_ip}
-            HostKeyAlias ${PI_SSH_HOST}
-            StrictHostKeyChecking yes
-            User ${PI_SSH_USER:-pi}
-            IdentityFile ~/.ssh/pi_deploy_key
-            BatchMode yes
-            ConnectTimeout 60
-            ServerAliveInterval 30
-          EOF
-          chmod 600 ~/.ssh/config
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_PAYLOAD_BACKFILL_SSH_PRIVATE_KEY }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash scripts/configure_pi_workflow_ssh.sh ar-local-payload-backfill
 
       - name: Stage the reviewed runner on the Pi
         run: |

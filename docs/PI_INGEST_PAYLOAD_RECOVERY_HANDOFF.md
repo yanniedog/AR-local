@@ -38254,3 +38254,21 @@ The two shared Actions secrets were left untouched. No hosted backfill was
 dispatched. Resume the restricted CI procedure in docs/CI_PI_ACCESS.md and
 verify that hosted credentials and tailnet policy cannot reach the owner login
 before reconnecting the shared workflows. This check made no changes on the Pi.
+
+## December 08, 08:20 AEDT — isolate hosted Pi credentials
+
+The protected GitHub pi-production environment now has its own generated
+ED25519 client key, client fingerprint, verified MagicDNS endpoint and host pin.
+The private key went directly into that environment. Its public half and
+GitHub metadata receipt are in the private issue-1255 evidence directory.
+The verified server key matched the established LAN trust anchor. No server
+key was installed, no SSH service was reloaded and no Pi workflow was dispatched.
+
+Five separate GitHub environments now allow the main branch only. Their
+watchdog, quality, coverage and two backfill keys are unprovisioned. PR 1259
+binds those jobs to fixed automation accounts and dedicated credentials.
+The restricted login, server authorization file and expected recovery receipt
+directory were absent in the bounded live checks. The verified daily archive is
+separate from the filesystem image and restore/boot evidence required by the
+foundation installer. Continue under docs/CI_PI_ACCESS.md before granting login.
+At this checkpoint the original repository-wide private key still exists.

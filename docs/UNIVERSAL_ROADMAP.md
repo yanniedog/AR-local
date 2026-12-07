@@ -332,8 +332,8 @@ State file: `/srv/ar-local/data/state/runtime_health.json`.
 
 | Secret / variable | Purpose |
 |-------------------|---------|
-| `PI_SSH_PRIVATE_KEY`, `PI_SSH_HOST` | SSH deploy target (same key as `ar-local-pi5`, e.g. `~/.ssh/pi5`, host set to the Pi’s fully qualified MagicDNS name) |
-| `PI_SSH_USER` | Optional (default `pi`) |
+| `PI_SSH_PRIVATE_KEY`, `PI_SSH_HOST` | Dedicated deployment key and verified hostname in the protected `pi-production` environment |
+| `PI_SSH_CLIENT_FINGERPRINT` (environment variable) | Approved client public-key SHA-256 fingerprint. Each job uses a fixed automation account. See `docs/CI_PI_ACCESS.md` for the environment and key mapping. |
 | `PI_SSH_KNOWN_HOSTS` | Required OpenSSH known-host entry with a pinned host key for the Pi; deployment never trusts `ssh-keyscan` output |
 | `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` | Tailscale OAuth client: **required** for GitHub-hosted runners to join the tailnet and reach the Pi |
 | `AR_PI_BASE_URL` (variable) | Smoke URL (default `http://ar-local-pi5/` on port 80) |

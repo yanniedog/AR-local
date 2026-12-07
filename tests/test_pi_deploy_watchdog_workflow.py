@@ -19,6 +19,6 @@ def test_deploy_watchdog_reconciles_incident_and_maps_exit_ssh():
     # Tailscale job must not share issues:write with third-party actions.
     verify_job = text.split("pi-watchdog:")[1].split("reconcile-incident:")[0]
     reconcile_job = text.split("reconcile-incident:")[1]
-    assert "tailscale/github-action@v4" in verify_job
+    assert "tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c" in verify_job
     assert "issues: write" not in verify_job.split("steps:", 1)[0]
     assert "issues: write" in reconcile_job.split("steps:", 1)[0]
