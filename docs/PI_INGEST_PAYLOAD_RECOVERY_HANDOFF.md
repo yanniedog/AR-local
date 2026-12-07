@@ -38218,3 +38218,19 @@ Bounded readback of the running Pi and isolated workstation content restore only
   The December 5 canary covered `ba1e616a83900454c57ee9d21914613e1d70b7ef`.
   No later candidate inherits that result. Original evidence and production
   data remain with their existing owners.
+
+## December 8, 07:02 AEDT — backfill inventory and peer verification
+
+Follow-up to the 06:56 issue 1255 checkpoint. The retained, SHA-verified backfill
+runner completed its read-only inventory via the documented shared queue
+(job `3c34aea55f934cd18df3f185cec6a848`, exit 0). Its December 6, 7 and 8
+selected observations reported 3,453, 3,580 and 3,549 products respectively.
+All three were partial. The independent release receipt check found a manifest
+and an uploaded core for each of the 41 dates October 29 through December 8.
+The private log and dated-release-receipts.json are under issue-1255 in the
+operator evidence directory. Hosted end-to-end verification remains pending.
+
+On the workstation, Tailscale ping to the current node timed out twice while
+the network-map lookup followed by strict pinned OpenSSH returned the expected
+Pi identity and production SHA. The retired address had no matching network-map
+peer. Restricted access commissioning and the evening service remain pending.

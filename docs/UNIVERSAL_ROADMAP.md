@@ -75,7 +75,7 @@ ssh -i "$env:USERPROFILE\.ssh\pi5" -o HostKeyAlias=10.0.0.92 pi@192.168.20.19
 
 The `HostKeyAlias` retains the trusted host key that was originally recorded when this same Pi used `10.0.0.92`; that address itself is obsolete.
 
-Verify the SSH server and its pinned host key independently over the trusted LAN route before configuring the hosted runner. Use the Pi’s fully qualified MagicDNS name for `PI_SSH_HOST` and bind the known-hosts entry to that same name. The workstation SSH examples and the dashboard HTTP default use the short name on clients with MagicDNS search enabled. Hosted SSH and its ping both use the exact configured name. Set the hosted dashboard variable to the fully qualified URL when the runner requires it.
+Verify the SSH server and its pinned host key independently over the trusted LAN route before configuring the hosted runner. Use the Pi’s fully qualified MagicDNS name for `PI_SSH_HOST` and bind the known-hosts entry to that same name. The workstation SSH examples and the dashboard HTTP default use the short name on clients with MagicDNS search enabled. Hosted workflows resolve the configured peer through the Tailscale network map. OpenSSH connects to that address and checks the key pinned to the configured name. Tailnet ping replies are unnecessary. Set the hosted dashboard variable to the fully qualified URL when the runner requires it.
 
 Recommended `%USERPROFILE%\.ssh\config` entries:
 

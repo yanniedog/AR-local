@@ -184,7 +184,6 @@ jobs:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
-          ping: ${{ secrets.PI_SSH_HOST }}
           version: latest
 
       - name: Configure SSH for Pi
@@ -199,9 +198,13 @@ jobs:
           printf '%s\n' "$PI_SSH_PRIVATE_KEY" > ~/.ssh/pi_deploy_key
           printf '%s\n' "$PI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/pi_deploy_key ~/.ssh/known_hosts
+          peer_ip="$(tailscale ip -1 "${PI_SSH_HOST:?missing Pi SSH host}")"
+          test -n "$peer_ip"
           cat >> ~/.ssh/config <<EOF
           Host ar-local-pi5
-            HostName ${PI_SSH_HOST}
+            HostName ${peer_ip}
+            HostKeyAlias ${PI_SSH_HOST}
+            StrictHostKeyChecking yes
             User ${PI_SSH_USER:-pi}
             IdentityFile ~/.ssh/pi_deploy_key
             BatchMode yes
