@@ -9,7 +9,7 @@ Group={{AR_LOCAL_GROUP}}
 WorkingDirectory={{AR_LOCAL_REPO}}
 Environment=PYTHONUNBUFFERED=1
 Environment=AR_LOCAL_DATA_ROOT={{AR_LOCAL_DATA_ROOT}}
-Environment=AR_LOCAL_ALERT_SPOOL=/var/lib/ar-local-alerts
+Environment=AR_LOCAL_ALERT_SPOOL={{AR_LOCAL_ALERT_SPOOL}}
 EnvironmentFile=-/etc/ar-local/app-payload.env
 EnvironmentFile=-/etc/ar-local/issue-alerts.env
 EnvironmentFile=-/etc/ar-local/notify.env

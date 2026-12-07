@@ -8,9 +8,17 @@ WORKFLOW = ROOT / ".github" / "workflows" / "pi-deploy-watchdog.yml"
 def test_deploy_watchdog_reconciles_incident_and_maps_exit_ssh():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "issues: write" in text
+    assert "reconcile-incident:" in text
     assert "scripts/pi_deploy_cloud_incident.py" in text
     assert "EXIT_SSH (3)" in text
     assert "docs/CI_PI_ACCESS.md" in text
     assert "group: pi-deploy-watchdog" in text
     assert "cancel-in-progress: false" in text
+    assert "Record watchdog exit for incident reconcile" in text
     assert "pi_deploy_verify.py --deploy" not in text
+    # Tailscale job must not share issues:write with third-party actions.
+    verify_job = text.split("pi-watchdog:")[1].split("reconcile-incident:")[0]
+    reconcile_job = text.split("reconcile-incident:")[1]
+    assert "tailscale/github-action@v4" in verify_job
+    assert "issues: write" not in verify_job.split("steps:", 1)[0]
+    assert "issues: write" in reconcile_job.split("steps:", 1)[0]

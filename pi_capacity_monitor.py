@@ -167,6 +167,95 @@ def _carry_delivery(report: dict[str, Any], state: dict[str, Any]) -> None:
                 report["notification"][key] = value
 
 
+def _reserve_attempt(
+    report: dict[str, Any], now: datetime, channel: str,
+    *, persist: Callable[[], None] | None,
+) -> None:
+    report["notification"] = {
+        "status": "ATTEMPTING",
+        "capacity_status": report["status"],
+        "attempted_at": now.timestamp(),
+        "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
+        "channel": channel,
+    }
+    if persist:
+        persist()
+
+
+def _mark_alert_success(report: dict[str, Any], now: datetime, status: str) -> None:
+    report["notification"]["status"] = status
+    report["last_alert_at"] = now.timestamp()
+    report["last_alert_status"] = report["status"]
+
+
+def _attempt_email(report: dict[str, Any]) -> tuple[bool, str | None]:
+    try:
+        return bool(_send_alert(report)), None
+    except (smtplib.SMTPException, OSError, ValueError, OverflowError) as error:
+        return False, type(error).__name__
+
+
+def _github_capacity_outcome(result: dict[str, Any], *, healthy: bool) -> str:
+    """Return capacity-runway outcome, never an unrelated aggregate spool failure."""
+    outcomes = result.get("outcomes")
+    if isinstance(outcomes, list):
+        matches = [row for row in outcomes if isinstance(row, dict) and row.get("incident") == "capacity-runway"]
+        if matches:
+            status = matches[-1].get("result")
+            if status in {"DELIVERED", "QUEUED"}:
+                return str(status)
+            return "FAILED"
+    aggregate = result.get("result")
+    if aggregate == "DELIVERY_ALREADY_RUNNING":
+        return "QUEUED"
+    if healthy:
+        # No pending capacity revision means the clear already landed or never opened.
+        return "DELIVERED"
+    if aggregate == "DELIVERED":
+        return "DELIVERED"
+    return "FAILED"
+
+
+def _github_capacity_alert_status(report: dict[str, Any], *, healthy: bool) -> str:
+    """Best-effort GitHub incident sync. Returns DELIVERED/QUEUED/FAILED. Never deletes evidence."""
+    try:
+        from pi_github_alerts import configured_store, deliver
+    except ImportError:
+        return "FAILED"
+    title = "Pi storage runway " + ("healthy" if healthy else str(report.get("status") or "attention"))
+    if len(title) > 160:
+        title = title[:160]
+    try:
+        store = configured_store()
+        store.observe(
+            "capacity-runway",
+            title,
+            "CAPACITY_PRESSURE",
+            healthy=healthy,
+        )
+        return _github_capacity_outcome(deliver(store), healthy=healthy)
+    except (OSError, ValueError, TypeError, KeyError):
+        return "FAILED"
+
+
+def _github_capacity_alert(report: dict[str, Any], *, healthy: bool) -> bool:
+    """True when the capacity incident itself was delivered or queued."""
+    return _github_capacity_alert_status(report, healthy=healthy) in {"DELIVERED", "QUEUED"}
+
+
+def _record_github_failure(
+    report: dict[str, Any], now: datetime, *, email_error: str | None,
+) -> None:
+    report["notification"] = {
+        "status": "FAILED",
+        "capacity_status": report["status"],
+        "attempted_at": now.timestamp(),
+        "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
+        "channel": "github",
+        "error_class": email_error or "GITHUB_DELIVERY_FAILED",
+    }
+
+
 def _maybe_notify(
     report: dict[str, Any], state: dict[str, Any], now: datetime,
     *, persist: Callable[[], None] | None = None,
@@ -185,6 +274,7 @@ def _maybe_notify(
     if now.timestamp() - last < ALERT_COOLDOWN_SECONDS and last_status == report["status"]:
         return True
     delivery = report.get("notification", {})
+    # Same-severity retry window only; severity changes may update GitHub immediately.
     if (delivery.get("capacity_status") == report["status"]
             and now.timestamp() < _timestamp(delivery.get("retry_after"))):
         return False
@@ -196,71 +286,28 @@ def _maybe_notify(
         configured = False
         email_error = type(error).__name__
 
-    if not configured and email_error is None:
-        # Preserve an in-flight SMTP/GitHub reservation across severity changes.
-        if now.timestamp() < _timestamp(delivery.get("retry_after")):
-            return False
-        # Still attempt GitHub when SMTP was never configured.
-        report["notification"] = {
-            "status": "ATTEMPTING", "capacity_status": report["status"],
-            "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
-            "channel": "github",
-        }
-        if persist:
-            persist()
-        if _github_capacity_alert(report, healthy=False):
-            report["notification"]["status"] = "SENT_GITHUB"
-            report["last_alert_at"] = now.timestamp()
-            report["last_alert_status"] = report["status"]
-            return True
-        report["notification"] = {"status": "NOT_CONFIGURED"}
-        return False
-
+    email_sent = False
     if configured:
-        report["notification"] = {
-            "status": "ATTEMPTING", "capacity_status": report["status"],
-            "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
-            "channel": "email",
-        }
-        if persist:
-            persist()
-        try:
-            sent = _send_alert(report)
-        except (smtplib.SMTPException, OSError, ValueError, OverflowError) as error:
-            email_error = type(error).__name__
-            sent = False
-        if sent:
-            report["notification"]["status"] = "SENT"
-            report["last_alert_at"] = now.timestamp()
-            report["last_alert_status"] = report["status"]
-            return True
+        _reserve_attempt(report, now, "email", persist=persist)
+        email_sent, send_error = _attempt_email(report)
+        if send_error:
+            email_error = send_error
 
-    # SMTP false/exception (or email_configured raised): try GitHub before giving up.
-    report["notification"] = {
-        "status": "ATTEMPTING", "capacity_status": report["status"],
-        "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
-        "channel": "github",
-    }
-    if persist:
-        persist()
-    if _github_capacity_alert(report, healthy=False):
-        report["notification"]["status"] = "SENT_GITHUB"
-        report["last_alert_at"] = now.timestamp()
-        report["last_alert_status"] = report["status"]
+    # Always reconcile the durable GitHub incident on active capacity pressure,
+    # including when SMTP succeeds, so prior fallback issues do not go stale.
+    if not email_sent:
+        _reserve_attempt(report, now, "github", persist=persist)
+    github_ok = _github_capacity_alert(report, healthy=False)
+    if email_sent:
+        report["notification"]["channel"] = "email"
+        _mark_alert_success(report, now, "SENT")
+        return True
+    if github_ok:
+        report["notification"]["channel"] = "github"
+        _mark_alert_success(report, now, "SENT_GITHUB")
         return True
 
-    if email_error:
-        report["notification"] = {
-            "status": "FAILED", "capacity_status": report["status"],
-            "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
-            "error_class": email_error,
-        }
-        return False
-    report["notification"] = {
-        "status": "NOT_SENT", "capacity_status": report["status"],
-        "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
-        "channel": "email",
-    }
+    _record_github_failure(report, now, email_error=email_error)
     return False
 
 
@@ -275,33 +322,6 @@ def _send_alert(report: dict[str, Any]) -> bool:
         "Required response: add verified off-Pi capacity or expand storage; do not delete source evidence."
     )
     return send_email(f"AR-local Pi storage {report['status']}", body)
-
-
-def _github_capacity_alert(report: dict[str, Any], *, healthy: bool) -> bool:
-    """Best-effort GitHub incident when SMTP is missing or fails. Never deletes evidence."""
-    try:
-        from pi_github_alerts import configured_store, deliver
-    except ImportError:
-        return False
-    title = "Pi storage runway " + ("healthy" if healthy else str(report.get("status") or "attention"))
-    if len(title) > 160:
-        title = title[:160]
-    try:
-        store = configured_store()
-        store.observe(
-            "capacity-runway",
-            title,
-            "CAPACITY_PRESSURE",
-            healthy=healthy,
-        )
-        if healthy:
-            # Clearing an incident still needs a flush when a prior revision is pending.
-            result = deliver(store)
-            return result.get("result") in {"DELIVERED", "QUEUED"} or True
-        result = deliver(store)
-        return result.get("result") == "DELIVERED"
-    except (OSError, ValueError, TypeError, KeyError):
-        return False
 
 
 def _sample_and_notify(data_root: Path, state_path: Path, notify: bool) -> tuple[dict, bool]:

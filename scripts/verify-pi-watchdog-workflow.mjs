@@ -38,9 +38,11 @@ try {
   }
   assert.equal(run('Fail on drift or unhealthy runtime', { VERIFY_EXIT: '0' }).status, 0);
   assert.match(workflow, /scripts\/pi_deploy_cloud_incident\.py/);
+  assert.match(workflow, /reconcile-incident:/);
   assert.match(workflow, /issues:\s*write/);
   assert.match(workflow, /group:\s*pi-deploy-watchdog/);
   assert.match(workflow, /cancel-in-progress:\s*false/);
+  assert.match(workflow, /Record watchdog exit for incident reconcile/);
   assert.doesNotMatch(workflow, /pi_deploy_verify\.py --deploy|systemctl (start|restart|enable)/);
   console.log('Pi watchdog guards: missing configuration and failed verification fail; verified result passes');
 } finally {

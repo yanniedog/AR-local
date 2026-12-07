@@ -10,9 +10,10 @@ on:
     - cron: "0 */6 * * *"
   workflow_dispatch:
 
+# Workflow-default stays contents:read. issues:write is isolated to reconcile-incident
+# so third-party actions (Tailscale) never receive issue-write on github.token.
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: pi-deploy-watchdog
@@ -22,6 +23,10 @@ jobs:
   pi-watchdog:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      exit_code: ${{ steps.result.outputs.exit }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,6 +107,7 @@ jobs:
           chmod 600 ~/.ssh/config
 
       - name: Fail verification (Pi SSH not configured)
+        id: ssh_missing
         if: steps.secrets.outputs.configured != 'true'
         run: |
           echo "::error::Pi deployment was not verified: SSH configuration is missing."
@@ -109,6 +115,7 @@ jobs:
           exit 1
 
       - name: Fail verification (Tailscale OAuth missing for hosted runner)
+        id: ts_missing
         if: >-
           steps.secrets.outputs.configured == 'true' &&
           steps.runner_env.outputs.requires_tailscale == 'true' &&
@@ -164,12 +171,57 @@ jobs:
           echo "exit=$VERIFY_EXIT" >> "$GITHUB_OUTPUT"
           exit 1
 
+      - name: Record watchdog exit for incident reconcile
+        id: result
+        if: always()
+        env:
+          VERIFY_EXIT: ${{ steps.verify.outputs.exit }}
+          OUTCOME_EXIT: ${{ steps.outcome.outputs.exit }}
+          SSH_MISSING: ${{ steps.ssh_missing.outcome }}
+          TS_MISSING: ${{ steps.ts_missing.outcome }}
+        run: |
+          set -euo pipefail
+          code="${OUTCOME_EXIT:-${VERIFY_EXIT:-}}"
+          if [ "${SSH_MISSING}" = "failure" ] || [ "${TS_MISSING}" = "failure" ]; then
+            code=1
+          fi
+          case "${code}" in
+            ''|*[!0-9]*) code=1 ;;
+          esac
+          echo "exit=${code}" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "${code}" > watchdog-exit.txt
+
+      - name: Upload watchdog exit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-deploy-watchdog-exit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: watchdog-exit.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+  reconcile-incident:
+    needs: pi-watchdog
+    if: always() && needs.pi-watchdog.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Reconcile deploy-watchdog GitHub incident
-        if: always() && steps.verify.outcome != 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          VERIFY_EXIT: ${{ steps.verify.outputs.exit }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          VERIFY_EXIT: ${{ needs.pi-watchdog.outputs.exit_code }}
         run: |
           set -euo pipefail
           code="${VERIFY_EXIT:-1}"
@@ -179,7 +231,7 @@ jobs:
           python scripts/pi_deploy_cloud_incident.py --exit-code "$code" --output deploy-watchdog.json
 
       - name: Retain deploy-watchdog incident evidence
-        if: always() && steps.verify.outcome != 'skipped'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pi-deploy-watchdog-${{ github.run_id }}-${{ github.run_attempt }}

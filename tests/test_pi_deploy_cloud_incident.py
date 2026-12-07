@@ -18,7 +18,16 @@ class GitHubStub:
 
     def request(self, method, suffix, value=None):
         if method == "GET" and suffix.startswith("issues?"):
-            return list(self.issues)
+            rows = list(self.issues)
+            if f"labels={deploy_inc.LABEL}" in suffix:
+                rows = [
+                    row for row in rows
+                    if any(
+                        (item.get("name") if isinstance(item, dict) else item) == deploy_inc.LABEL
+                        for item in (row.get("labels") or [])
+                    )
+                ]
+            return rows
         if method == "GET" and suffix.startswith("labels/"):
             raise DeliveryError("GITHUB_HTTP_404")
         if method == "POST" and suffix == "labels":
@@ -74,3 +83,55 @@ def test_github_failure_is_swallowed(tmp_path, monkeypatch):
     out = tmp_path / "deploy-watchdog.json"
     assert deploy_inc.main(["--exit-code", "1", "--output", str(out)]) == 0
     assert json.loads(out.read_text())["delivery"]["status"] == "FAILED"
+
+
+def test_find_incident_requires_label_and_title_prefix():
+    stub = GitHubStub()
+    stub.issues.append({
+        "number": 1,
+        "state": "open",
+        "title": "forged",
+        "body": deploy_inc.MARKER + "\nspoof",
+        "labels": [],
+    })
+    stub.issues.append({
+        "number": 2,
+        "state": "open",
+        "title": deploy_inc.TITLE_VERIFY,
+        "body": deploy_inc.MARKER + "\n" + deploy_inc.fence_line(1, 1, 100),
+        "labels": [{"name": deploy_inc.LABEL}],
+    })
+    found = deploy_inc.find_incident(stub)
+    assert found["number"] == 2
+
+
+def test_stale_run_fence_is_skipped(monkeypatch):
+    stub = GitHubStub()
+    monkeypatch.setattr(deploy_inc, "GitHub", lambda *_: stub)
+    monkeypatch.setenv("GH_TOKEN", "unit-token")
+    monkeypatch.setenv("GITHUB_RUN_ID", "10")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("GITHUB_RUN_STARTED_AT", "100")
+    report = {
+        "class": "EXIT_1",
+        "title": deploy_inc.TITLE_VERIFY,
+        "active": True,
+        "exit_code": 1,
+        "run_url": None,
+        "run_id": 10,
+        "run_attempt": 1,
+        "run_started_at": 100,
+        "scope": "test",
+    }
+    created = deploy_inc.reconcile(stub, report)
+    assert created["status"] == "CREATED"
+    newer = dict(report)
+    newer.update(run_id=11, run_attempt=1, run_started_at=200, exit_code=0, active=False, class_="OK")
+    # classify fields for close
+    newer["class"] = "OK"
+    assert deploy_inc.reconcile(stub, newer)["status"] == "UPDATED"
+    stale = dict(report)
+    stale.update(run_id=9, run_attempt=1, run_started_at=50)
+    skipped = deploy_inc.reconcile(stub, stale)
+    assert skipped["status"] == "STALE_SKIPPED"
+    assert stub.issues[0]["state"] == "closed"

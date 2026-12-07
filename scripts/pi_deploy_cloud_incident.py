@@ -9,7 +9,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,8 +24,12 @@ REPOSITORY = "yanniedog/AR-local"
 OWNER = "yanniedog"
 LABEL = "deploy-watchdog"
 MARKER = "<!-- ar-local-cloud-deploy-watchdog:v1 -->"
+FENCE_RE = re.compile(
+    r"<!-- ar-local-cloud-deploy-watchdog-run:(\d+):(\d+):(\d+) -->"
+)
 TITLE_SSH = "Pi deploy watchdog: restricted CI SSH failed"
 TITLE_VERIFY = "Pi deploy watchdog: verify failed"
+TITLE_PREFIX = "Pi deploy watchdog:"
 
 
 def classify(exit_code: int) -> dict:
@@ -50,16 +56,42 @@ def classify(exit_code: int) -> dict:
     }
 
 
+def run_fence() -> tuple[int, int, int]:
+    run_id = int(os.environ.get("GITHUB_RUN_ID") or "0")
+    attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT") or "1")
+    started = int(os.environ.get("GITHUB_RUN_STARTED_AT") or time.time())
+    return run_id, attempt, started
+
+
+def fence_line(run_id: int, attempt: int, started: int) -> str:
+    return f"<!-- ar-local-cloud-deploy-watchdog-run:{run_id}:{attempt}:{started} -->"
+
+
+def parse_fence(body: str) -> tuple[int, int, int] | None:
+    match = FENCE_RE.search(body or "")
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def fence_is_newer(candidate: tuple[int, int, int], current: tuple[int, int, int]) -> bool:
+    """True when candidate should win over current (higher run/attempt/start)."""
+    return candidate > current
+
+
 def issue_body(report: dict) -> str:
     scope = report.get("scope") or "Watchdog outcome only; no production change."
+    fence = fence_line(report["run_id"], report["run_attempt"], report["run_started_at"])
     return "\n".join(
         [
             MARKER,
+            fence,
             "",
             "Hosted `pi-deploy-watchdog` verify class: **" + report["class"] + "**.",
             "",
             "- Verify exit: `" + str(report["exit_code"]) + "`",
             "- Actions run: `" + str(report.get("run_url") or "unknown") + "`",
+            "- Run fence: `" + str(report["run_id"]) + ":" + str(report["run_attempt"]) + "`",
             "",
             "Evidence scope: " + scope,
             "",
@@ -87,17 +119,37 @@ def ensure_label(client: GitHub) -> None:
         )
 
 
+def _has_label(row: dict) -> bool:
+    labels = row.get("labels") or []
+    names = []
+    for item in labels:
+        if isinstance(item, dict):
+            names.append(str(item.get("name") or ""))
+        else:
+            names.append(str(item))
+    return LABEL in names
+
+
 def find_incident(client: GitHub):
     matches = []
     for page in range(1, 21):
-        rows = client.request("GET", f"issues?state=all&per_page=100&page={page}")
+        rows = client.request(
+            "GET", f"issues?state=all&labels={LABEL}&per_page=100&page={page}"
+        )
         if not isinstance(rows, list):
             raise DeliveryError("GITHUB_INVALID_ISSUE_LIST")
         for row in rows:
             if "pull_request" in row:
                 continue
-            if MARKER in str(row.get("body", "")):
-                matches.append(row)
+            body = str(row.get("body", ""))
+            title = str(row.get("title", ""))
+            if MARKER not in body:
+                continue
+            if not title.startswith(TITLE_PREFIX):
+                continue
+            if not _has_label(row):
+                continue
+            matches.append(row)
         if len(rows) < 100:
             break
     else:
@@ -112,6 +164,7 @@ def reconcile(client: GitHub, report: dict) -> dict:
     state = "open" if report["active"] else "closed"
     body = issue_body(report)
     title = report["title"]
+    current_fence = (report["run_id"], report["run_attempt"], report["run_started_at"])
     if issue is None:
         if not report["active"]:
             return {"status": "HEALTHY_NO_INCIDENT"}
@@ -133,6 +186,14 @@ def reconcile(client: GitHub, report: dict) -> dict:
     number = issue.get("number")
     if type(number) is not int or number <= 0:
         raise DeliveryError("GITHUB_INVALID_INCIDENT")
+    prior = parse_fence(str(issue.get("body") or ""))
+    if prior is not None and fence_is_newer(prior, current_fence):
+        return {
+            "status": "STALE_SKIPPED",
+            "issue": number,
+            "new_attention": False,
+            "reason": "NEWER_RUN_FENCE",
+        }
     changes = {}
     if issue.get("title") != title:
         changes["title"] = title
@@ -159,10 +220,14 @@ def main(argv=None) -> int:
     if args.exit_code < 0 or args.exit_code > 255:
         raise SystemExit("exit-code out of range")
     classified = classify(args.exit_code)
+    run_id, run_attempt, run_started_at = run_fence()
     report = {
         "schema_version": 1,
         "exit_code": args.exit_code,
         "run_url": args.run_url or None,
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "run_started_at": run_started_at,
         **classified,
         "delivery": {"status": "NOT_ATTEMPTED"},
     }
