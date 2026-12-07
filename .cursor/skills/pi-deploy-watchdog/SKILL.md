@@ -35,7 +35,7 @@ or activates code. Production deployment is permitted only after canary approval
 
 **CLI:** `python pi_deploy_verify.py --help`, `python pi_runtime_health.py --help`
 
-**Environment:** `AR_PI_SSH_HOST` (default `ar-local-pi5`), `AR_PI_BASE_URL` (Tailscale IP from roadmap), `AR_PI_VERIFY_LOCAL=1` on Pi for systemd timer.
+**Environment:** `AR_PI_SSH_HOST` (default `ar-local-pi5`), `AR_PI_BASE_URL` (MagicDNS dashboard URL from roadmap), `AR_PI_VERIFY_LOCAL=1` on Pi for systemd timer.
 
 **Exit codes:** `0` OK, `1` drift/smoke fail, `2` config, `3` SSH fail.
 

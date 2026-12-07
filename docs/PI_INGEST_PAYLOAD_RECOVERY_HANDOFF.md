@@ -38190,3 +38190,31 @@ Retrospective audit entry recording the `2026-11-15` safe-tier cleanup (`OPS-202
 | Deliberately kept | `/var/lib/ar-local-drive-backup/{restore,freeze,recovery-index}-*` (named by a PASS receipt, manifests, resource runs and `recovery-{input,seeded}-*.json`); `.daily-export-stage` (retained exports by design); Nov 14 `/var/tmp` restore-drill and native-SSH inputs; `/var/lib/ar-local-plain-backup-*`; `/var/tmp/{_d.sh,drive-full-*.md,drive-full-FINALIZED.json,drive-backup-canonical-inventory-20261026.md}`; all dated `/srv/ar-local` campaign directories; all unit drop-ins |
 | Post-check | dashboard, nginx (HTTP 200), issue-watchdog and terms-worker timers active; queue empty; production HEAD `3e99a6d4` clean (moved by the concurrent activation, not this operation); only `ar-local-capacity-monitor.service` failed (pre-existing SMTP fault) |
 | Open (owner) | Disposition of the 144 GB restore/freeze trees; retention policy for `.daily-export-stage` (107 GB); `runs/` per-day growth; unit re-anchoring only through the canary-gated deploy path |
+
+## December 8, 06:56 AEDT — issue 1255 archive restore and Pi runtime readback
+
+Previous entry: December 4 retrospective addendum. The Checkpoint 82 source-sealing
+and exact-commit deployment gates and December 4 Drive authority continue to apply.
+Bounded readback of the running Pi and isolated workstation content restore only.
+
+- The published December 7 Drive archive of 336,411,975 bytes matched the sidecar,
+  Drive metadata and independently computed SHA-256
+  `ce5e539d0a9ee57f314278e4512d6a0f221fd9c33de53cdc7922080e734c7cca`.
+  Its embedded inventory agreed with the external manifest. All 54,162 file
+  contents (5,322,905,109 bytes) restored at their original logical paths in
+  a case-sensitive workstation directory and passed independent readback hashing.
+  SQLite integrity_check returned ok on the restored dated export. The receipt
+  is in the private operator evidence directory under issue-1255/restore-receipt.json.
+  This exercise covered the daily raw archive and did not test OS or device recovery.
+- Owner SSH authenticated the Pi over both LAN and MagicDNS. Production HEAD was
+  `fb00e053df77b283826560379798bec4f2b8fb6e`. The restricted account, runtime
+  profile and login helper were absent. The natural daily timer was active with
+  a 01:00 Hobart trigger. The evening timer and installer were absent. The
+  dashboard returned HTTP 404 for /api/catalogue/health via nginx and port 8808.
+- The hosted dashboard URL now uses the validated fully qualified MagicDNS name
+  on its existing port. The previous setting used the retired tailnet address.
+  Pending: hosted SSH pin/endpoint readback, restricted native commissioning
+  and exact approved producer deployment before installing the evening pair.
+  The December 5 canary covered `ba1e616a83900454c57ee9d21914613e1d70b7ef`.
+  No later candidate inherits that result. Original evidence and production
+  data remain with their existing owners.
