@@ -177,6 +177,10 @@ def _maybe_notify(
     last = _timestamp(last_value)
     if report["status"] == "healthy":
         _github_capacity_alert(report, healthy=True)
+        # Clear reminder cooldown so a same-severity recurrence after recovery
+        # can reopen the GitHub incident instead of looking "already alerted".
+        report.pop("last_alert_at", None)
+        report.pop("last_alert_status", None)
         return True
     if now.timestamp() - last < ALERT_COOLDOWN_SECONDS and last_status == report["status"]:
         return True

@@ -69,6 +69,7 @@ def test_capacity_service_is_independent_from_daily_ingest() -> None:
     assert "pi_capacity_monitor.py" in capacity
     assert "issue-alerts.env" in capacity
     assert "AR_LOCAL_ALERT_SPOOL" in capacity
+    assert capacity.index("app-payload.env") < capacity.index("issue-alerts.env")
     install = (root / "deploy/pi/install-pi-systemd.sh").read_text(encoding="utf-8")
     apply_units = (root / "deploy/pi/apply-pi-runtime-units.sh").read_text(encoding="utf-8")
     assert "ar-local-capacity-monitor.timer" in install
@@ -220,3 +221,34 @@ def test_github_fallback_when_smtp_missing(monkeypatch) -> None:
     assert report["notification"]["status"] == "SENT_GITHUB"
     assert report["notification"]["channel"] == "github"
     assert report["last_alert_status"] == "warning"
+
+
+def test_healthy_recovery_clears_cooldown_for_same_severity_reopen(monkeypatch) -> None:
+    base = datetime(2026, 11, 13, tzinfo=timezone.utc)
+    calls: list[bool] = []
+    monkeypatch.setattr(monitor, "email_configured", lambda: False)
+    monkeypatch.setattr(
+        monitor,
+        "_github_capacity_alert",
+        lambda *_args, **kw: calls.append(bool(kw.get("healthy"))) or True,
+    )
+    critical = monitor.capacity_report(
+        total_bytes=1_000 * monitor.GIB, used_bytes=950 * monitor.GIB,
+        free_bytes=50 * monitor.GIB, prior_samples=[], now=base,
+    )
+    assert monitor._maybe_notify(critical, {}, base)
+    healthy = monitor.capacity_report(
+        total_bytes=1_000 * monitor.GIB, used_bytes=100 * monitor.GIB,
+        free_bytes=900 * monitor.GIB, prior_samples=critical["samples"],
+        now=base.replace(hour=6),
+    )
+    assert monitor._maybe_notify(healthy, critical, base.replace(hour=6))
+    assert "last_alert_at" not in healthy and "last_alert_status" not in healthy
+    again = monitor.capacity_report(
+        total_bytes=1_000 * monitor.GIB, used_bytes=950 * monitor.GIB,
+        free_bytes=50 * monitor.GIB, prior_samples=healthy["samples"],
+        now=base.replace(hour=12),
+    )
+    assert monitor._maybe_notify(again, healthy, base.replace(hour=12))
+    assert again["notification"]["status"] == "SENT_GITHUB"
+    assert calls == [False, True, False]

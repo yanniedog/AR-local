@@ -11,4 +11,6 @@ def test_deploy_watchdog_reconciles_incident_and_maps_exit_ssh():
     assert "scripts/pi_deploy_cloud_incident.py" in text
     assert "EXIT_SSH (3)" in text
     assert "docs/CI_PI_ACCESS.md" in text
+    assert "group: pi-deploy-watchdog" in text
+    assert "cancel-in-progress: false" in text
     assert "pi_deploy_verify.py --deploy" not in text
