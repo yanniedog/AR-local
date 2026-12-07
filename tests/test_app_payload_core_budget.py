@@ -275,15 +275,19 @@ def test_demotion_skips_replacements_that_grow_wire() -> None:
         "exact_rate_moves": {"Savings": {"p": {"previous": 0.01, "current": 0.02}}},
     }
     before = len(gzip_core(core))
-    fitted, wire, report = fit_core_to_budget(
-        core, max(64, before - 1), require_exact_rate_moves=False
-    )
-    assert "exact_rate_moves" in fitted or report["exact_rate_moves_omitted"]
-    # Must not keep a larger monogram in place of the tiny artwork.
-    if report["artwork_demoted"] == 0:
-        assert fitted["brands"]["Tiny"]["logo_source"] == "artwork"
-        assert fitted["brands"]["Tiny"]["logo"] == tiny
-    assert len(wire) <= before or "exact_rate_moves" not in fitted
+    # Default refuse-on-omit: either raise, or keep the tiny artwork + moves.
+    # Never accept a larger monogram as a successful demotion.
+    try:
+        fitted, wire, report = fit_core_to_budget(core, max(64, before - 1))
+    except ValueError as exc:
+        assert "exact_rate_moves" in str(exc) or "still exceed" in str(exc)
+        return
+    assert report["artwork_demoted"] == 0
+    assert fitted["brands"]["Tiny"]["logo_source"] == "artwork"
+    assert fitted["brands"]["Tiny"]["logo"] == tiny
+    assert "exact_rate_moves" in fitted
+    assert len(wire) <= before
+    assert report["exact_rate_moves_omitted"] is False
 
 
 def test_encrypted_fit_reserves_are1_overhead(tmp_path) -> None:

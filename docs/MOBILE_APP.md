@@ -80,12 +80,11 @@ sample-to-production publisher in this repository.
 ## Deferred bank rate history capability
 
 The critical schema-v1 core excludes both raw history namespaces and retains its
-1 MiB compressed transfer limit. Packaging demotes embedded artwork first, then
-refuses publish when `exact_rate_moves` would still not fit (diagnostic
-`require_exact_rate_moves=False` may omit with an explicit
-`manifest.core_budget` flag — never silent). Current details are limited to
-12 MiB (dual-schema legacy + `standardized` packing), search to 2 MiB, and the
-combined rolling release to 16 MiB, as enforced by `app_payload_network_budget.py`.
+1 MiB compressed transfer limit. Packaging demotes artwork first; publish raises
+if `exact_rate_moves` still cannot fit (`require_exact_rate_moves=False` may omit
+with `manifest.core_budget`). Current details are limited to 12 MiB (dual-schema
+legacy + `standardized` packing), search to 2 MiB, and the combined rolling release
+to 16 MiB, as enforced by `app_payload_network_budget.py`.
 The optional catalogue is outside `manifest.files`, so
 older installed clients ignore it instead of eagerly downloading and parsing it:
 

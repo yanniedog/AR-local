@@ -5,8 +5,7 @@ is:
 
 1. Demote embedded artwork logos to monograms (only when the replacement shrinks
    compressed size).
-2. If still over the hard transfer cap, **refuse** by default (publish-day
-   north-star: moves retained every day). An explicit
+2. If still over the hard transfer cap, **refuse** by default. An explicit
    ``require_exact_rate_moves=False`` path may omit moves and return a report so
    tests/diagnostics can assert the disposition — never a silent strip.
 
