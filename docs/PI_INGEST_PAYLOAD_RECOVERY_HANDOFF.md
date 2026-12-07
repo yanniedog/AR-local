@@ -38234,3 +38234,23 @@ On the workstation, Tailscale ping to the current node timed out twice while
 the network-map lookup followed by strict pinned OpenSSH returned the expected
 Pi identity and production SHA. The retired address had no matching network-map
 peer. Restricted access commissioning and the evening service remain pending.
+
+## December 8, 08:00 AEDT — issue 1255 hosted SSH security check
+
+The operator approved the hostname and host-key change conditional on preserving
+Pi security. Strict pinned SSH authenticated the same Pi over the independent
+LAN route and the fully qualified MagicDNS route. The candidate ED25519 pin
+matched the Pi's host public key read via the established LAN trust anchor.
+
+The production host has no ar-local-ci account or installed restricted login
+gateway. The pi account has unrestricted passwordless sudo. On protected main,
+coverage, quality canary and the two backfill workflows share the repository
+endpoint and known-hosts settings. They select PI_SSH_USER with pi as the
+fallback. GitHub cannot return the current username secret for verification.
+The watchdog and deployment use ar-local-ci. The verified host pin authenticates
+the server; it cannot constrain a client's login or commands.
+
+The two shared Actions secrets were left untouched. No hosted backfill was
+dispatched. Resume the restricted CI procedure in docs/CI_PI_ACCESS.md and
+verify that hosted credentials and tailnet policy cannot reach the owner login
+before reconnecting the shared workflows. This check made no changes on the Pi.
