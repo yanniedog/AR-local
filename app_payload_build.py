@@ -615,7 +615,6 @@ def _package(
     """Gzip core/details (+ optional search/history), write manifest into out_dir."""
     if direct_delivery and enc_key:
         raise ValueError("Direct GitHub delivery cannot contain inner encrypted assets")
-    out_dir.mkdir(parents=True, exist_ok=True)
     release_base = f"https://github.com/{repo}/releases/download/{tag}"
     from app_payload_bank_history_asset import ASSET_KIND, NAMESPACE, critical_core, encode_envelope
     catalogue = core.get(NAMESPACE)
@@ -623,11 +622,14 @@ def _package(
     from app_payload_network_budget import CORE_MAX_BYTES
     from payload_crypto import ASSET_ENC_OVERHEAD
 
+    # Fit before touching out_dir so a refuse-on-omit failure cannot leave a
+    # half-written tree or look like a successful replacement of a prior publish.
     core, core_wire, core_budget_report = fit_core_to_budget(
         critical_core(core),
         CORE_MAX_BYTES,
         transfer_overhead=ASSET_ENC_OVERHEAD if enc_key else 0,
     )
+    out_dir.mkdir(parents=True, exist_ok=True)
     files: Dict[str, Any] = {
         "core": _asset(out_dir, "core", run_date, core_wire, release_base, enc_key),
         "details": _asset(out_dir, "details", run_date, _gzip_bytes(details), release_base, enc_key),

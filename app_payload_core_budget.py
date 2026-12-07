@@ -5,9 +5,9 @@ is:
 
 1. Demote embedded artwork logos to monograms (only when the replacement shrinks
    compressed size).
-2. Only if still over the hard transfer cap, omit `exact_rate_moves` and return an
-   explicit report so the publisher can surface a manifest flag — never a silent
-   strip.
+2. If still over the hard transfer cap, **refuse** by default. An explicit
+   ``require_exact_rate_moves=False`` path may omit moves and return a report so
+   tests/diagnostics can assert the disposition — never a silent strip.
 
 Artwork demotion is preferred over raising the download forever; the hard core
 cap itself lives in ``app_payload_network_budget.CORE_MAX_BYTES``. Callers that
@@ -157,6 +157,7 @@ def fit_core_to_budget(
     available_bytes: int,
     *,
     transfer_overhead: int = 0,
+    require_exact_rate_moves: bool = True,
 ) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
     """Return ``(core, wire, report)`` that respects transferred ``available_bytes``.
 
@@ -166,8 +167,9 @@ def fit_core_to_budget(
     1. If over the soft utilization target (~80%), demote artwork toward that
        target while keeping ``exact_rate_moves`` (skip replacements that grow).
     2. If still over the hard transfer cap, demote any remaining artwork.
-    3. Only then omit ``exact_rate_moves``, and report it so the publisher can
-       set an explicit manifest flag — never a silent strip.
+    3. If still over budget with moves present: raise when
+       ``require_exact_rate_moves`` (default, publish path); otherwise omit moves
+       and report ``omitted`` for diagnostics — never a silent strip.
     """
     if not isinstance(available_bytes, int) or isinstance(available_bytes, bool) or available_bytes <= 0:
         raise ValueError("core budget must be a positive integer")
@@ -177,6 +179,8 @@ def fit_core_to_budget(
         or transfer_overhead < 0
     ):
         raise ValueError("transfer overhead must be a non-negative integer")
+    if type(require_exact_rate_moves) is not bool:
+        raise ValueError("require_exact_rate_moves must be a bool")
     payload_budget = available_bytes - transfer_overhead
     if payload_budget <= 0:
         raise ValueError("transfer overhead leaves no room for core gzip bytes")
@@ -199,7 +203,12 @@ def fit_core_to_budget(
 
     omitted = False
     if len(wire) > payload_budget and "exact_rate_moves" in working:
-        # Last resort only — caller must publish this on the manifest.
+        if require_exact_rate_moves:
+            raise ValueError(
+                "core byte budget would omit exact_rate_moves after artwork demotion; "
+                "refuse publish (externalize logos or raise CORE_MAX_BYTES)"
+            )
+        # Diagnostic / explicit opt-out only — caller must surface core_budget.
         working = {key: value for key, value in working.items() if key != "exact_rate_moves"}
         wire = gzip_core(working)
         omitted = True

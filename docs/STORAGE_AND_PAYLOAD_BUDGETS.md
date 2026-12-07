@@ -43,13 +43,12 @@ assets.
 These active transfer limits match `app_payload_network_budget.py` (details raised
 2026-12-05 for dual-schema packing; rolling total unchanged). Soft utilization
 target: `CORE_UTILIZATION_TARGET = 0.80` in `app_payload_core_budget.py`. Under
-pressure — including when core would exceed ~80% of the hard cap — packaging
-demotes artwork logos to monograms before any move omission so
-`exact_rate_moves` stays in core on ordinary publish days. If moves are still
-forced out against the hard 1 MiB cap, the manifest sets
-`core_budget.exact_rate_moves` to `omitted` (never a silent strip). Separate
-deferred-history decode and v2 sidecar budgets are unchanged. The measurements
-below are historical evidence, not estimates for the larger current population.
+pressure packaging demotes artwork first. Publish uses
+`require_exact_rate_moves=True` and raises if moves still cannot fit the 1 MiB
+cap. Diagnostic `require_exact_rate_moves=False` may omit with
+`core_budget.exact_rate_moves=omitted` (never silent). Separate deferred-history
+decode and v2 sidecar budgets are unchanged. The measurements below are
+historical evidence, not estimates for the larger current population.
 
 Measured 2026-08-16 against the live 2026-08-14 complete manifest:
 
