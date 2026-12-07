@@ -120,6 +120,11 @@
 
   function confirmedPayment(value, item, appType, frequency) {
     var text = lower(value).replace(/\s+/g, ' ');
+    var explicitPeriodic = {
+      'a term deposit that pays interest annually': 'annually',
+      'these rates only apply to retail deposits and are offered if the member nominates for interest to be paid monthly.': 'monthly',
+    }[text];
+    if (explicitPeriodic && appType === 'periodic' && TD_PAYMENT_FREQUENCIES[frequency] === explicitPeriodic) return explicitPeriodic;
     var term = /^P([1-9]\d{0,3})([MY])$/.exec(String(item.additionalValue || '').toUpperCase());
     if (!term) return null;
     var months = Number(term[1]) * (term[2] === 'Y' ? 12 : 1);
@@ -532,9 +537,20 @@
     return null;
   }
 
+  function durationOrder(interval, term) {
+    function parts(value) {
+      var match = /^P(\d{1,4})([DMWY])$/.exec(String(value || '').trim().toUpperCase());
+      if (!match || !Number(match[1])) return null;
+      var unit = match[2];
+      return { unit: 'DW'.includes(unit) ? 'day' : 'month', count: Number(match[1]) * ({W: 7, Y: 12}[unit] || 1) };
+    }
+    var a = parts(interval), b = parts(term);
+    return a && b && a.unit === b.unit ? a.count - b.count : null;
+  }
+
   function normalizeInterestPayment(item, termMonths, productDescription) {
     var appType = lower(item.applicationType);
-    var frequency = String(item.applicationFrequency || '').trim().toUpperCase();
+    var frequency = String(item.applicationFrequency || '').trim().toUpperCase().replace(/^P0+(?=[1-9]\d*[DMWY]$)/, 'P');
     var cadence = TD_PAYMENT_FREQUENCIES[frequency];
     var labels = { fortnightly: 'fortnightly', 'every 14 days': 'fortnightly', 'four weekly': 'four_weekly',
       'four-weekly': 'four_weekly', 'every 28 days': 'four_weekly', monthly: 'monthly', quarterly: 'quarterly', annually: 'annually', 'half yearly': 'semi_annually',
@@ -577,13 +593,15 @@
     if (label === 'fortnightly_or_monthly') return appType === 'periodic' && (cadence === 'fortnightly' || cadence === 'monthly') ? label : 'unknown';
     if (appType === 'maturity' || appType === 'at_maturity') {
       if (label && label !== 'at_maturity') return label === cadence ? label : 'unknown';
-      return 'at_maturity';
+      var order = durationOrder(frequency, item.additionalValue);
+      return order !== null && order < 0 ? 'unknown' : 'at_maturity';
     }
     if (label) {
       if (appType === 'periodic' && cadence && label !== cadence &&
           (label !== 'at_maturity' || !termMonths || parseTermMonths(frequency) !== termMonths)) return 'unknown';
       return label;
     }
+    if (appType === 'periodic' && !cadence && durationOrder(frequency, item.additionalValue) === 0) return 'at_maturity';
     return cadence || 'unknown';
   }
 

@@ -381,3 +381,17 @@ def test_dashboard_legacy_amb_rows_use_only_the_matching_dates_retained_disclosu
             assert dashboard_row_payments(rows) == expected
             restore_legacy_td_payments(con, "unavailable", rows)
             assert set(dashboard_row_payments(rows)) == {"unknown"}
+
+def test_december_8_published_tiers_and_dashboard_match():
+    fixture = json.loads((FIXTURES.parent / "td-payment-20261208.json").read_bytes())
+    expected = {"Australian Mutual Bank LTD": "at_maturity", "Arab Bank Australia Limited": "unknown",
+                "Auswide Bank Ltd": "annually", "Unity Bank": "monthly"}
+    rates = [fixture[bank]["rate"] for bank in expected]
+    assert [ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"]
+            for rate in rates] == list(expected.values())
+    assert dashboard_payments({}, rates) == list(expected.values())
+
+    # A display-month approximation cannot establish an exact payment date.
+    rate = dict(rates[0], applicationFrequency="P118D")
+    assert ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"] == "unknown"
+    assert dashboard_payments({}, [rate]) == ["unknown"]

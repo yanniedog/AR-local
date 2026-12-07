@@ -131,10 +131,22 @@ def _product_payment_disclosure(description, app_type, cadence, term_months, rat
     return None
 
 
+def _duration_order(interval: str, term: Any) -> Optional[int]:
+    """Compare single-unit ISO periods without converting calendar months to days."""
+    def parts(value):
+        match = re.fullmatch(r"P(\d{1,4})([DMWY])", str(value or "").strip().upper())
+        if not match or int(match[1]) == 0:
+            return None
+        unit = match[2]
+        return ("day" if unit in "DW" else "month", int(match[1]) * {"W": 7, "Y": 12}.get(unit, 1))
+    a, b = parts(interval), parts(term)
+    return a[1] - b[1] if a and b and a[0] == b[0] else None
+
+
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float], *,
                                product_description: str = "") -> str:
     app_type = _lower(item.get("applicationType"))
-    frequency = str(item.get("applicationFrequency") or "").strip().upper()
+    frequency = re.sub(r"^P0+(?=[1-9]\d*[DMWY]$)", "P", str(item.get("applicationFrequency") or "").strip().upper())
     cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
     text = [item.get("additionalInfo")]
     tiers = item.get("tiers")
@@ -177,12 +189,17 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
     if app_type in {"maturity", "at_maturity"}:
         if named and named != "at_maturity":
             return named if named == cadence else "unknown"
+        order = _duration_order(frequency, item.get("additionalValue"))
+        if order is not None and order < 0:
+            return "unknown"
         return "at_maturity"
     if named:
         if app_type == "periodic" and cadence and named != cadence:
             if named != "at_maturity" or not term_months or parse_term_months(frequency) != term_months:
                 return "unknown"
         return named
+    if app_type == "periodic" and not cadence and _duration_order(frequency, item.get("additionalValue")) == 0:
+        return "at_maturity"
     return cadence or "unknown"
 
 
@@ -208,6 +225,12 @@ _CONFIRMED_PAYMENTS = {
 def _confirmed_payment(value: str, item: Mapping[str, Any], app_type: str, frequency: str) -> Optional[str]:
     """Recognise complete disclosures only when the structured payment fields corroborate them."""
     text = " ".join(value.lower().split())
+    explicit_periodic = {
+        "a term deposit that pays interest annually": "annually",
+        "these rates only apply to retail deposits and are offered if the member nominates for interest to be paid monthly.": "monthly",
+    }.get(text)
+    if explicit_periodic and app_type == "periodic" and PAYMENT_FREQUENCY_CADENCES.get(frequency) == explicit_periodic:
+        return explicit_periodic
     term = re.fullmatch(r"P([1-9]\d{0,3})([MY])", str(item.get("additionalValue") or "").upper())
     if not term:
         return None
