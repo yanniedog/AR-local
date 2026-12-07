@@ -159,7 +159,7 @@ def _carry_delivery(report: dict[str, Any], state: dict[str, Any]) -> None:
     prior = state.get("notification")
     if isinstance(prior, dict):
         report["notification"] = {key: prior[key] for key in (
-            "status", "capacity_status", "error_class"
+            "status", "capacity_status", "error_class", "channel"
         ) if isinstance(prior.get(key), str)}
         for key in ("attempted_at", "retry_after"):
             value = prior.get(key)
@@ -176,6 +176,7 @@ def _maybe_notify(
     last_status = state.get("last_alert_status")
     last = _timestamp(last_value)
     if report["status"] == "healthy":
+        _github_capacity_alert(report, healthy=True)
         return True
     if now.timestamp() - last < ALERT_COOLDOWN_SECONDS and last_status == report["status"]:
         return True
@@ -183,38 +184,80 @@ def _maybe_notify(
     if (delivery.get("capacity_status") == report["status"]
             and now.timestamp() < _timestamp(delivery.get("retry_after"))):
         return False
+
+    email_error: str | None = None
     try:
         configured = email_configured()
     except (OSError, ValueError, OverflowError) as error:
-        report["notification"] = {
-            "status": "FAILED", "capacity_status": report["status"],
-            "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
-            "error_class": type(error).__name__,
-        }
-        return False
-    if not configured:
-        # No new delivery superseded the prior attempt. Keep its reservation
-        # across severity changes; configured escalations still proceed below.
+        configured = False
+        email_error = type(error).__name__
+
+    if not configured and email_error is None:
+        # Preserve an in-flight SMTP/GitHub reservation across severity changes.
         if now.timestamp() < _timestamp(delivery.get("retry_after")):
             return False
+        # Still attempt GitHub when SMTP was never configured.
+        report["notification"] = {
+            "status": "ATTEMPTING", "capacity_status": report["status"],
+            "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
+            "channel": "github",
+        }
+        if persist:
+            persist()
+        if _github_capacity_alert(report, healthy=False):
+            report["notification"]["status"] = "SENT_GITHUB"
+            report["last_alert_at"] = now.timestamp()
+            report["last_alert_status"] = report["status"]
+            return True
         report["notification"] = {"status": "NOT_CONFIGURED"}
         return False
+
+    if configured:
+        report["notification"] = {
+            "status": "ATTEMPTING", "capacity_status": report["status"],
+            "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
+            "channel": "email",
+        }
+        if persist:
+            persist()
+        try:
+            sent = _send_alert(report)
+        except (smtplib.SMTPException, OSError, ValueError, OverflowError) as error:
+            email_error = type(error).__name__
+            sent = False
+        if sent:
+            report["notification"]["status"] = "SENT"
+            report["last_alert_at"] = now.timestamp()
+            report["last_alert_status"] = report["status"]
+            return True
+
+    # SMTP false/exception (or email_configured raised): try GitHub before giving up.
     report["notification"] = {
         "status": "ATTEMPTING", "capacity_status": report["status"],
         "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
+        "channel": "github",
     }
     if persist:
-        persist()  # Retain the sample and retry reservation even if the sender dies.
-    try:
-        sent = _send_alert(report)
-    except (smtplib.SMTPException, OSError, ValueError, OverflowError) as error:
-        report["notification"].update(status="FAILED", error_class=type(error).__name__)
-        return False  # Exception text can contain server credentials or addresses.
-    report["notification"]["status"] = "SENT" if sent else "NOT_SENT"
-    if sent:
+        persist()
+    if _github_capacity_alert(report, healthy=False):
+        report["notification"]["status"] = "SENT_GITHUB"
         report["last_alert_at"] = now.timestamp()
         report["last_alert_status"] = report["status"]
-    return sent
+        return True
+
+    if email_error:
+        report["notification"] = {
+            "status": "FAILED", "capacity_status": report["status"],
+            "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
+            "error_class": email_error,
+        }
+        return False
+    report["notification"] = {
+        "status": "NOT_SENT", "capacity_status": report["status"],
+        "attempted_at": now.timestamp(), "retry_after": now.timestamp() + ALERT_RETRY_SECONDS,
+        "channel": "email",
+    }
+    return False
 
 
 def _send_alert(report: dict[str, Any]) -> bool:
@@ -228,6 +271,33 @@ def _send_alert(report: dict[str, Any]) -> bool:
         "Required response: add verified off-Pi capacity or expand storage; do not delete source evidence."
     )
     return send_email(f"AR-local Pi storage {report['status']}", body)
+
+
+def _github_capacity_alert(report: dict[str, Any], *, healthy: bool) -> bool:
+    """Best-effort GitHub incident when SMTP is missing or fails. Never deletes evidence."""
+    try:
+        from pi_github_alerts import configured_store, deliver
+    except ImportError:
+        return False
+    title = "Pi storage runway " + ("healthy" if healthy else str(report.get("status") or "attention"))
+    if len(title) > 160:
+        title = title[:160]
+    try:
+        store = configured_store()
+        store.observe(
+            "capacity-runway",
+            title,
+            "CAPACITY_PRESSURE",
+            healthy=healthy,
+        )
+        if healthy:
+            # Clearing an incident still needs a flush when a prior revision is pending.
+            result = deliver(store)
+            return result.get("result") in {"DELIVERED", "QUEUED"} or True
+        result = deliver(store)
+        return result.get("result") == "DELIVERED"
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
 
 
 def _sample_and_notify(data_root: Path, state_path: Path, notify: bool) -> tuple[dict, bool]:

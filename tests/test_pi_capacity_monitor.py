@@ -67,6 +67,8 @@ def test_capacity_service_is_independent_from_daily_ingest() -> None:
     assert "capacity" not in daily.lower()
     assert "capacity" not in watchdog.lower()
     assert "pi_capacity_monitor.py" in capacity
+    assert "issue-alerts.env" in capacity
+    assert "AR_LOCAL_ALERT_SPOOL" in capacity
     install = (root / "deploy/pi/install-pi-systemd.sh").read_text(encoding="utf-8")
     apply_units = (root / "deploy/pi/apply-pi-runtime-units.sh").read_text(encoding="utf-8")
     assert "ar-local-capacity-monitor.timer" in install
@@ -200,6 +202,21 @@ def test_sender_false_is_not_recorded_as_success(monkeypatch) -> None:
     )
     monkeypatch.setattr(monitor, "email_configured", lambda: True)
     monkeypatch.setattr(monitor, "send_email", lambda *_: False)
+    monkeypatch.setattr(monitor, "_github_capacity_alert", lambda *_args, **_kw: False)
     assert not monitor._maybe_notify(report, {}, base)
     assert report["notification"]["status"] == "NOT_SENT"
     assert "last_alert_at" not in report
+
+
+def test_github_fallback_when_smtp_missing(monkeypatch) -> None:
+    base = datetime(2026, 11, 13, tzinfo=timezone.utc)
+    report = monitor.capacity_report(
+        total_bytes=1_000 * monitor.GIB, used_bytes=800 * monitor.GIB,
+        free_bytes=200 * monitor.GIB, prior_samples=[], now=base,
+    )
+    monkeypatch.setattr(monitor, "email_configured", lambda: False)
+    monkeypatch.setattr(monitor, "_github_capacity_alert", lambda *_args, **_kw: True)
+    assert monitor._maybe_notify(report, {}, base)
+    assert report["notification"]["status"] == "SENT_GITHUB"
+    assert report["notification"]["channel"] == "github"
+    assert report["last_alert_status"] == "warning"

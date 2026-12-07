@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   pi-watchdog:
@@ -133,6 +134,7 @@ jobs:
         continue-on-error: true
 
       - name: Fail on drift or unhealthy runtime
+        id: outcome
         if: >-
           steps.secrets.outputs.configured == 'true' &&
           (
@@ -144,6 +146,7 @@ jobs:
         run: |
           if [ "$VERIFY_EXIT" = "0" ]; then
             echo "Pi deployment verification passed." >> "$GITHUB_STEP_SUMMARY"
+            echo "exit=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "Pi deployment verification failed (exit $VERIFY_EXIT)." >> "$GITHUB_STEP_SUMMARY"
@@ -154,4 +157,28 @@ jobs:
             echo "EXIT_SSH (3): restricted transport/auth failed — see docs/CI_PI_ACCESS.md." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "Use the canary-gated pi-deploy-canary workflow after investigation."
+          echo "exit=$VERIFY_EXIT" >> "$GITHUB_OUTPUT"
           exit 1
+
+      - name: Reconcile deploy-watchdog GitHub incident
+        if: always() && steps.verify.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VERIFY_EXIT: ${{ steps.verify.outputs.exit }}
+        run: |
+          set -euo pipefail
+          code="${VERIFY_EXIT:-1}"
+          case "$code" in
+            ''|*[!0-9]*) code=1 ;;
+          esac
+          python scripts/pi_deploy_cloud_incident.py --exit-code "$code" --output deploy-watchdog.json
+
+      - name: Retain deploy-watchdog incident evidence
+        if: always() && steps.verify.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-deploy-watchdog-${{ github.run_id }}-${{ github.run_attempt }}
+          path: deploy-watchdog.json
+          if-no-files-found: ignore
+          retention-days: 30
