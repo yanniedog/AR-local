@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 from ar_local_operation_lock import production_lock
 from ar_local_pi_runtime import (
     PI_DASHBOARD_PORT,
-    PI_TAILSCALE_IP,
+    PI_TAILSCALE_HOST,
     data_state_root,
     ensure_runtime_data_writable,
     export_manifest_is_valid,
@@ -176,12 +176,12 @@ def tailnet_ip() -> str:
             timeout=10,
         )
     except (FileNotFoundError, subprocess.SubprocessError):
-        return PI_TAILSCALE_IP
+        return PI_TAILSCALE_HOST
     if proc.returncode == 0:
         lines = (proc.stdout or "").strip().splitlines()
         if lines:
             return lines[0].strip()
-    return PI_TAILSCALE_IP
+    return PI_TAILSCALE_HOST
 
 
 def tcp_probe(host: str, port: int, *, timeout: float = 5.0) -> bool:

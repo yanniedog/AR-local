@@ -1,6 +1,6 @@
 # Scheduled Pi deploy verification. Drift is reported but never repaired here;
 # production activation is owned by the canary-gated manual deploy workflow.
-# Secrets: PI_SSH_PRIVATE_KEY, PI_SSH_HOST, PI_SSH_KNOWN_HOSTS;
+# SSH environment, key provisioning and host pins: docs/CI_PI_ACCESS.md;
 # TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET (for hosted runners).
 
 name: pi-deploy-watchdog
@@ -21,6 +21,8 @@ concurrency:
 
 jobs:
   pi-watchdog:
+    environment: pi-watchdog
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -28,22 +30,23 @@ jobs:
     outputs:
       exit_code: ${{ steps.result.outputs.exit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
 
       - name: Detect Pi SSH secrets
         id: secrets
         env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_SSH_PRIVATE_KEY }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_SSH_KNOWN_HOSTS }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_WATCHDOG_SSH_PRIVATE_KEY }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
         run: |
-          if [ -n "$PI_SSH_PRIVATE_KEY" ] && [ -n "$PI_SSH_HOST" ] && [ -n "$PI_SSH_KNOWN_HOSTS" ]; then
+          if [ -n "$PI_SSH_CLIENT_FINGERPRINT" ] && [ -n "$PI_SSH_PRIVATE_KEY" ] && [ -n "$PI_SSH_HOST" ] && [ -n "$PI_SSH_KNOWN_HOSTS" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -75,43 +78,29 @@ jobs:
           steps.secrets.outputs.configured == 'true' &&
           steps.runner_env.outputs.requires_tailscale == 'true' &&
           steps.tailscale.outputs.configured == 'true'
-        uses: tailscale/github-action@v4
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c  # v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
-          ping: ${{ secrets.PI_SSH_HOST }}
           version: latest
 
       - name: Configure SSH for Pi
         if: steps.secrets.outputs.configured == 'true'
         env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_SSH_PRIVATE_KEY }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_SSH_KNOWN_HOSTS }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$PI_SSH_PRIVATE_KEY" > ~/.ssh/pi_deploy_key
-          chmod 600 ~/.ssh/pi_deploy_key
-          printf '%s\n' "$PI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-          cat >> ~/.ssh/config <<EOF
-          Host ar-local-pi5
-            HostName ${PI_SSH_HOST}
-            User ar-local-ci
-            IdentityFile ~/.ssh/pi_deploy_key
-            BatchMode yes
-            ConnectTimeout 60
-          EOF
-          chmod 600 ~/.ssh/config
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_WATCHDOG_SSH_PRIVATE_KEY }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash scripts/configure_pi_workflow_ssh.sh ar-local-ci
 
       - name: Fail verification (Pi SSH not configured)
         id: ssh_missing
         if: steps.secrets.outputs.configured != 'true'
         run: |
           echo "::error::Pi deployment was not verified: SSH configuration is missing."
-          echo "Pi deployment was not verified. Configure PI_SSH_PRIVATE_KEY, PI_SSH_HOST, and PI_SSH_KNOWN_HOSTS." >> "$GITHUB_STEP_SUMMARY"
+          echo "Pi deployment was not verified. Configure the dedicated watchdog key and verified endpoint per docs/CI_PI_ACCESS.md." >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
       - name: Fail verification (Tailscale OAuth missing for hosted runner)
@@ -193,7 +182,7 @@ jobs:
 
       - name: Upload watchdog exit evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: pi-deploy-watchdog-exit-${{ github.run_id }}-${{ github.run_attempt }}
           path: watchdog-exit.txt
@@ -202,16 +191,16 @@ jobs:
 
   reconcile-incident:
     needs: pi-watchdog
-    if: always() && needs.pi-watchdog.result != 'cancelled'
+    if: always() && github.ref == 'refs/heads/main' && needs.pi-watchdog.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
 
@@ -232,7 +221,7 @@ jobs:
 
       - name: Retain deploy-watchdog incident evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: pi-deploy-watchdog-${{ github.run_id }}-${{ github.run_attempt }}
           path: deploy-watchdog.json

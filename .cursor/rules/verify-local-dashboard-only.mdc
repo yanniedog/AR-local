@@ -9,8 +9,8 @@ For **this repository**, verification and acceptance testing target the **Pi-hos
 
 ## Rule
 
-- **Default verify:** Pi at **`http://100.78.28.10/`** (nginx :80) or **`http://100.78.28.10:8808/`** (direct backend). See **`pi-host-not-localhost.mdc`** and **`docs/UNIVERSAL_ROADMAP.md`**.
-- **Command:** `npm run verify:local -- --base-url=http://100.78.28.10/` or `npm run verify:pi` or `AR_PI_BASE_URL=http://100.78.28.10/ npm run verify:local`.
+- **Default verify:** Pi at **`http://ar-local-pi5/`** (nginx :80) or **`http://ar-local-pi5:8808/`** (direct backend). See **`pi-host-not-localhost.mdc`** and **`docs/UNIVERSAL_ROADMAP.md`**.
+- **Command:** `npm run verify:local -- --base-url=http://ar-local-pi5/` or `npm run verify:pi` or `AR_PI_BASE_URL=http://ar-local-pi5/ npm run verify:local`.
 - **UI / regressions:** Use **Browser MCP** (`user-browser_agent_cursor`) against the **same Pi base URL** when requested (console, network, screenshots).
 - **Local dev only:** `http://127.0.0.1:<port>/` when the user explicitly runs `cdr_dashboard_server.py` locally — not the default.
 - **Do not** treat www.australianrates.com.au as the sign-off environment for AR-local changes; production Pages/Workers deploy is out of scope here.

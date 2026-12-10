@@ -15,7 +15,7 @@ NETDATA_CACHE="${NETDATA_CACHE:-$NETDATA_DATA_ROOT/cache}"
 NETDATA_LIB="${NETDATA_LIB:-$NETDATA_DATA_ROOT/lib}"
 NETDATA_LOG="${NETDATA_LOG:-$NETDATA_DATA_ROOT/log}"
 NETDATA_BIND="${NETDATA_BIND:-127.0.0.1}"
-NETDATA_PUBLIC_BASE="${NETDATA_PUBLIC_BASE:-http://100.78.28.10/netdata}"
+NETDATA_PUBLIC_BASE="${NETDATA_PUBLIC_BASE:-http://ar-local-pi5/netdata}"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 
 MARKER="# AR-local nginx proxy (install-pi-netdata.sh)"

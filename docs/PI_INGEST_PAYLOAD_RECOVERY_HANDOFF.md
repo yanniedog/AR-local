@@ -38190,3 +38190,85 @@ Retrospective audit entry recording the `2026-11-15` safe-tier cleanup (`OPS-202
 | Deliberately kept | `/var/lib/ar-local-drive-backup/{restore,freeze,recovery-index}-*` (named by a PASS receipt, manifests, resource runs and `recovery-{input,seeded}-*.json`); `.daily-export-stage` (retained exports by design); Nov 14 `/var/tmp` restore-drill and native-SSH inputs; `/var/lib/ar-local-plain-backup-*`; `/var/tmp/{_d.sh,drive-full-*.md,drive-full-FINALIZED.json,drive-backup-canonical-inventory-20261026.md}`; all dated `/srv/ar-local` campaign directories; all unit drop-ins |
 | Post-check | dashboard, nginx (HTTP 200), issue-watchdog and terms-worker timers active; queue empty; production HEAD `3e99a6d4` clean (moved by the concurrent activation, not this operation); only `ar-local-capacity-monitor.service` failed (pre-existing SMTP fault) |
 | Open (owner) | Disposition of the 144 GB restore/freeze trees; retention policy for `.daily-export-stage` (107 GB); `runs/` per-day growth; unit re-anchoring only through the canary-gated deploy path |
+
+## December 8, 06:56 AEDT — issue 1255 archive restore and Pi runtime readback
+
+Previous entry: December 4 retrospective addendum. The Checkpoint 82 source-sealing
+and exact-commit deployment gates and December 4 Drive authority continue to apply.
+Bounded readback of the running Pi and isolated workstation content restore only.
+
+- The published December 7 Drive archive of 336,411,975 bytes matched the sidecar,
+  Drive metadata and independently computed SHA-256
+  `ce5e539d0a9ee57f314278e4512d6a0f221fd9c33de53cdc7922080e734c7cca`.
+  Its embedded inventory agreed with the external manifest. All 54,162 file
+  contents (5,322,905,109 bytes) restored at their original logical paths in
+  a case-sensitive workstation directory and passed independent readback hashing.
+  SQLite integrity_check returned ok on the restored dated export. The receipt
+  is in the private operator evidence directory under issue-1255/restore-receipt.json.
+  This exercise covered the daily raw archive and did not test OS or device recovery.
+- Owner SSH authenticated the Pi over both LAN and MagicDNS. Production HEAD was
+  `fb00e053df77b283826560379798bec4f2b8fb6e`. The restricted account, runtime
+  profile and login helper were absent. The natural daily timer was active with
+  a 01:00 Hobart trigger. The evening timer and installer were absent. The
+  dashboard returned HTTP 404 for /api/catalogue/health via nginx and port 8808.
+- The hosted dashboard URL now uses the validated fully qualified MagicDNS name
+  on its existing port. The previous setting used the retired tailnet address.
+  Pending: hosted SSH pin/endpoint readback, restricted native commissioning
+  and exact approved producer deployment before installing the evening pair.
+  The December 5 canary covered `ba1e616a83900454c57ee9d21914613e1d70b7ef`.
+  No later candidate inherits that result. Original evidence and production
+  data remain with their existing owners.
+
+## December 8, 07:02 AEDT — backfill inventory and peer verification
+
+Follow-up to the 06:56 issue 1255 checkpoint. The retained, SHA-verified backfill
+runner completed its read-only inventory via the documented shared queue
+(job `3c34aea55f934cd18df3f185cec6a848`, exit 0). Its December 6, 7 and 8
+selected observations reported 3,453, 3,580 and 3,549 products respectively.
+All three were partial. The independent release receipt check found a manifest
+and an uploaded core for each of the 41 dates October 29 through December 8.
+The private log and dated-release-receipts.json are under issue-1255 in the
+operator evidence directory. Hosted end-to-end verification remains pending.
+
+On the workstation, Tailscale ping to the current node timed out twice while
+the network-map lookup followed by strict pinned OpenSSH returned the expected
+Pi identity and production SHA. The retired address had no matching network-map
+peer. Restricted access commissioning and the evening service remain pending.
+
+## December 8, 08:00 AEDT — issue 1255 hosted SSH security check
+
+The operator approved the hostname and host-key change conditional on preserving
+Pi security. Strict pinned SSH authenticated the same Pi over the independent
+LAN route and the fully qualified MagicDNS route. The candidate ED25519 pin
+matched the Pi's host public key read via the established LAN trust anchor.
+
+The production host has no ar-local-ci account or installed restricted login
+gateway. The pi account has unrestricted passwordless sudo. On protected main,
+coverage, quality canary and the two backfill workflows share the repository
+endpoint and known-hosts settings. They select PI_SSH_USER with pi as the
+fallback. GitHub cannot return the current username secret for verification.
+The watchdog and deployment use ar-local-ci. The verified host pin authenticates
+the server; it cannot constrain a client's login or commands.
+
+The two shared Actions secrets were left untouched. No hosted backfill was
+dispatched. Resume the restricted CI procedure in docs/CI_PI_ACCESS.md and
+verify that hosted credentials and tailnet policy cannot reach the owner login
+before reconnecting the shared workflows. This check made no changes on the Pi.
+
+## December 08, 08:20 AEDT — isolate hosted Pi credentials
+
+The protected GitHub pi-production environment now has its own generated
+ED25519 client key, client fingerprint, verified MagicDNS endpoint and host pin.
+The private key went directly into that environment. Its public half and
+GitHub metadata receipt are in the private issue-1255 evidence directory.
+The verified server key matched the established LAN trust anchor. No server
+key was installed, no SSH service was reloaded and no Pi workflow was dispatched.
+
+Five separate GitHub environments now allow the main branch only. Their
+watchdog, quality, coverage and two backfill keys are unprovisioned. PR 1259
+binds those jobs to fixed automation accounts and dedicated credentials.
+The restricted login, server authorization file and expected recovery receipt
+directory were absent in the bounded live checks. The verified daily archive is
+separate from the filesystem image and restore/boot evidence required by the
+foundation installer. Continue under docs/CI_PI_ACCESS.md before granting login.
+At this checkpoint the original repository-wide private key still exists.
