@@ -160,6 +160,7 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
         "accounting": payload_accounting(products, rates), "provider_products": dict(by_provider),
         "published_rate_digests": {section: rate_rows_digest([r for r in rates
                                     if r.get("dataset") == section and exclusion_reason(r) is None]) for section in SECTIONS},
+        "source_product_keys_sha256": canonical_digest(sorted(product_counts.keys() - {""})),
         "products": fingerprints, "duplicate_product_keys": {k: n for k, n in product_counts.items() if n > 1},
         "missing_product_keys": product_counts.get("", 0), "duplicate_exact_rate_rows": sum(n - 1 for n in row_hashes.values()),
         "invalid_rate_rows": invalid, "orphan_rate_rows": orphan,
