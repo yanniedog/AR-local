@@ -11,7 +11,7 @@ Exit codes:
 
 Environment (optional):
   AR_PI_SSH_HOST       SSH target (default: ar-local-pi5)
-  AR_PI_BASE_URL       Dashboard smoke URL (default: http://100.78.28.10/ via nginx :80)
+  AR_PI_BASE_URL       Dashboard smoke URL (default: http://ar-local-pi5/ via nginx :80)
   AR_PI_AR_LOCAL_REPO  Pi checkout (default: /srv/ar-local/AR-local)
   AR_PI_SITE_REPO      Pi shell checkout (default: /srv/ar-local/australianrates)
   AR_PI_GITHUB_REMOTE  Remote name on Pi (default: origin)

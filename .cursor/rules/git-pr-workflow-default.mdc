@@ -22,7 +22,7 @@ Every repo change follows: `agent/<slug>` branch → PR to `main` → CI → wai
 6. Thread closure on every substantive thread before merge.
 7. Merge through `npm run pr:merge -- --pr <n> --no-sync` only after exact-head applicable CI, `bot-feedback-gate`, and steps 5–6 pass. Synchronize stale branches separately, then verify the new head.
 8. For product changes, follow the controlled recovery runbook and latest full handoff for separately authorized exact-commit deployment. A merge does not authorize runtime activation.
-9. After authorized deployment, inspect the Pi dashboard and run **`npm run verify:local -- --base-url=http://100.78.28.10/`**. Exit code must be **0**; deployment or recovery blockers leave runtime acceptance pending.
+9. After authorized deployment, inspect the Pi dashboard and run **`npm run verify:local -- --base-url=http://ar-local-pi5/`**. Exit code must be **0**; deployment or recovery blockers leave runtime acceptance pending.
 
 ## Closeout (before claiming done on a topic branch)
 

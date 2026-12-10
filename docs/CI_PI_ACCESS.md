@@ -75,6 +75,35 @@ cannot reach `pi` through either route. Both hosted workflows now hard-code
 treated as evidence of policy cutover. Account installation does not itself
 change a tailnet ACL, revoke a key, update a secret or prove a completed cutover.
 
+## Hosted SSH identities
+
+The deployment job uses the `pi-production` environment, its reviewer gate,
+and its own `PI_SSH_PRIVATE_KEY`, `PI_SSH_HOST` and `PI_SSH_KNOWN_HOSTS`.
+All other hosted Pi jobs use the verified `PI_VERIFIED_SSH_HOST` and
+`PI_VERIFIED_SSH_KNOWN_HOSTS` repository secrets and a job-specific environment
+key. Their environments allow deployments only from the `main` branch.
+Keep client keys and the corresponding `PI_SSH_CLIENT_FINGERPRINT` variable
+in the indicated environment. A missing or mismatched fingerprint stops SSH.
+
+| Environment | Client key secret | Pi login |
+|---|---|---|
+| `pi-production` | `PI_SSH_PRIVATE_KEY` | `ar-local-ci` |
+| `pi-watchdog` | `PI_WATCHDOG_SSH_PRIVATE_KEY` | `ar-local-ci` (status-only credential) |
+| `pi-coverage` | `PI_COVERAGE_SSH_PRIVATE_KEY` | `ar-local-coverage` |
+| `pi-quality` | `PI_QUALITY_SSH_PRIVATE_KEY` | `ar-local-quality` |
+| `pi-day-archive` | `PI_DAY_ARCHIVE_SSH_PRIVATE_KEY` | `ar-local-day-archive` |
+| `pi-payload-backfill` | `PI_PAYLOAD_BACKFILL_SSH_PRIVATE_KEY` | `ar-local-payload-backfill` |
+
+The maintenance workflows send shell commands that the restricted deployment
+gateway cannot accept. Leave their credentials unprovisioned until each
+operation has a reviewed server-side command and permission boundary. For
+watchdog commissioning, enforce the status-only command on the server and
+verify both native SSH and Tailscale SSH. A client username, an environment
+name or an authorized-key option alone does not enforce both login paths.
+Keep the legacy repository private key out of every new environment.
+Retire it separately once its identity, other users and the human recovery
+route have been verified.
+
 ## Offsite recovery prerequisite
 
 The operator must first verify the complete raw archive and filesystem recovery

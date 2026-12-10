@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from ar_local_email_notify import email_configured, send_email
+from ar_local_pi_runtime import PI_PUBLIC_BASE_URL
 from ar_local_ingest_schedule import expected_run_date_for_due, latest_daily_due_utc
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -98,7 +99,7 @@ def build_body(reason: str, run_date: str, details: str) -> str:
         [
             "Pi host: ar-local-pi5",
             "Repo: /srv/ar-local/AR-local",
-            "Dashboard: http://100.78.28.10/",
+            f"Dashboard: {PI_PUBLIC_BASE_URL}",
             "",
             "Manual recovery:",
             "  ssh ar-local-pi5 'cd /srv/ar-local/AR-local && git status --porcelain'",

@@ -200,13 +200,13 @@ LAN:
 sudo systemctl start ar-local-dashboard.service
 sudo bash deploy/pi/install-pi-dashboard-proxy.sh /srv/ar-local/AR-local
 npm run verify:pi
-curl -fsS http://100.78.28.10/api/latest
+curl -fsS http://ar-local-pi5/api/latest
 curl -fsS http://ar.local/api/latest
 ```
 
-**Acceptance smoke** (Tailscale Pi nginx :80): **`http://100.78.28.10/`** — or
-`npm run verify:pi` / `npm run verify:local -- --base-url=http://100.78.28.10/`.
-Direct backend: **`http://100.78.28.10:8808/`**. Local loopback only when running
+**Acceptance smoke** (Tailscale Pi nginx :80): **`http://ar-local-pi5/`** — or
+`npm run verify:pi` / `npm run verify:local -- --base-url=http://ar-local-pi5/`.
+Direct backend: **`http://ar-local-pi5:8808/`**. Local loopback only when running
 **`cdr_dashboard_server.py`** on your dev machine.
 
 The dashboard service serves the newest completed export with:

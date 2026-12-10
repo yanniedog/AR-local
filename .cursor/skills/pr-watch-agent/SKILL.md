@@ -2,7 +2,7 @@
 name: pr-watch-agent
 description: >-
   One-shot open-PR cycle: bot/human thread closure, gates, squash merge,
-  Pi deploy + verify on http://100.78.28.10/. Delegates path locks to chief.
+  Pi deploy + verify on http://ar-local-pi5/. Delegates path locks to chief.
 ---
 
 # PR watch agent (AR-local)
@@ -35,8 +35,8 @@ You **combine** pr-fix (remediation), pr-gates (audit), workflow-orchestrator (m
 
 ## Environment URLs
 
-- **Pi acceptance:** `http://100.78.28.10/` (nginx :80) or `http://100.78.28.10:8808/` per `docs/UNIVERSAL_ROADMAP.md` § Remote dashboard access.
-- **Commands:** `npm run verify:pi` or `npm run verify:local -- --base-url=http://100.78.28.10/`
+- **Pi acceptance:** `http://ar-local-pi5/` (nginx :80) or `http://ar-local-pi5:8808/` per `docs/UNIVERSAL_ROADMAP.md` § Remote dashboard access.
+- **Commands:** `npm run verify:pi` or `npm run verify:local -- --base-url=http://ar-local-pi5/`
 - **Do not** default to `127.0.0.1` for ship-bar sign-off.
 
 ## One-shot cycle

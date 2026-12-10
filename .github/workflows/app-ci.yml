@@ -39,6 +39,8 @@ on:
       - 'requirements-terms.txt'
       - 'tests/**'
       - '.github/workflows/app-ci.yml'
+      - '.github/workflows/pi-*.yml'
+      - 'scripts/configure_pi_workflow_ssh.sh'
   push:
     branches: [main]
     paths:
@@ -76,6 +78,8 @@ on:
       - 'requirements-terms.txt'
       - 'tests/**'
       - '.github/workflows/app-ci.yml'
+      - '.github/workflows/pi-*.yml'
+      - 'scripts/configure_pi_workflow_ssh.sh'
 
 permissions:
   contents: read

@@ -174,7 +174,7 @@ def test_deferred_application_keeps_independent_tailscale_checks(monkeypatch, fa
     monkeypatch.setattr(health, "tailscale_check_applicable", lambda: True)
     monkeypatch.setattr(health, "unit_is_active", lambda _: fault != "unit")
     monkeypatch.setattr(health.subprocess, "run", Mock(return_value=SimpleNamespace(returncode=0)))
-    monkeypatch.setattr(health, "tailnet_ip", lambda: health.PI_TAILSCALE_IP)
+    monkeypatch.setattr(health, "tailnet_ip", lambda: health.PI_TAILSCALE_HOST)
     monkeypatch.setattr(health, "tcp_probe", Mock(return_value=fault != "tcp"))
     monkeypatch.setattr(health, "tailscale_journal_unhealthy", lambda: (fault == "journal", "journal checked"))
     app_probe = Mock(side_effect=AssertionError("paused dashboard is not a tailscale fault"))

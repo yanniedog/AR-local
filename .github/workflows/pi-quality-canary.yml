@@ -6,7 +6,7 @@
 # separate controlled steps. `preflight` and `discover` modes are read-only.
 #
 # Operator decision: no environment approval click. Like pi-deploy-watchdog,
-# the job uses the repository-level Pi/Tailscale secrets. Remaining guards:
+# the job uses a main-only environment with its own Pi key. Remaining guards:
 # manual dispatch only, main-branch definition only, exact current-main
 # target, typed RUN_GUARDED_CANARY plus a reviewed dispositions hash for
 # canary mode, and the helper's own fail-closed gates.
@@ -116,6 +116,7 @@ jobs:
     # Production secrets are only granted to the reviewed default-branch
     # workflow definition, never to a dispatch from another ref.
     if: github.ref == 'refs/heads/main'
+    environment: pi-quality
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.mode == 'canary' && inputs.canary_minutes == '150' && 210 || 150 }}
     steps:
@@ -167,48 +168,43 @@ jobs:
 
       - name: Require Pi and Tailscale credentials
         env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_SSH_PRIVATE_KEY }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_SSH_KNOWN_HOSTS }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_QUALITY_SSH_PRIVATE_KEY }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
         run: |
           set -euo pipefail
-          for v in PI_SSH_PRIVATE_KEY PI_SSH_HOST PI_SSH_KNOWN_HOSTS TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do
+          for v in PI_SSH_CLIENT_FINGERPRINT PI_SSH_PRIVATE_KEY PI_SSH_HOST PI_SSH_KNOWN_HOSTS TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do
             test -n "${!v}" || { echo "::error::$v missing"; exit 1; }
           done
 
       - name: Join Tailscale tailnet
-        uses: tailscale/github-action@v4
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c  # v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
-          ping: ${{ secrets.PI_SSH_HOST }}
           version: latest
+
+      - name: Read SSH policy from the dispatch commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ github.sha }}
+          path: pi-ssh-policy
+          persist-credentials: false
+          sparse-checkout: scripts/configure_pi_workflow_ssh.sh
+          sparse-checkout-cone-mode: false
 
       - name: Configure SSH for Pi
         env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_SSH_PRIVATE_KEY }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_SSH_KNOWN_HOSTS }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-          PI_SSH_USER: ${{ secrets.PI_SSH_USER }}
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$PI_SSH_PRIVATE_KEY" > ~/.ssh/pi_deploy_key
-          printf '%s\n' "$PI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/pi_deploy_key ~/.ssh/known_hosts
-          cat >> ~/.ssh/config <<EOF
-          Host ar-local-pi5
-            HostName ${PI_SSH_HOST}
-            User ${PI_SSH_USER:-pi}
-            IdentityFile ~/.ssh/pi_deploy_key
-            BatchMode yes
-            ConnectTimeout 60
-            ServerAliveInterval 30
-          EOF
-          chmod 600 ~/.ssh/config
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_QUALITY_SSH_PRIVATE_KEY }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash pi-ssh-policy/scripts/configure_pi_workflow_ssh.sh ar-local-quality
 
       - name: Read-only Pi preflight
         env:
@@ -555,7 +551,7 @@ jobs:
         if: inputs.mode == 'operator-deploy'
         env:
           TARGET_COMMIT: ${{ inputs.target_commit }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
           AR_PI_BASE_URL: ${{ vars.AR_PI_BASE_URL }}
         run: |
           set -euo pipefail
@@ -585,7 +581,7 @@ jobs:
           REMOTE
           )" || { echo "::error::no guarded canary PASS recorded on the Pi for $TARGET_COMMIT"; exit 1; }
           echo "canary PASS evidence: $PASSED"
-          BASE_URL="${AR_PI_BASE_URL:-http://100.78.28.10/}"
+          BASE_URL="${AR_PI_BASE_URL:-http://ar-local-pi5/}"
           export AR_PI_SSH_HOST=ar-local-pi5 AR_PI_EXPECTED_COMMIT="$TARGET_COMMIT"
           export AR_PI_BASE_URL="$BASE_URL"
           export AR_PI_BACKUP_GATE_MODE="${{ inputs.backup_gate_mode }}"

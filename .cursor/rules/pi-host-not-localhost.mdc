@@ -13,8 +13,8 @@ Use the **Pi Tailscale dashboard** unless the user explicitly asks for local dev
 
 | Entry | URL |
 |-------|-----|
-| **Primary (nginx :80)** | `http://100.78.28.10/` |
-| Direct backend (:8808) | `http://100.78.28.10:8808/` |
+| **Primary (nginx :80)** | `http://ar-local-pi5/` |
+| Direct backend (:8808) | `http://ar-local-pi5:8808/` |
 
 Canonical details: **`docs/UNIVERSAL_ROADMAP.md`** (Pi dashboard URLs, SSH tunnel `127.0.0.1:18808` only when tunneling is required).
 
@@ -22,10 +22,10 @@ Canonical details: **`docs/UNIVERSAL_ROADMAP.md`** (Pi dashboard URLs, SSH tunne
 
 ```sh
 # Preferred — Pi nginx entry
-npm run verify:local -- --base-url=http://100.78.28.10/
+npm run verify:local -- --base-url=http://ar-local-pi5/
 
 # Or set once per shell / CI
-export AR_PI_BASE_URL=http://100.78.28.10/
+export AR_PI_BASE_URL=http://ar-local-pi5/
 npm run verify:local
 
 # Shorthand script (same URL)
@@ -34,7 +34,7 @@ npm run verify:pi
 
 ## Browser MCP
 
-Point **`user-browser_agent_cursor`** at **`http://100.78.28.10/`** (or `:8808` when testing the backend directly). **Do not** open `http://127.0.0.1:<port>/` unless the user explicitly requests local dev server testing.
+Point **`user-browser_agent_cursor`** at **`http://ar-local-pi5/`** (or `:8808` when testing the backend directly). **Do not** open `http://127.0.0.1:<port>/` unless the user explicitly requests local dev server testing.
 
 ## When 127.0.0.1 is allowed
 

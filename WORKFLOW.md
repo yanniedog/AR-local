@@ -148,9 +148,9 @@ activation or satisfy natural-backup or physical-recovery acceptance.
 For product/Pi changes, complete the authorized deployment of the exact approved
 commit, then perform both mandatory post-merge acceptance steps:
 
-1. Inspect the live Pi dashboard at `http://100.78.28.10/`, including the changed
+1. Inspect the live Pi dashboard at `http://ar-local-pi5/`, including the changed
    behavior and relevant browser errors.
-2. Run `npm run verify:local -- --base-url=http://100.78.28.10/` (equivalently,
+2. Run `npm run verify:local -- --base-url=http://ar-local-pi5/` (equivalently,
    `npm run verify:pi`) against that same Pi deployment.
 
 Record the deployed commit, URL, timestamp and actual results. Passing CI or the
