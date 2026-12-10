@@ -351,19 +351,25 @@ def test_revision_success_requires_every_asset_hash(public):
 
 @pytest.mark.parametrize("corrupt_asset", ["details", "search_index"])
 def test_catalogue_membership_detects_equal_count_substitution_without_rates(tmp_path, corrupt_asset):
-    original = real_product()
-    day, key = original["run_date"], original["product_key"]
-    current = {**audit_rows([original, {**original, "product_key": None}], []), "run_date": day}
+    details = json.loads(gzip.decompress((EVIDENCE / "v1-details.json.gz").read_bytes()))
+    search = json.loads(gzip.decompress((EVIDENCE / "v1-search_index.json.gz").read_bytes()))
+    day = details["run_date"]
+    keys = sorted(details["products"])
+    assert keys and keys == sorted(search["products"]) and details.get("schema_version") == search.get("schema_version")
+    products = [{"product_key": key} for key in keys] + [{"product_key": None}]
+    current = {**audit_rows(products, []), "run_date": day}
     assert current["missing_product_keys"] == 1
     files = {}
-    for asset in ("details", "search_index"):
-        stored_key = key + "-wrong" if asset == corrupt_asset else key
-        encoded = json.dumps({"run_date": day, "products": {stored_key: {}}}).encode()
+    for asset, document in (("details", details), ("search_index", search)):
+        published = copy.deepcopy(document)
+        if asset == corrupt_asset:
+            victim = next(iter(published["products"]))
+            published["products"][victim + "-wrong"] = published["products"].pop(victim)
         path = tmp_path / f"{asset}.json.gz"
-        path.write_bytes(gzip.compress(encoded))
+        path.write_bytes(gzip.compress(json.dumps(published, separators=(",", ":")).encode()))
         files[asset] = {"name": path.name}
     receipts, issues = _catalogue_membership(tmp_path, {"files": files}, current)
-    assert {row["products"] for row in receipts.values()} == {1}
+    assert {row["products"] for row in receipts.values()} == {len(keys)}
     assert [(row["asset"], row["code"]) for row in issues] == [
         (corrupt_asset, "PUBLIC_PRODUCT_MEMBERSHIP_MISMATCH"),
     ]
