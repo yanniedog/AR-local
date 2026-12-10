@@ -202,7 +202,9 @@ def dashboard_tiers(raw):
     script = """
 const fs=require('node:fs'), vm=require('node:vm');
 const raw=JSON.parse(fs.readFileSync(0,'utf8')); const window={};
-vm.runInNewContext(fs.readFileSync('dashboard/cdr-ribbon-map.js','utf8'),{window});
+const sandbox={window, globalThis: window};
+vm.runInNewContext(fs.readFileSync('dashboard/cdr-td-payment.js','utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync('dashboard/cdr-ribbon-map.js','utf8'), sandbox);
 const rows=raw.lendingRates.map(item=>({provider:raw.brand,product_name:raw.name,
   details_json:JSON.stringify({...item,productLvrConstraints:raw.constraints})}));
 process.stdout.write(JSON.stringify(window.LocalCdrRibbonMap.toRibbonProducts(rows,'Mortgage').map(x=>x.row.lvr_tier)));
