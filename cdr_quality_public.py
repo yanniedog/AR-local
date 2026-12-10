@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import gzip
-import io
 import json
 import tempfile
 from pathlib import Path
@@ -12,7 +11,38 @@ from app_payload_revisions_github import GitHubRevisionStore, download_manifest_
 from app_payload_revisions_state import decode_document, digest, validate_index, validate_manifest
 from cdr_product_evidence_acceptance import verified_inventory, receipt
 from app_payload_publication_assets import has_evidence
-from cdr_quality_accounting import SECTIONS, rate_rows_digest, reconcile_public_core
+from cdr_quality_accounting import SECTIONS, canonical_digest, rate_rows_digest, reconcile_public_core
+
+
+def _read_public_document(path: Path, asset: str, run_date: str) -> dict:
+    limit = 128 * 1024 * 1024
+    with gzip.open(path, "rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"decoded {asset} exceeds audit budget")
+    document = json.loads(raw)
+    if not isinstance(document, dict) or document.get("run_date") != run_date:
+        raise ValueError(f"public {asset} document does not match selected date")
+    return document
+
+
+def _catalogue_membership(root, manifest, current):
+    receipts, issues = {}, []
+    for asset in ("details", "search_index"):
+        if asset == "search_index" and asset not in manifest["files"]:
+            continue  # Historical editions can omit the search index.
+        entry = manifest["files"][asset]
+        products = _read_public_document(root / entry["name"], asset, current["run_date"]).get("products")
+        if not isinstance(products, dict):
+            raise ValueError(f"public {asset} has no product map")
+        observed = canonical_digest(sorted(products))
+        receipts[asset] = {"products": len(products), "product_keys_sha256": observed}
+        if observed != current["source_product_keys_sha256"]:
+            issues.append({"code": "PUBLIC_PRODUCT_MEMBERSHIP_MISMATCH", "asset": asset,
+                           "source_products": current["accounting"]["source_products"],
+                           **receipts[asset]})
+        del products
+    return receipts, issues
 
 
 def audit_public(current: dict, *, repo: str = DEFAULT_REPO, store=None) -> dict:
@@ -47,13 +77,9 @@ def audit_public(current: dict, *, repo: str = DEFAULT_REPO, store=None) -> dict
                 raise ValueError('complete optional public audit lacks stable encrypted selected roots')
         if manifest.get("enc"):
             raise ValueError("encrypted public data requires the shipping app audit; no plaintext fallback")
-        core_raw = (root / manifest["files"]["core"]["name"]).read_bytes()
-        with gzip.GzipFile(fileobj=io.BytesIO(core_raw)) as stream:
-            body = stream.read(128 * 1024 * 1024 + 1)
-        if len(body) > 128 * 1024 * 1024:
-            raise ValueError("decoded core exceeds audit budget")
-        core = json.loads(body)
-    issues = reconcile_public_core(core, current["accounting"])
+        receipts, issues = _catalogue_membership(root, manifest, current)
+        core = _read_public_document(root / manifest["files"]["core"]["name"], "core", current["run_date"])
+    issues.extend(reconcile_public_core(core, current["accounting"]))
     for section in SECTIONS:
         rows = ((core.get("sections") or {}).get(section) or {}).get("rates") or []
         if rate_rows_digest(rows) != current["published_rate_digests"][section]:
@@ -67,6 +93,7 @@ def audit_public(current: dict, *, repo: str = DEFAULT_REPO, store=None) -> dict
             issues.append({"code": "PUBLIC_OBSERVATION_IDENTITY_MISMATCH"})
     return {"status": "FAIL" if issues else "PASS", "run_date": manifest["run_date"],
             "manifest_sha256": digest(raw), "index_sha256": digest(index_raw), "revision": head,
+            "source_product_keys_sha256": current["source_product_keys_sha256"], "catalogue_membership": receipts,
             "assets_verified": {key: {"sha256": row["sha256"], "bytes": row["bytes"]} for key, row in assets.items()},
             **({'optional_product_evidence': receipt(manifest,digest(raw),assets,scope='public_selected',
                  selected_head_verified=True,public_transport_verified=True)} if optional is not None else {}),

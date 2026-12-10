@@ -15,7 +15,7 @@ from cdr_product_classification import infer_cdr_dataset
 from cdr_quality_accounting import audit_rows, payload_accounting, rate_rows_digest
 from cdr_quality_history import history_context
 from cdr_quality_logs import audit_logs
-from cdr_quality_public import audit_public
+from cdr_quality_public import _catalogue_membership, audit_public
 from cdr_quality_sources import AuditIndex, contained, inventory, read_database
 from pi_daily_sync import _same_payload_revision, parse_args
 
@@ -317,11 +317,14 @@ def test_public_audit_detects_real_out_of_section_rows(public, tmp_path, optiona
             key = next(k for k, v in manifest["files"].items() if v["url"] == url)
             return (EVIDENCE / f"v1-{key}.json.gz").read_bytes()
 
-    current = audit_rows([], source_rows(core))
+    details = json.loads(gzip.decompress((EVIDENCE / "v1-details.json.gz").read_bytes()))
+    current = audit_rows([{"product_key": key} for key in details["products"]], source_rows(core))
     current.update(run_date=core["run_date"], contract_digest=None)
     report = audit_public(current, store=Store())
     assert report["status"] == "FAIL"
     assert {i["section"] for i in report["issues"]} == {"Mortgage", "TD"}
+    assert set(report["catalogue_membership"]) == {"details", "search_index"}
+    assert all(row["products"] == len(details["products"]) for row in report["catalogue_membership"].values())
     assert len(report["assets_verified"]) == (8 if optional else 7)
     if optional:
         expected = manifest["bank_rate_history_catalogue"]["file"]
@@ -344,3 +347,29 @@ def test_revision_success_requires_every_asset_hash(public):
     changed["files"]["bank_history"]["sha256"] = "0" * 64
     assert _same_payload_revision(manifest, manifest)
     assert not _same_payload_revision(manifest, changed)
+
+
+@pytest.mark.parametrize("corrupt_asset", ["details", "search_index"])
+def test_catalogue_membership_detects_equal_count_substitution_without_rates(tmp_path, corrupt_asset):
+    details = json.loads(gzip.decompress((EVIDENCE / "v1-details.json.gz").read_bytes()))
+    search = json.loads(gzip.decompress((EVIDENCE / "v1-search_index.json.gz").read_bytes()))
+    day = details["run_date"]
+    keys = sorted(details["products"])
+    assert keys and keys == sorted(search["products"]) and details.get("schema_version") == search.get("schema_version")
+    products = [{"product_key": key} for key in keys] + [{"product_key": None}]
+    current = {**audit_rows(products, []), "run_date": day}
+    assert current["missing_product_keys"] == 1
+    files = {}
+    for asset, document in (("details", details), ("search_index", search)):
+        published = copy.deepcopy(document)
+        if asset == corrupt_asset:
+            victim = next(iter(published["products"]))
+            published["products"][victim + "-wrong"] = published["products"].pop(victim)
+        path = tmp_path / f"{asset}.json.gz"
+        path.write_bytes(gzip.compress(json.dumps(published, separators=(",", ":")).encode()))
+        files[asset] = {"name": path.name}
+    receipts, issues = _catalogue_membership(tmp_path, {"files": files}, current)
+    assert {row["products"] for row in receipts.values()} == {len(keys)}
+    assert [(row["asset"], row["code"]) for row in issues] == [
+        (corrupt_asset, "PUBLIC_PRODUCT_MEMBERSHIP_MISMATCH"),
+    ]
