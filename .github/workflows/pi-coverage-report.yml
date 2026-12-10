@@ -21,6 +21,7 @@ concurrency:
 jobs:
   report:
     if: github.ref == 'refs/heads/main'
+    environment: pi-coverage
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,37 +29,27 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Require coverage SSH identity
+        env:
+          CONFIGURED: ${{ secrets.PI_COVERAGE_SSH_PRIVATE_KEY != '' && vars.PI_SSH_CLIENT_FINGERPRINT != '' && secrets.PI_VERIFIED_SSH_HOST != '' && secrets.PI_VERIFIED_SSH_KNOWN_HOSTS != '' }}
+        run: test "$CONFIGURED" = true
+
       - name: Join Tailscale tailnet
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c  # v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
-          ping: ${{ secrets.PI_SSH_HOST }}
           version: latest
 
       - name: Configure SSH for Pi
         env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_SSH_PRIVATE_KEY }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_SSH_KNOWN_HOSTS }}
-          PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-          PI_SSH_USER: ${{ secrets.PI_SSH_USER }}
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$PI_SSH_PRIVATE_KEY" > ~/.ssh/pi_deploy_key
-          printf '%s\n' "$PI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/pi_deploy_key ~/.ssh/known_hosts
-          cat >> ~/.ssh/config <<EOF
-          Host ar-local-pi5
-            HostName ${PI_SSH_HOST}
-            User ${PI_SSH_USER:-pi}
-            IdentityFile ~/.ssh/pi_deploy_key
-            BatchMode yes
-            ConnectTimeout 60
-            ServerAliveInterval 30
-          EOF
-          chmod 600 ~/.ssh/config
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_COVERAGE_SSH_PRIVATE_KEY }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash scripts/configure_pi_workflow_ssh.sh ar-local-coverage
 
       - name: Host state
         run: |

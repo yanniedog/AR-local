@@ -81,3 +81,4 @@ deploy/windows/ingest-observer-context.patch -text
 tests/fixtures/cdr-official-single-page-2026-11-04/*.json -text whitespace=cr-at-eol
 tests/fixtures/cdr-bom-page100-2026-11-04/*.json -text whitespace=cr-at-eol
 scripts/pi_*.sh text eol=lf
+scripts/configure_pi_workflow_ssh.sh text eol=lf
