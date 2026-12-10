@@ -1,0 +1,127 @@
+{
+  "Arab Bank Australia Limited": {
+    "url": "https://public.cdr.arabbank.com.au/cds-au/v1/banking/products/TDBUS",
+    "sourceSha256": "6f9c372150d535bbca83c811bf5c2cb3149413369b4bf64320df5df4e6c2f404",
+    "index": 3,
+    "rate": {
+      "depositRateType": "FIXED",
+      "rate": "0.033",
+      "additionalInfo": null,
+      "additionalInfoUri": "https://www.arabbank.com.au/business/accounts/fixed-term-deposit",
+      "additionalValue": "P48M",
+      "applicationFrequency": "P12M",
+      "calculationFrequency": "P1D",
+      "tiers": [
+        {
+          "name": "TERM",
+          "unitOfMeasure": "MONTH",
+          "minimumValue": "36",
+          "maximumValue": "48",
+          "rateApplicationMethod": "WHOLE_BALANCE",
+          "applicabilityConditions": []
+        },
+        {
+          "name": "AMOUNT",
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "100000.00",
+          "maximumValue": "499999.00",
+          "rateApplicationMethod": "WHOLE_BALANCE",
+          "applicabilityConditions": []
+        }
+      ],
+      "applicationType": "MATURITY",
+      "applicabilityConditions": []
+    }
+  },
+  "Australian Mutual Bank LTD": {
+    "url": "https://ob.tmbl.com.au/ambank/cds-au/v1/banking/products/7c6006aa-1e84-11f1-8b9b-325096b39f47",
+    "sourceSha256": "6a0bf216f92696907113d9c2063b6b69078eeed191904a4a49e2a8ba7c9f1ec6",
+    "index": 0,
+    "rate": {
+      "depositRateType": "FIXED",
+      "rate": "0.0505",
+      "calculationFrequency": "P1D",
+      "applicationType": "PERIODIC",
+      "applicationFrequency": "P119D",
+      "tiers": [
+        {
+          "name": "Term Deposit for Customers_Tier_1",
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "1000.00",
+          "maximumValue": "4999.99",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        },
+        {
+          "name": "Term Deposit for Customers_Tier_1",
+          "unitOfMeasure": "DAY",
+          "minimumValue": "90",
+          "maximumValue": "119",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ],
+      "additionalValue": "P119D"
+    }
+  },
+  "Auswide Bank Ltd": {
+    "url": "https://api.auswidebank.com.au/openbanking/cds-au/v1/banking/products/d25ba6e3-fbda-4c0a-8a10-c81241b8e013",
+    "sourceSha256": "c235334db907d569e4e8db33680f9aea0ee34ae6a8005049e375788d9d688472",
+    "index": 0,
+    "rate": {
+      "depositRateType": "FIXED",
+      "rate": "0.038",
+      "calculationFrequency": "P1D",
+      "applicationType": "PERIODIC",
+      "applicationFrequency": "P12M",
+      "tiers": [
+        {
+          "name": "12 MONTHLY INT TERM DEP_Tier_1",
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "500.00",
+          "maximumValue": "4999.00",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        },
+        {
+          "name": "12 MONTHLY INT TERM DEP_Tier_1",
+          "unitOfMeasure": "DAY",
+          "minimumValue": "518",
+          "maximumValue": "549",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ],
+      "additionalValue": "P549D",
+      "additionalInfo": "A term deposit that pays interest annually",
+      "additionalInfoUri": "https://auswidebank.com.au/help/resources/interest-rates/"
+    }
+  },
+  "Unity Bank": {
+    "url": "https://ibank.unity.bank/OpenBanking/cds-au/v1/banking/products/I30_ALL_TERMS",
+    "sourceSha256": "da259fa34a6aca6cbfa3dcfb4ef6fc9a8b0bc6edf391bef0fffe9c250900b35b",
+    "index": 2,
+    "rate": {
+      "depositRateType": "FIXED",
+      "rate": "0.032",
+      "calculationFrequency": "P1D",
+      "applicationType": "PERIODIC",
+      "applicationFrequency": "P01M",
+      "tiers": [
+        {
+          "name": "Term Deposit_Tier",
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "1000.00",
+          "maximumValue": "9999999.00",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        },
+        {
+          "name": "Term Deposit_Tier",
+          "unitOfMeasure": "MONTH",
+          "minimumValue": "2",
+          "maximumValue": "2",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ],
+      "additionalValue": "P2M",
+      "additionalInfo": "These rates only apply to retail deposits and are offered if the member nominates for interest to be paid monthly.",
+      "additionalInfoUri": "https://www.unity.bank/help/rates-fees/"
+    }
+  }
+}

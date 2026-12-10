@@ -151,7 +151,7 @@ def test_reviewed_twelve_month_monthly_override_matches_browser():
 
 
 def test_frequency_map_is_pinned_to_browser_mirror():
-    source = (FIXTURES.parents[2] / "dashboard" / "cdr-ribbon-map.js").read_text()
+    source = (FIXTURES.parents[2] / "dashboard" / "cdr-td-payment.js").read_text()
     for frequency, cadence in PAYMENT_FREQUENCY_CADENCES.items():
         assert f"{frequency}: '{cadence}'" in source
 
@@ -381,3 +381,63 @@ def test_dashboard_legacy_amb_rows_use_only_the_matching_dates_retained_disclosu
             assert dashboard_row_payments(rows) == expected
             restore_legacy_td_payments(con, "unavailable", rows)
             assert set(dashboard_row_payments(rows)) == {"unknown"}
+
+def test_december_8_published_tiers_and_dashboard_match():
+    fixture = json.loads((FIXTURES.parent / "td-payment-20261208.json").read_bytes())
+    expected = {"Australian Mutual Bank LTD": "at_maturity", "Arab Bank Australia Limited": "unknown",
+                "Auswide Bank Ltd": "annually", "Unity Bank": "monthly"}
+    rates = [fixture[bank]["rate"] for bank in expected]
+    assert [ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"]
+            for rate in rates] == list(expected.values())
+    assert dashboard_payments({}, rates) == list(expected.values())
+
+    # A display-month approximation cannot establish an exact payment date.
+    rate = dict(rates[0], applicationFrequency="P118D")
+    assert ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"] == "unknown"
+    assert dashboard_payments({}, [rate]) == ["unknown"]
+
+
+def test_compound_term_and_interval_compare_in_calendar_months():
+    terms = [{"applicationType": kind, "applicationFrequency": interval, "additionalValue": term}
+             for kind, interval, term in [
+                 ("MATURITY", "P1Y", "P1Y6M"),
+                 ("PERIODIC", "P1Y6M", "P18M"),
+                 ("PERIODIC", "P18M", "P1Y6M"),
+                 ("PERIODIC", "P1Y12M", "P24M")]]
+    expected = ["unknown", "at_maturity", "at_maturity", "unknown"]
+    assert [ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"]
+            for rate in terms] == expected
+    assert dashboard_payments({}, terms) == expected
+
+
+def test_sourcery_cadence_edge_cases_match_dashboard():
+    from cdr_term_deposit_normalize import normalize_interest_payment as normalize
+
+    # Caller-resolved term used when additionalValue is absent.
+    assert normalize({"applicationType": "MATURITY", "applicationFrequency": "P5M"}, 12) == "unknown"
+    assert normalize({"applicationType": "PERIODIC", "applicationFrequency": "P18M"}, 18) == "at_maturity"
+    # Valid but incomparable day/month interval on a maturity-typed rate.
+    day_vs_month = {"applicationType": "MATURITY", "applicationFrequency": "P150D", "additionalValue": "P12M"}
+    assert normalize(day_vs_month, 12) == "unknown"
+    # Named at-maturity disclosure rejected when the interval is shorter.
+    shorter = {
+        "applicationType": "PERIODIC", "applicationFrequency": "P5M", "additionalValue": "P12M",
+        "additionalInfo": "Interest paid at maturity",
+    }
+    assert normalize(shorter, 12) == "unknown"
+    # Explicit annual / monthly disclosures tolerate irregular whitespace.
+    annual = {
+        "applicationType": "PERIODIC", "applicationFrequency": "P1Y",
+        "additionalInfo": "A term deposit that\npays interest   annually",
+    }
+    monthly = {
+        "applicationType": "PERIODIC", "applicationFrequency": "P1M",
+        "additionalInfo": "These rates only apply to retail deposits and are offered if the member\nnominates for interest to be paid monthly.",
+    }
+    assert normalize(annual, None) == "annually"
+    assert normalize(monthly, None) == "monthly"
+
+    rows = [day_vs_month, shorter, annual, monthly]
+    assert [ribbon_columns_for_bank_rate_row("TD", "deposit", {}, rate)["interest_payment"]
+            for rate in rows] == ["unknown", "unknown", "annually", "monthly"]
+    assert dashboard_payments({}, rows) == ["unknown", "unknown", "annually", "monthly"]

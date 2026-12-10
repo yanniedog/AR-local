@@ -131,11 +131,58 @@ def _product_payment_disclosure(description, app_type, cadence, term_months, rat
     return None
 
 
+def _iso_duration_parts(value: Any) -> Optional[tuple[str, int]]:
+    """Parse a single ISO period into a unit bucket and count."""
+    text = str(value or "").strip().upper()
+    compound = _YEARS_AND_MONTHS.fullmatch(text)
+    if compound:
+        months = parse_term_months(text)
+        return ("month", int(months)) if months is not None else None
+    match = re.fullmatch(r"P(\d{1,4})([DMWY])", text)
+    if not match or int(match[1]) == 0:
+        return None
+    unit = match[2]
+    return ("day" if unit in "DW" else "month", int(match[1]) * {"W": 7, "Y": 12}.get(unit, 1))
+
+
+def _duration_order(interval: str, term: Any) -> Optional[int]:
+    """Compare ISO periods without converting calendar months to days."""
+    a, b = _iso_duration_parts(interval), _iso_duration_parts(term)
+    return a[1] - b[1] if a and b and a[0] == b[0] else None
+
+
+def _resolved_term_ref(item: Mapping[str, Any], term_months: Optional[float]) -> Any:
+    """Prefer structured additionalValue; else a whole-month caller-resolved term."""
+    raw = item.get("additionalValue")
+    if _iso_duration_parts(raw):
+        return raw
+    if (term_months is not None and math.isfinite(term_months)
+            and float(term_months) == int(term_months) and 0 < term_months <= 1200):
+        return f"P{int(term_months)}M"
+    return raw
+
+
+def _maturity_from_interval(frequency: str, term_ref: Any) -> str:
+    """Accept maturity only when the interval is comparable and not shorter."""
+    order = _duration_order(frequency, term_ref)
+    if order is not None:
+        return "unknown" if order < 0 else "at_maturity"
+    # Valid but incomparable units (for example days versus months) cannot establish maturity.
+    if _iso_duration_parts(frequency) and _iso_duration_parts(term_ref):
+        return "unknown"
+    return "at_maturity"
+
+
+def _collapse_ws(value: str) -> str:
+    return " ".join(value.lower().split())
+
+
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float], *,
                                product_description: str = "") -> str:
     app_type = _lower(item.get("applicationType"))
-    frequency = str(item.get("applicationFrequency") or "").strip().upper()
+    frequency = re.sub(r"^P0+(?=[1-9]\d*[DMWY]$)", "P", str(item.get("applicationFrequency") or "").strip().upper())
     cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
+    term_ref = _resolved_term_ref(item, term_months)
     text = [item.get("additionalInfo")]
     tiers = item.get("tiers")
     if isinstance(tiers, list):
@@ -150,10 +197,10 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
         if confirmed:
             explicit.add(confirmed)
             continue
-        lowered = _lower(value)
-        exact = _EXACT_PAYMENT_DISCLOSURES.get(lowered)
+        collapsed = _collapse_ws(value)
+        exact = _EXACT_PAYMENT_DISCLOSURES.get(collapsed)
         match = _PAYMENT_STATEMENT.fullmatch(_payment_text(value, item.get("additionalValue")))
-        if (lowered in {"interest paid monthly", "12 months, interest paid monthly"}
+        if (collapsed in {"interest paid monthly", "12 months, interest paid monthly"}
                 and frequency == "P6M" and term_months == 12
                 and app_type in {"maturity", "periodic"}):
             explicit.add("monthly")
@@ -162,7 +209,7 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             explicit.add(exact)
         elif match:
             explicit.add(_PAYMENT_LABELS[match[1]])
-        elif _PAYMENT_PROSE.search(lowered):
+        elif _PAYMENT_PROSE.search(collapsed):
             unreviewed_payment_prose = True
     disclosure = _product_payment_disclosure(product_description, app_type, cadence, term_months, item.get("additionalValue"))
     if disclosure:
@@ -177,12 +224,18 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
     if app_type in {"maturity", "at_maturity"}:
         if named and named != "at_maturity":
             return named if named == cadence else "unknown"
-        return "at_maturity"
+        return _maturity_from_interval(frequency, term_ref)
     if named:
         if app_type == "periodic" and cadence and named != cadence:
             if named != "at_maturity" or not term_months or parse_term_months(frequency) != term_months:
                 return "unknown"
+        if app_type == "periodic" and named == "at_maturity":
+            order = _duration_order(frequency, term_ref)
+            if order is not None and order < 0:
+                return "unknown"
         return named
+    if app_type == "periodic" and not cadence and _duration_order(frequency, term_ref) == 0:
+        return "at_maturity"
     return cadence or "unknown"
 
 
@@ -207,7 +260,13 @@ _CONFIRMED_PAYMENTS = {
 
 def _confirmed_payment(value: str, item: Mapping[str, Any], app_type: str, frequency: str) -> Optional[str]:
     """Recognise complete disclosures only when the structured payment fields corroborate them."""
-    text = " ".join(value.lower().split())
+    text = _collapse_ws(value)
+    explicit_periodic = {
+        "a term deposit that pays interest annually": "annually",
+        "these rates only apply to retail deposits and are offered if the member nominates for interest to be paid monthly.": "monthly",
+    }.get(text)
+    if explicit_periodic and app_type == "periodic" and PAYMENT_FREQUENCY_CADENCES.get(frequency) == explicit_periodic:
+        return explicit_periodic
     term = re.fullmatch(r"P([1-9]\d{0,3})([MY])", str(item.get("additionalValue") or "").upper())
     if not term:
         return None
