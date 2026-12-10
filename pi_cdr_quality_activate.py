@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ar_local_pi_runtime import PI_MAGICDNS_HOST
+from ar_local_pi_runtime import PI_PUBLIC_BASE_URL
 from ar_local_operation_lock import production_lock
 from ar_local_backup_policy import atomic_create_json
 from pi_cdr_quality_activate_evidence import (
@@ -500,7 +500,7 @@ def smoke(source: Path, *, operation: Path, phase: str, commit: str, files: dict
         verify_source()
 
     verifier = source / "verify_local.py"
-    dashboard_url = f"http://{PI_MAGICDNS_HOST}/"
+    dashboard_url = PI_PUBLIC_BASE_URL
 
     def readiness(output):
         capture_readiness(output, lambda: wait_for_http_smoke(

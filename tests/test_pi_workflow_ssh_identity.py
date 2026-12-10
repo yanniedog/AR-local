@@ -61,6 +61,10 @@ for setting in 'user ar-local-ci' 'hostname pi.invalid' 'identitiesonly yes' 'id
     grep -Fxqi "$setting" config
 done
 test "$(grep -c '^identityfile ' config)" = 1
+known_hosts_file=$(awk 'BEGIN{IGNORECASE=1} /^userknownhostsfile /{print $2; exit}' config)
+test -n "$known_hosts_file"
+test "$known_hosts_file" != /dev/null
+grep -Fx "$PI_SSH_KNOWN_HOSTS" "$known_hosts_file"
 test "$(wc -l < "$GITHUB_PATH")" = 1
 if bash "$repo_script" pi; then exit 1; fi
 if PI_SSH_CLIENT_FINGERPRINT=incorrect bash "$repo_script" ar-local-ci; then exit 1; fi
@@ -68,13 +72,30 @@ if PI_SSH_PRIVATE_KEY= bash "$repo_script" ar-local-ci; then exit 1; fi
 if PI_SSH_KNOWN_HOSTS="other.invalid $(cut -d' ' -f1,2 host.pub)" bash "$repo_script" ar-local-ci; then exit 1; fi
 test "$(wc -l < "$GITHUB_PATH")" = 1
 mkdir tools
-printf '#!/bin/sh\necho 100.64.0.12\n' > tools/tailscale
+cat > tools/tailscale <<'STUB'
+#!/bin/sh
+if [ "$#" -ne 2 ] || [ "$1" != status ] || [ "$2" != --json ]; then
+  echo "unexpected tailscale args: $*" >&2
+  exit 1
+fi
+cat <<'EOF'
+{"Self":{"DNSName":"runner.example.ts.net.","HostName":"runner","TailscaleIPs":["100.64.0.1"]},
+ "Peer":{"node":{"DNSName":"pi.invalid.example.ts.net.","HostName":"pi5","TailscaleIPs":["100.64.0.12","fd7a:115c::12"]}}}
+EOF
+STUB
 chmod +x tools/tailscale
 PATH="$PWD/tools:$PATH" RUNNER_ENVIRONMENT=github-hosted bash "$repo_script" ar-local-coverage
 "$(tail -1 "$GITHUB_PATH")/ssh" -G ar-local-pi5 > hosted
 grep -Fxi 'hostname 100.64.0.12' hosted
 grep -Fxi 'hostkeyalias pi.invalid' hosted
 grep -Fxi 'user ar-local-coverage' hosted
+hosted_known=$(awk 'BEGIN{IGNORECASE=1} /^userknownhostsfile /{print $2; exit}' hosted)
+test -n "$hosted_known"
+grep -Fx "$PI_SSH_KNOWN_HOSTS" "$hosted_known"
+if PI_SSH_HOST=other.invalid \
+    PI_SSH_KNOWN_HOSTS="other.invalid $(cut -d' ' -f1,2 host.pub)" \
+    PATH="$PWD/tools:$PATH" RUNNER_ENVIRONMENT=github-hosted \
+    bash "$repo_script" ar-local-coverage; then exit 1; fi
 """
     subprocess.run([str(bash), "-c", script], cwd=ROOT, check=True,
                    env={**os.environ, "TEST_DIR": tmp_path.as_posix()})

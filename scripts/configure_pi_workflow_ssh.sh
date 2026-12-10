@@ -25,7 +25,36 @@ read -r pin_host pin_type pin_blob extra <<< "$pin"
 peer=$PI_SSH_HOST
 case "${RUNNER_ENVIRONMENT:?missing runner environment}" in
   github-hosted)
-    peer=$(tailscale ip -1 "$PI_SSH_HOST")
+    # `tailscale ip` only reports this runner; resolve the Pi from the network map.
+    peer=$(tailscale status --json | python3 -c '
+import ipaddress, json, sys
+want = sys.argv[1].lower().rstrip(".")
+data = json.load(sys.stdin)
+peers = list((data.get("Peer") or {}).values())
+self = data.get("Self")
+if self:
+    peers = [self, *peers]
+for node in peers:
+    dns = (node.get("DNSName") or "").lower().rstrip(".")
+    names = {
+        (node.get("HostName") or "").lower(),
+        dns,
+        dns.split(".", 1)[0] if dns else "",
+    }
+    matched = want in names or any(
+        name == want or name.startswith(want + ".") for name in names if name
+    ) or dns == want or dns.startswith(want + ".")
+    if not matched:
+        continue
+    for candidate in node.get("TailscaleIPs") or []:
+        try:
+            if isinstance(ipaddress.ip_address(candidate), ipaddress.IPv4Address):
+                print(candidate)
+                raise SystemExit(0)
+        except ValueError:
+            pass
+raise SystemExit(f"no IPv4 Tailscale address for peer {want!r}")
+' "$PI_SSH_HOST")
     python3 -c 'import ipaddress, sys; ipaddress.IPv4Address(sys.argv[1])' "$peer"
     ;;
   self-hosted) ;;
