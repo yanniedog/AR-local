@@ -135,3 +135,18 @@ def test_stale_run_fence_is_skipped(monkeypatch):
     skipped = deploy_inc.reconcile(stub, stale)
     assert skipped["status"] == "STALE_SKIPPED"
     assert stub.issues[0]["state"] == "closed"
+
+
+def test_missing_configuration_cannot_claim_runtime_drift_or_close_incident():
+    # Run 48934121714 failed at SSH configuration. No verifier ran.
+    for stage, title in deploy_inc.INCOMPLETE_STAGES.items():
+        for code in (1, 0):
+            report = deploy_inc.classify(code, stage)
+            assert report["active"]
+            assert report["title"].endswith(title)
+            body = deploy_inc.issue_body({
+                **report, "stage": stage, "exit_code": code,
+                "run_id": 48934121714, "run_attempt": 1, "run_started_at": 1797051842,
+            })
+            assert "Verify exit: unavailable" in body
+            assert "returned a non-zero exit" not in body

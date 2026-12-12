@@ -23,7 +23,7 @@ const directory = mkdtempSync(path.join(tmpdir(), 'ar-watchdog-guard-'));
 try {
   const summary = path.join(directory, 'summary.md');
   const run = (name, values = {}) => spawnSync(bash, ['--noprofile', '--norc', '-c', stepBody(name)], {
-    encoding: 'utf8', timeout: 10_000,
+    cwd: directory, encoding: 'utf8', timeout: 10_000,
     env: { ...process.env, GITHUB_STEP_SUMMARY: summary.replaceAll('\\', '/'), ...values },
   });
   for (const name of ['Fail verification (Pi SSH not configured)',
@@ -37,6 +37,22 @@ try {
     assert.equal(run('Fail on drift or unhealthy runtime', { VERIFY_EXIT: exit }).status, 1);
   }
   assert.equal(run('Fail on drift or unhealthy runtime', { VERIFY_EXIT: '0' }).status, 0);
+  const output = path.join(directory, 'result').replaceAll('\\', '/');
+  for (const [values, stage, code] of [
+    [{ SSH_MISSING: 'failure', SSH_CONFIGURED: 'false' }, 'ssh_config', '1'],
+    [{ SSH_MISSING: 'failure', SSH_CONFIGURED: 'false', TS_CONFIGURED: 'false' }, 'ssh_and_tailscale_config', '1'],
+    [{ TS_MISSING: 'failure', TS_CONFIGURED: 'false' }, 'tailscale_config', '1'],
+    [{ VERIFY_EXIT: '0' }, 'incomplete', '1'],
+    [{ VERIFY_EXIT: '0', OUTCOME_EXIT: '0' }, 'verify', '0'],
+    [{ VERIFY_EXIT: '3', OUTCOME_EXIT: '3' }, 'verify', '3'],
+  ]) {
+    const result = run('Record watchdog exit for incident reconcile', {
+      GITHUB_OUTPUT: output, NEEDS_TS: 'true', SSH_CONFIGURED: 'true', TS_CONFIGURED: 'true',
+      VERIFY_EXIT: '', OUTCOME_EXIT: '', SSH_MISSING: 'skipped', TS_MISSING: 'skipped', ...values,
+    });
+    assert.equal(result.status, 0, result.error?.message || result.stderr);
+    assert.ok(readFileSync(output, 'utf8').endsWith(`stage=${stage}\nexit=${code}\n`));
+  }
   assert.match(workflow, /scripts\/pi_deploy_cloud_incident\.py/);
   assert.match(workflow, /reconcile-incident:/);
   assert.match(workflow, /issues:\s*write/);

@@ -29,6 +29,7 @@ jobs:
       contents: read
     outputs:
       exit_code: ${{ steps.result.outputs.exit }}
+      stage: ${{ steps.result.outputs.stage }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -168,15 +169,25 @@ jobs:
           OUTCOME_EXIT: ${{ steps.outcome.outputs.exit }}
           SSH_MISSING: ${{ steps.ssh_missing.outcome }}
           TS_MISSING: ${{ steps.ts_missing.outcome }}
+          SSH_CONFIGURED: ${{ steps.secrets.outputs.configured }}
+          TS_CONFIGURED: ${{ steps.tailscale.outputs.configured }}
+          NEEDS_TS: ${{ steps.runner_env.outputs.requires_tailscale }}
         run: |
           set -euo pipefail
-          code="${OUTCOME_EXIT:-${VERIFY_EXIT:-}}"
-          if [ "${SSH_MISSING}" = "failure" ] || [ "${TS_MISSING}" = "failure" ]; then
-            code=1
+          code=1
+          stage=incomplete
+          if [ "$SSH_MISSING" = failure ] && [ "$SSH_CONFIGURED" = false ]; then
+            stage=ssh_config
+            if [ "$NEEDS_TS" = true ] && [ "$TS_CONFIGURED" = false ]; then
+              stage=ssh_and_tailscale_config
+            fi
+          elif [ "$TS_MISSING" = failure ] && [ "$TS_CONFIGURED" = false ]; then
+            stage=tailscale_config
+          elif [[ "$VERIFY_EXIT" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( VERIFY_EXIT <= 255 )) && [ "$VERIFY_EXIT" = "$OUTCOME_EXIT" ]; then
+            stage=verify
+            code="$VERIFY_EXIT"
           fi
-          case "${code}" in
-            ''|*[!0-9]*) code=1 ;;
-          esac
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
           echo "exit=${code}" >> "$GITHUB_OUTPUT"
           printf '%s\n' "${code}" > watchdog-exit.txt
 
@@ -211,13 +222,17 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           VERIFY_EXIT: ${{ needs.pi-watchdog.outputs.exit_code }}
+          VERIFY_STAGE: ${{ needs.pi-watchdog.outputs.stage }}
+          WATCHDOG_RESULT: ${{ needs.pi-watchdog.result }}
         run: |
           set -euo pipefail
-          code="${VERIFY_EXIT:-1}"
-          case "$code" in
-            ''|*[!0-9]*) code=1 ;;
-          esac
-          python scripts/pi_deploy_cloud_incident.py --exit-code "$code" --output deploy-watchdog.json
+          code="${VERIFY_EXIT:-}"
+          stage="${VERIFY_STAGE:-incomplete}"
+          if [[ ! "$code" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( code > 255 )) || { [ "$code" = 0 ] && [ "$WATCHDOG_RESULT" != success ]; }; then
+            stage=incomplete
+            code=1
+          fi
+          python scripts/pi_deploy_cloud_incident.py --stage "$stage" --exit-code "$code" --output deploy-watchdog.json
 
       - name: Retain deploy-watchdog incident evidence
         if: always()
