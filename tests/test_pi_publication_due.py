@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from ar_local_ingest_schedule import expected_run_date_for_due, latest_daily_due_utc
-from scripts.pi_population_waiver_publish import due_date, rolling_behind, scan_window
+from scripts.pi_population_waiver_publish import calendar_day, due_date, main, rolling_behind, scan_window
 
 EVIDENCE = Path(__file__).parent / "evidence" / "publication-check-2026-12-12.json"
 
@@ -42,3 +42,12 @@ def test_same_deadline_as_ingest_watchdog_through_hobart_clock_changes():
         day = date.fromisoformat(expected_run_date_for_due(due))
         assert due_date(deadline - timedelta(seconds=1)) == day - timedelta(days=1)
         assert due_date(deadline) == day
+
+def test_impossible_pending_day_is_ignored_and_cli_refuses_it(tmp_path):
+    assert calendar_day("2026-02-31") is None
+    assert calendar_day({}) is None
+    assert calendar_day("2026-12-12") == date(2026, 12, 12)
+    for flag in ("--date", "--pending-since"):
+        with pytest.raises(SystemExit) as rejected:
+            main(["--repo", str(tmp_path), "--report", flag, "2026-02-31"])
+        assert rejected.value.code == 2

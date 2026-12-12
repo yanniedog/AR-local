@@ -154,6 +154,15 @@ def scan_window(since, due, phase):
     return start, stop
 
 
+def calendar_day(value):
+    if isinstance(value, str) and DATE.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    return None
+
+
 def scan_dates(daily, retry, repo, since, due, phase):
     """The due date gets its own bounded report before the historical scan."""
     start, stop = scan_window(since, due, phase)
@@ -162,7 +171,8 @@ def scan_dates(daily, retry, repo, since, due, phase):
     for candidate in retry.publication_retry_candidates(pending):
         pointer = candidate.get("pointer")
         day = pointer.get("observation_date") if isinstance(pointer, dict) else None
-        if isinstance(day, str) and DATE.fullmatch(day) and start <= date.fromisoformat(day) <= stop:
+        parsed = calendar_day(day)
+        if parsed is not None and start <= parsed <= stop:
             selected.add(day)
     day = start
     while day <= stop:
@@ -213,7 +223,8 @@ def candidates_by_date(daily, retry, repo, dates):
     found = {}
     for candidate in retry.publication_retry_candidates(pending):
         pointer = candidate.get("pointer")
-        if isinstance(pointer, dict) and pointer.get("observation_date") in dates:
+        day = pointer.get("observation_date") if isinstance(pointer, dict) else None
+        if calendar_day(day) is not None and day in dates:
             found.setdefault(pointer["observation_date"], []).append(pointer)
     return found
 
@@ -281,14 +292,15 @@ def main(argv=None):
             or args.pending_since or not DIGEST.fullmatch(args.expected_digest)):
         parser.error("--expected-digest requires --publish with a single date and a SHA256")
     dates = sorted(set(args.date))
-    if not all(DATE.fullmatch(d) for d in dates + [args.pending_since or "0000-00-00"]):
+    if (not all(calendar_day(d) for d in dates)
+            or (args.pending_since is not None and calendar_day(args.pending_since) is None)):
         parser.error("dates must be YYYY-MM-DD")
     if not dates and not args.pending_since:
         parser.error("give --date and/or --pending-since")
     allowed_digests = {}
     for item in args.allow_digest:
         day, _, digest = item.partition("=")
-        if not DATE.fullmatch(day) or not DIGEST.fullmatch(digest) or (
+        if not calendar_day(day) or not DIGEST.fullmatch(digest) or (
                 day not in dates and not (args.pending_since and day >= args.pending_since)):
             parser.error("--allow-digest must be DATE=SHA256 for a requested date")
         allowed_digests[day] = digest
