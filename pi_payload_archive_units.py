@@ -1,4 +1,4 @@
-"""Render the dedicated archive units for review; never install or enable them."""
+"""Render archive or publication retry units for review; never install or enable them."""
 from __future__ import annotations
 
 import argparse
@@ -39,14 +39,22 @@ def main(argv=None) -> int:
     parser.add_argument("--home", required=True)
     parser.add_argument("--user", required=True)
     parser.add_argument("--group", required=True)
-    parser.add_argument("--since", required=True)
+    lane = parser.add_mutually_exclusive_group(required=True)
+    lane.add_argument("--since", help="First date for the archive-only timer")
+    lane.add_argument("--publication-retry", action="store_true",
+                      help="Render only the publication retry pair, using the standing policy cutoff")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     values = vars(args).copy()
     output = values.pop("output")
+    names = UNIT_NAMES
+    if values.pop("publication_retry"):
+        from app_payload_retained_policy import AUTHORISED_FROM
+        values["since"] = AUTHORISED_FROM
+        names = ("ar-local-payload-retry.service", "ar-local-payload-retry.timer")
     source = Path(__file__).resolve().parent / "deploy/pi"
     rendered = {name: render((source / name).read_text(encoding="utf-8"), **values)
-                for name in UNIT_NAMES}
+                for name in names}
     output.mkdir(parents=True, exist_ok=True)
     for name, body in rendered.items():
         path = output / name
