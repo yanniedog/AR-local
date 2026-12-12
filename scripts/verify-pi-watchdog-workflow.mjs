@@ -42,6 +42,7 @@ try {
     [{ SSH_MISSING: 'failure', SSH_CONFIGURED: 'false' }, 'ssh_config', '1'],
     [{ SSH_MISSING: 'failure', SSH_CONFIGURED: 'false', TS_CONFIGURED: 'false' }, 'ssh_and_tailscale_config', '1'],
     [{ TS_MISSING: 'failure', TS_CONFIGURED: 'false' }, 'tailscale_config', '1'],
+    [{ VERIFY_EXIT: '0', OUTCOME_EXIT: '1' }, 'incomplete', '1'],
     [{ VERIFY_EXIT: '0' }, 'incomplete', '1'],
     [{ VERIFY_EXIT: '0', OUTCOME_EXIT: '0' }, 'verify', '0'],
     [{ VERIFY_EXIT: '3', OUTCOME_EXIT: '3' }, 'verify', '3'],
@@ -51,6 +52,7 @@ try {
       VERIFY_EXIT: '', OUTCOME_EXIT: '', SSH_MISSING: 'skipped', TS_MISSING: 'skipped', ...values,
     });
     assert.equal(result.status, 0, result.error?.message || result.stderr);
+    assert.equal(readFileSync(path.join(directory, 'watchdog-exit.txt'), 'utf8'), `${code}\nstage=${stage}\n`);
     assert.ok(readFileSync(output, 'utf8').endsWith(`stage=${stage}\nexit=${code}\n`));
   }
   assert.match(workflow, /scripts\/pi_deploy_cloud_incident\.py/);

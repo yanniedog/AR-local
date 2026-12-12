@@ -1,4 +1,4 @@
-"""Open or close one GitHub incident for pi-deploy-watchdog verify outcomes.
+"""Track missing SSH/Tailscale configuration, incomplete runs and Pi verify outcomes.
 
 Hosted Actions previously failed only into the step summary, so EXIT_SSH=3 and
 checkout drift stayed invisible as issues. This script is read-only for the Pi:
@@ -41,6 +41,8 @@ INCOMPLETE_STAGES = {
 
 
 def classify(exit_code: int, stage: str = "verify") -> dict:
+    if stage != "verify" and stage not in INCOMPLETE_STAGES:
+        stage = "incomplete"
     if stage != "verify":
         return {
             "class": stage.upper(),
@@ -137,7 +139,7 @@ def ensure_label(client: GitHub) -> None:
             {
                 "name": LABEL,
                 "color": "D93F0B",
-                "description": "Pi deploy watchdog SSH or verify failure",
+                "description": "Pi watchdog configuration, incomplete verification or verifier failure",
             },
         )
 

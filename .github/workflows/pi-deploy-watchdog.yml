@@ -189,7 +189,7 @@ jobs:
           fi
           echo "stage=$stage" >> "$GITHUB_OUTPUT"
           echo "exit=${code}" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "${code}" > watchdog-exit.txt
+          printf '%s\nstage=%s\n' "$code" "$stage" > watchdog-exit.txt
 
       - name: Upload watchdog exit evidence
         if: always()
@@ -223,12 +223,11 @@ jobs:
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           VERIFY_EXIT: ${{ needs.pi-watchdog.outputs.exit_code }}
           VERIFY_STAGE: ${{ needs.pi-watchdog.outputs.stage }}
-          WATCHDOG_RESULT: ${{ needs.pi-watchdog.result }}
         run: |
           set -euo pipefail
           code="${VERIFY_EXIT:-}"
           stage="${VERIFY_STAGE:-incomplete}"
-          if [[ ! "$code" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( code > 255 )) || { [ "$code" = 0 ] && [ "$WATCHDOG_RESULT" != success ]; }; then
+          if [[ ! "$code" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( code > 255 )) || [[ "$stage" != verify && "$code" == 0 ]]; then
             stage=incomplete
             code=1
           fi

@@ -53,6 +53,7 @@ class GitHubStub:
 
 def test_classify_ssh_vs_verify_vs_ok():
     assert deploy_inc.classify(0)["active"] is False
+    assert deploy_inc.classify(0, "unknown") == deploy_inc.classify(0, "incomplete")
     assert deploy_inc.classify(3)["title"] == deploy_inc.TITLE_SSH
     assert deploy_inc.classify(1)["title"] == deploy_inc.TITLE_VERIFY
 
