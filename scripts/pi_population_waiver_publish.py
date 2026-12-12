@@ -29,8 +29,9 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 WAIVED = "unverified_provider_population"
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -115,6 +116,75 @@ def dated_release_complete(day):
     return status == "present" and isinstance(live, dict) and str(live.get("run_date") or "") == day
 
 
+def due_date(now):
+    """Latest 01:00 Hobart capture past its 90-minute publication grace."""
+    if now.tzinfo is None:
+        raise ValueError("publication check requires an aware timestamp")
+    local = (now.astimezone(timezone.utc) - timedelta(minutes=90)).astimezone(ZoneInfo("Australia/Hobart"))
+    return local.date() - timedelta(days=int(local.hour < 1))
+
+
+def rolling_behind(day, result):
+    """Only confirmed stale control documents justify replaying an existing date."""
+    if result.get("manifest_error") or result.get("dates_index_error"):
+        raise ValueError("cannot verify rolling publication")
+    stamps = (result.get("manifest_run_date"), result.get("dates_index_latest_date"))
+    if any(not isinstance(value, str) or date.fromisoformat(value).isoformat() != value
+           or value > day for value in stamps):
+        raise ValueError("unexpected rolling publication date")
+    return any(value < day for value in stamps)
+
+
+def due_needs_recovery(day):
+    from app_payload import DEFAULT_REPO, _live_manifest_status, dated_tag
+    status, live = _live_manifest_status(DEFAULT_REPO, dated_tag(day))
+    if status == "missing":
+        return True
+    if status != "present" or not isinstance(live, dict) or live.get("run_date") != day:
+        raise ValueError("cannot verify dated release")
+    from pi_payload_freshness import check_publication
+    return rolling_behind(day, check_publication(day))
+
+
+def scan_window(since, due, phase):
+    start = date.fromisoformat(since)
+    stop = due - timedelta(days=int(phase == "history"))
+    if phase == "current":
+        start = max(start, due)
+    return start, stop
+
+
+def calendar_day(value):
+    if isinstance(value, str) and DATE.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    return None
+
+
+def scan_dates(daily, retry, repo, since, due, phase):
+    """The due date gets its own bounded report before the historical scan."""
+    start, stop = scan_window(since, due, phase)
+    pending = daily.read_payload_publication_pending(repo)
+    selected = set()
+    for candidate in retry.publication_retry_candidates(pending):
+        pointer = candidate.get("pointer")
+        day = pointer.get("observation_date") if isinstance(pointer, dict) else None
+        parsed = calendar_day(day)
+        if parsed is not None and start <= parsed <= stop:
+            selected.add(day)
+    day = start
+    while day <= stop:
+        key = day.isoformat()
+        if key not in selected:
+            missing = due_needs_recovery(key) if phase == "current" else not dated_release_complete(key)
+            if missing:
+                selected.add(key)
+        day += timedelta(days=1)
+    return sorted(selected, key=lambda key: (key != due.isoformat(), key))
+
+
 def completeness(contract):
     """Sort key: most complete retained capture first (higher is better)."""
     coverage = contract.get("coverage") or {}
@@ -153,7 +223,8 @@ def candidates_by_date(daily, retry, repo, dates):
     found = {}
     for candidate in retry.publication_retry_candidates(pending):
         pointer = candidate.get("pointer")
-        if isinstance(pointer, dict) and pointer.get("observation_date") in dates:
+        day = pointer.get("observation_date") if isinstance(pointer, dict) else None
+        if calendar_day(day) is not None and day in dates:
             found.setdefault(pointer["observation_date"], []).append(pointer)
     return found
 
@@ -200,7 +271,10 @@ def main(argv=None):
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--date", action="append", default=[])
     parser.add_argument("--pending-since", metavar="DATE",
-                        help="also select every date on or after DATE that has a withheld pending pointer")
+                        help="scan pending and missing releases through the latest due Hobart day")
+    parser.add_argument("--daily-pass", choices=("current", "history"),
+                        help="split the scheduled report so historical work cannot delay today")
+    parser.add_argument("--expected-digest", help="bind a single publication to its report digest")
     parser.add_argument("--policy", choices=sorted(AUTHORITY), default="population")
     parser.add_argument("--ledger-fallback", action="store_true",
                         help="serve a date with no pending pointer from its best verified ledger generation"
@@ -212,15 +286,21 @@ def main(argv=None):
     mode.add_argument("--report", action="store_true")
     mode.add_argument("--publish", action="store_true")
     args = parser.parse_args(argv)
+    if args.daily_pass and (not args.report or not args.pending_since or args.date):
+        parser.error("--daily-pass requires --report --pending-since without explicit dates")
+    if args.expected_digest is not None and (not args.publish or len(args.date) != 1
+            or args.pending_since or not DIGEST.fullmatch(args.expected_digest)):
+        parser.error("--expected-digest requires --publish with a single date and a SHA256")
     dates = sorted(set(args.date))
-    if not all(DATE.fullmatch(d) for d in dates + [args.pending_since or "0000-00-00"]):
+    if (not all(calendar_day(d) for d in dates)
+            or (args.pending_since is not None and calendar_day(args.pending_since) is None)):
         parser.error("dates must be YYYY-MM-DD")
     if not dates and not args.pending_since:
         parser.error("give --date and/or --pending-since")
     allowed_digests = {}
     for item in args.allow_digest:
         day, _, digest = item.partition("=")
-        if not DATE.fullmatch(day) or not DIGEST.fullmatch(digest) or (
+        if not calendar_day(day) or not DIGEST.fullmatch(digest) or (
                 day not in dates and not (args.pending_since and day >= args.pending_since)):
             parser.error("--allow-digest must be DATE=SHA256 for a requested date")
         allowed_digests[day] = digest
@@ -236,26 +316,13 @@ def main(argv=None):
 
     state = data_state_root(repo)
     if args.pending_since:
-        pending = daily.read_payload_publication_pending(repo)
-        for candidate in retry.publication_retry_candidates(pending):
-            pointer = candidate.get("pointer")
-            day = pointer.get("observation_date") if isinstance(pointer, dict) else None
-            if isinstance(day, str) and DATE.fullmatch(day) and day >= args.pending_since:
-                dates.append(day)
-        # A finalized capture whose pending pointer was lost must not be stranded:
-        # every date up to yesterday without a usable dated release is selected
-        # too, and served from its best verified ledger generation.
-        from datetime import date, timedelta
-        from zoneinfo import ZoneInfo
-        day = date.fromisoformat(args.pending_since)
-        yesterday = datetime.now(ZoneInfo("Australia/Hobart")).date() - timedelta(days=1)
-        while day <= yesterday:
-            if day.isoformat() not in dates and not dated_release_complete(day.isoformat()):
-                dates.append(day.isoformat())
-            day += timedelta(days=1)
-        dates = sorted(set(dates))
+        due = due_date(datetime.now(timezone.utc))
+        scanned = scan_dates(daily, retry, repo, args.pending_since, due, args.daily_pass)
+        dates = sorted(set(dates).union(scanned), key=lambda d: (d != due.isoformat(), d))
         emit(selected=dates)
         if not dates:
+            if args.report:
+                print("REPORT_COMPLETE", flush=True)
             return 0
     if args.inventory:
         from cdr_export_contract import load_contract
@@ -295,6 +362,10 @@ def main(argv=None):
             others = [p for p, _ in pending if p is not pointer]
             decision, detail = classify(gate, contract, args.policy)
             digest = str(contract.get("contract_digest") or "")
+            if args.expected_digest is not None and digest != args.expected_digest:
+                emit(date=day, decision="refused", detail="capture_changed_since_report")
+                failures += 1
+                continue
             emit(date=day, decision=decision, detail=detail, contract_digest=digest,
                  generation_id=contract.get("generation_id"), source=source_kind,
                  alternatives=len(options) - 1,
@@ -305,6 +376,7 @@ def main(argv=None):
             else:
                 plan.append((day, pointer, digest, decision, detail, source_kind, others))
         if args.report:
+            print("REPORT_COMPLETE", flush=True)
             return 1 if failures else 0
 
         authorised = {day: digest for day, digest in allowed_digests.items()}

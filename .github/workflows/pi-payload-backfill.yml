@@ -15,9 +15,9 @@
 # queue behave exactly as on a natural daily retry. A waiver applies only to the
 # exact contract digests the preceding report saw.
 #
-# Schedule: twice daily inside the 03:30-00:30 Hobart retry window, publish every
+# Schedule: three times daily inside the 03:30-00:30 Hobart retry window, publish every
 # withheld date since AUTHORISED_FROM with `policy: all`, then fail the run (and
-# so notify) if any date from AUTHORISED_FROM to yesterday still has no dated
+# so notify) if any date from AUTHORISED_FROM through the latest due day still has no dated
 # release.
 #
 # Guards:
@@ -34,6 +34,7 @@ on:
   schedule:
     - cron: "45 18 * * *"   # 05:45 AEDT / 04:45 AEST
     - cron: "15 6 * * *"    # 17:15 AEDT / 16:15 AEST (headroom before 00:30 ingest)
+    - cron: "40 10 * * *"   # 21:40 AEDT / 20:40 AEST, final same-day recovery
   workflow_dispatch:
     inputs:
       mode:
@@ -116,7 +117,8 @@ jobs:
           fi
           { echo "mode=$MODE"; echo "policy=$POLICY"; echo "dates=$selected"; echo "since=$since"; } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -131,9 +133,16 @@ jobs:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
         run: |
           set -euo pipefail
+          missing=0
           for v in PI_SSH_CLIENT_FINGERPRINT PI_SSH_PRIVATE_KEY PI_SSH_HOST PI_SSH_KNOWN_HOSTS TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do
-            test -n "${!v}" || { echo "::error::$v missing"; exit 1; }
+            if [ -z "${!v}" ]; then
+              name="$v"
+              if [ "$v" = PI_SSH_PRIVATE_KEY ]; then name=PI_PAYLOAD_BACKFILL_SSH_PRIVATE_KEY; fi
+              echo "::error::pi-payload-backfill requires $name"
+              missing=1
+            fi
           done
+          exit "$missing"
 
       - name: Join Tailscale tailnet
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c  # v4
@@ -231,23 +240,43 @@ jobs:
           sel=(--ledger-fallback); for d in "$@"; do sel+=(--date "$d"); done
           [ "$SINCE" = "-" ] || sel+=(--pending-since "$SINCE")
           if [ "$MODE" = "inventory" ]; then unit 900 --inventory "${sel[@]}"; exit $?; fi
-          set +e
-          OUT="$(mktemp)"
-          unit 900 --report "${sel[@]}" >"$OUT" 2>&1; rrc=$?
-          set -e
-          report="$(cat "$OUT")"; rm -f "$OUT"
-          echo "$report"
-          if [ "$MODE" != "publish" ] || [ "$rrc" -eq 3 ]; then exit "$rrc"; fi
-          # Publish every date the report admitted or found waivable, each pinned
-          # to the digest the report saw; refused dates keep the run failing.
-          rc="$rrc"
-          while read -r d decision digest; do
-            allow=(); [ "$decision" = "waivable" ] && allow=(--allow-digest "$d=$digest")
-            # One date per unit, oldest first; each checks the retry window itself.
-            unit 2100 --publish --ledger-fallback --date "$d" "${allow[@]}" || { rc=$?; echo "publication for $d failed (rc=$rc)"; }
-          done < <(grep "^WAIVER " <<<"$report" | sed 's/^WAIVER //' | python3 -c 'import json,sys
-          for r in map(json.loads, sys.stdin):
-              if r.get("decision") in ("admitted", "waivable"): print(r["date"], r["decision"], r["contract_digest"])')
+          rc=0
+          passes=(explicit)
+          if [ "$SINCE" != "-" ] && [ "$MODE" = publish ]; then
+            passes=(current history)
+          fi
+          for phase in "${passes[@]}"; do
+            extra=()
+            if [ "$phase" != explicit ]; then extra=(--daily-pass "$phase"); fi
+            echo "Publication report: $phase"
+            OUT="$(mktemp)"
+            rrc=0
+            unit 900 --report "${sel[@]}" "${extra[@]}" >"$OUT" 2>&1 || rrc=$?
+            report="$(cat "$OUT")"; rm -f "$OUT"
+            echo "$report"
+            if [ "$MODE" != "publish" ] || [ "$rrc" -eq 3 ]; then exit "$rrc"; fi
+            if [ "$rrc" -ne 0 ]; then rc="$rrc"; fi
+            # Only a complete report may authorise a publish. Exit 1 can also
+            # signal an exception. Require the report's explicit completion line.
+            if ! grep -Fxq 'REPORT_COMPLETE' <<<"$report"; then
+              echo "Incomplete $phase report, no publication from this pass"
+              rc=1
+              continue
+            fi
+            plan="$(python3 -c 'import json,sys
+          for line in sys.stdin:
+              if line.startswith("WAIVER "):
+                  r = json.loads(line[7:])
+                  if r.get("decision") in ("admitted", "waivable"):
+                      print(r["date"], r["decision"], r["contract_digest"])' <<<"$report")"
+            while read -r d decision digest; do
+              [ -n "$d" ] || continue
+              allow=(); [ "$decision" = "waivable" ] && allow=(--allow-digest "$d=$digest")
+              unit 2100 --publish --ledger-fallback --date "$d" --expected-digest "$digest" "${allow[@]}" || {
+                rc=$?; echo "publication for $d failed (rc=$rc)"
+              }
+            done <<<"$plan"
+          done
           exit "$rc"
           QUEUED
           chmod 0500 "$QS"
@@ -293,7 +322,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          end="$(TZ=Australia/Hobart date -d yesterday +%F)"
+          end="$(python3 -c 'from datetime import datetime, timezone
+          from scripts.pi_population_waiver_publish import due_date
+          print(due_date(datetime.now(timezone.utc)))')"
           d="$AUTHORISED_FROM"; missing=""
           while [[ ! "$d" > "$end" ]]; do
             # The release is created before its assets upload, so a tag alone is not a
@@ -311,3 +342,11 @@ jobs:
             echo "Missing or incomplete dated payload releases:$missing" >> "$GITHUB_STEP_SUMMARY"; exit 1
           fi
           echo "Every date $AUTHORISED_FROM..$end has a complete dated payload release." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the rolling release and dates index against the encrypted receipt
+        if: always() && steps.select.outputs.mode == 'publish' && steps.checkout.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/receipt-check"
+          "$RUNNER_TEMP/receipt-check/bin/python" -m pip install -r requirements.txt
+          "$RUNNER_TEMP/receipt-check/bin/python" scripts/pi_ingest_manifest_check.py --public-receipt --grace-minutes 90 --json
