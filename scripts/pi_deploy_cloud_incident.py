@@ -1,4 +1,4 @@
-"""Open or close one GitHub incident for pi-deploy-watchdog verify outcomes.
+"""Track missing SSH/Tailscale configuration, incomplete runs and Pi verify outcomes.
 
 Hosted Actions previously failed only into the step summary, so EXIT_SSH=3 and
 checkout drift stayed invisible as issues. This script is read-only for the Pi:
@@ -32,7 +32,27 @@ TITLE_VERIFY = "Pi deploy watchdog: verify failed"
 TITLE_PREFIX = "Pi deploy watchdog:"
 
 
-def classify(exit_code: int) -> dict:
+INCOMPLETE_STAGES = {
+    "ssh_config": "SSH configuration missing",
+    "tailscale_config": "Tailscale configuration missing",
+    "ssh_and_tailscale_config": "SSH and Tailscale configuration missing",
+    "incomplete": "verification incomplete",
+}
+
+
+def classify(exit_code: int, stage: str = "verify") -> dict:
+    if stage != "verify" and stage not in INCOMPLETE_STAGES:
+        stage = "incomplete"
+    if stage != "verify":
+        return {
+            "class": stage.upper(),
+            "title": TITLE_PREFIX + " " + INCOMPLETE_STAGES[stage],
+            "active": True,
+            "scope": (
+                "No confirmed verification result. Check the hosted runner steps and "
+                "docs/CI_PI_ACCESS.md. Pi deployment and runtime remain unverified."
+            ),
+        }
     if exit_code == 0:
         return {"class": "OK", "title": TITLE_VERIFY, "active": False}
     if exit_code == 3:
@@ -82,6 +102,11 @@ def fence_is_newer(candidate: tuple[int, int, int], current: tuple[int, int, int
 def issue_body(report: dict) -> str:
     scope = report.get("scope") or "Watchdog outcome only; no production change."
     fence = fence_line(report["run_id"], report["run_attempt"], report["run_started_at"])
+    exit_line = (
+        "- Verify exit: `" + str(report["exit_code"]) + "`"
+        if report.get("stage", "verify") == "verify"
+        else "- Verify exit: unavailable"
+    )
     return "\n".join(
         [
             MARKER,
@@ -89,7 +114,7 @@ def issue_body(report: dict) -> str:
             "",
             "Hosted `pi-deploy-watchdog` verify class: **" + report["class"] + "**.",
             "",
-            "- Verify exit: `" + str(report["exit_code"]) + "`",
+            exit_line,
             "- Actions run: `" + str(report.get("run_url") or "unknown") + "`",
             "- Run fence: `" + str(report["run_id"]) + ":" + str(report["run_attempt"]) + "`",
             "",
@@ -97,7 +122,7 @@ def issue_body(report: dict) -> str:
             "",
             "This issue tracks the deploy watchdog only. It does not authorize "
             "`pi:deploy` or change the Pi checkout.",
-            "Unchanged failures update the same issue; exit 0 closes it.",
+            "A successful verification closes this issue.",
         ]
     )
 
@@ -114,7 +139,7 @@ def ensure_label(client: GitHub) -> None:
             {
                 "name": LABEL,
                 "color": "D93F0B",
-                "description": "Pi deploy watchdog SSH or verify failure",
+                "description": "Pi watchdog configuration, incomplete verification or verifier failure",
             },
         )
 
@@ -214,16 +239,18 @@ def reconcile(client: GitHub, report: dict) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exit-code", type=int, required=True)
+    parser.add_argument("--stage", choices=["verify", *INCOMPLETE_STAGES], default="verify")
     parser.add_argument("--output", type=Path, default=Path("deploy-watchdog.json"))
     parser.add_argument("--run-url", default=os.environ.get("GITHUB_RUN_URL", ""))
     args = parser.parse_args(argv)
     if args.exit_code < 0 or args.exit_code > 255:
         raise SystemExit("exit-code out of range")
-    classified = classify(args.exit_code)
+    classified = classify(args.exit_code, args.stage)
     run_id, run_attempt, run_started_at = run_fence()
     report = {
         "schema_version": 1,
         "exit_code": args.exit_code,
+        "stage": args.stage,
         "run_url": args.run_url or None,
         "run_id": run_id,
         "run_attempt": run_attempt,
