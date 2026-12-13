@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from time import monotonic
 
 from app_payload_common import CORE_RATE_FIELDS, VALID_SECTIONS, compact, section_filter
@@ -28,15 +29,21 @@ def tier_signature(row):
 
 
 def rate_percent(value):
-    if value is None or isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
+    if not isinstance(value, (str, int, float, Decimal)) or isinstance(value, bool):
         return None
     try:
-        number = float(value)
-    except (ValueError, TypeError):
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
         return None
-    if not math.isfinite(number) or number < 0:
+    if not number.is_finite() or number < 0:
         return None
-    return number if number > 1 else number * 100
+    # Scale the source decimal before encoding a JSON number. Scaling a
+    # binary float first turns e.g. 0.0689 into 6.890000000000001 in every span.
+    if 0 < number <= 1:
+        sign, digits, exponent = number.as_tuple()
+        number = Decimal((sign, digits, exponent + 2))
+    percent = float(number)
+    return percent if math.isfinite(percent) else None
 
 
 def latest_tier_move(dates, spans, current, last_invalid=-1):

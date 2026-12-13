@@ -38272,3 +38272,22 @@ directory were absent in the bounded live checks. The verified daily archive is
 separate from the filesystem image and restore/boot evidence required by the
 foundation installer. Continue under docs/CI_PI_ACCESS.md before granting login.
 At this checkpoint the original repository-wide private key still exists.
+
+## December 13, 16:39 AEDT — missing December 12 and 13 daily editions
+
+The Pi at production commit `fb00e053df77b283826560379798bec4f2b8fb6e` finalized
+two partial observations, `obs-2026-12-12-2a39977e6f71af7e` and
+`obs-2026-12-13-710835a375f33b15`. Both are still in the publication queue.
+The watchdog and public rolling manifest point to December 11. The historical
+daily service journal entries have rotated out. Replaying the Pi's staged
+catalogues with the pinned compiler reproduced its decoded-size rejection on
+both dates. The prepared JSON was 4,200,527 and 4,200,849 bytes respectively
+against the app's 4,194,304-byte limit. December 11 was 4,193,653 bytes.
+
+Some historical rates such as the source fraction 0.0689 gained binary
+multiplication digits in the percentage-point projection. Test the decimal
+conversion against the retained sources and the released compiler, then use
+the guarded exact-commit canary and deployment before retrying the selected
+captures. The restricted canary and production accounts and recovery receipt
+directory were absent in the live check. Preserve both pending observations.
+Recovery requires dated and rolling public readback after publication.
