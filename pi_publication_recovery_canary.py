@@ -7,11 +7,21 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
-import hashlib
+import os
 from pathlib import Path
 import sys
 
+if __name__ == "__main__":
+    # Trust only the externally pinned, fresh controller checkout. Never
+    # consult in-tree bytecode before the first checkout inventory.
+    if not sys.flags.isolated or not sys.dont_write_bytecode:
+        raise SystemExit("run the private controller with -I -B")
+    sys.pycache_prefix = os.devnull
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+
 import pi_cdr_quality_activate as quality
+from pi_deploy_checkout import checkout_binding
 from pi_cdr_quality_runtime_state import PENDING
 from pi_cdr_quality_window import deadline
 
@@ -27,21 +37,15 @@ GENERATIONS = (
 )
 
 
-def verify_bytes(repo: Path) -> None:
-    # Git status alone can miss assume-unchanged files and ignored imports.
-    if quality.git(repo, "ls-files", "--others", "-z"):
+PENDING_SHA256 = "da1374aeb3567585fdc36286d53b7690dce621bd5af29049408d3ee4b1cd110f"
+
+
+def verify_bytes(repo: Path, expected: str, *, production=False) -> None:
+    # The live application has ignored runtime caches. It is never imported.
+    if not production and quality.git(repo, "ls-files", "--others", "-z"):
         raise ValueError("unexpected files in replay checkout")
-    entries = quality.git(repo, "--no-replace-objects", "ls-tree", "-rz", "HEAD")
-    for entry in entries.rstrip("\0").split("\0"):
-        header, name = entry.split("\t", 1)
-        mode, kind, oid = header.split()
-        path = repo / name
-        if (kind != "blob" or mode not in {"100644", "100755"} or path.resolve() != path
-                or not path.is_file() or bool(path.stat().st_mode & 0o111) != (mode == "100755")):
-            raise ValueError("unexpected replay file type or mode")
-        data = path.read_bytes()
-        if hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest() != oid:
-            raise ValueError("replay file differs from pinned blob")
+    if checkout_binding(repo)["head"] != expected:
+        raise ValueError("checkout moved during verification")
 
 
 def observations(pending: dict) -> None:
@@ -63,12 +67,16 @@ def verify_inputs(args) -> dict:
     if (quality.clean_commit(args.source) != CANDIDATE
             or quality.git(args.source, "--no-replace-objects", "rev-parse", "HEAD^{tree}") != TREE):
         raise ValueError("unapproved recovery candidate")
-    verify_bytes(controller)
-    verify_bytes(args.source)
+    verify_bytes(controller, args.controller_commit)
+    verify_bytes(args.production, BASE, production=True)
+    verify_bytes(args.source, CANDIDATE)
     if (args.dispositions.resolve() != args.dispositions or quality.sha(args.dispositions) != DISPOSITIONS):
         raise ValueError("unreviewed dispositions")
     controls = quality.control_state(args.data_root)
-    observations(quality.read(args.data_root / "state" / PENDING))
+    marker = args.data_root / "state" / PENDING
+    if quality.sha(marker) != PENDING_SHA256:
+        raise ValueError("pending state differs from reviewed bytes")
+    observations(quality.read(marker))
     quality.require_controls(args.data_root, controls, quality.rollback_contract(args.source, args.production))
     if quality.current_state(args.data_root)[:2] != ("2026-12-14", GENERATIONS[-1]):
         raise ValueError("latest observation differs from recovery scope")
@@ -78,6 +86,12 @@ def verify_inputs(args) -> dict:
 def replay(args) -> None:
     quality.layout(args.source, args.production, args.data_root, args.operation)
     quality.guard(args.data_root, args.production)
+    with quality.production_lock(args.data_root / "state/daily-ingest.lock", "publication-replay"):
+        quality.guard(args.data_root, args.production)
+        _locked_replay(args)
+
+
+def _locked_replay(args) -> None:
     before = verify_inputs(args)
     args.expected_commit = CANDIDATE
     args.python = Path(sys.executable)
@@ -90,7 +104,9 @@ def replay(args) -> None:
     quality.write(args.operation / "publication-replay.json", {
         "schema": "ar-local-publication-replay-v1", "result": "PASS",
         "controller": args.controller_commit, "production": BASE, "tree": TREE,
-        "generations": GENERATIONS, "replay": result,
+        "replayed_generation": GENERATIONS[-1], "pending_sha256": PENDING_SHA256,
+        "scope": "Latest observation only. Earlier dates require independent verification.",
+        "replay": result,
     })
 
 

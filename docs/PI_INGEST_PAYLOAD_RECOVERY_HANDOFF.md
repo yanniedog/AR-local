@@ -38304,7 +38304,7 @@ decimal change and its regression tests only. The reviewed controller must
 run from exact current main with the existing shared queue, prepared Python
 and a fresh operation directory. Use pi_publication_recovery_canary.py with
 the pinned isolated candidate, deployed production and data paths, reviewed
-dispositions and exact controller commit. Use -B to avoid bytecode in either
+dispositions and exact controller commit. Use -I -B to isolate imports and avoid bytecode in either
 checkout. The full worker retains the protected mounts, resource guard,
 source audit and rollback contract. A publication-replay.json receipt is
 private replay evidence only. It cannot authorize seal or activation.

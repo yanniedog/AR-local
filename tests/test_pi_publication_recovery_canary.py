@@ -1,6 +1,6 @@
 """Recovery acceptance stays separate from deployment credentials and receipts."""
 from argparse import Namespace
-import hashlib
+from contextlib import nullcontext
 
 import pytest
 
@@ -20,8 +20,9 @@ def args(tmp_path, monkeypatch):
     monkeypatch.setattr(quality, "clean_commit", lambda p: refs.get(p, opts.controller_commit))
     monkeypatch.setattr(quality, "main_commit", lambda p: opts.controller_commit)
     monkeypatch.setattr(quality, "git", lambda *a: recovery.TREE)
-    monkeypatch.setattr(recovery, "verify_bytes", lambda p: None)
-    monkeypatch.setattr(quality, "sha", lambda p: recovery.DISPOSITIONS)
+    monkeypatch.setattr(recovery, "verify_bytes", lambda *a, **kw: None)
+    monkeypatch.setattr(quality, "production_lock", lambda *a: nullcontext())
+    monkeypatch.setattr(quality, "sha", lambda p: recovery.DISPOSITIONS if p == opts.dispositions else recovery.PENDING_SHA256)
     monkeypatch.setattr(quality, "guard", lambda *a: None)
     monkeypatch.setattr(quality, "control_state", lambda p: {"pending_has_queue": True})
     monkeypatch.setattr(quality, "rollback_contract", lambda *a: {"queue_compatible": True})
@@ -33,7 +34,7 @@ def args(tmp_path, monkeypatch):
     return opts
 
 
-@pytest.mark.parametrize("change", ["controller", "base", "candidate", "tree", "dispositions", "queue", "current"])
+@pytest.mark.parametrize("change", ["controller", "base", "candidate", "tree", "dispositions", "marker", "queue", "current"])
 def test_reject_drift_before_launch(args, monkeypatch, change):
     if change == "controller":
         monkeypatch.setattr(quality, "main_commit", lambda p: "f" * 40)
@@ -45,6 +46,8 @@ def test_reject_drift_before_launch(args, monkeypatch, change):
         monkeypatch.setattr(quality, "git", lambda *a: "f" * 40)
     if change == "dispositions":
         monkeypatch.setattr(quality, "sha", lambda p: "f" * 64)
+    if change == "marker":
+        monkeypatch.setattr(quality, "sha", lambda p: recovery.DISPOSITIONS)
     if change == "queue":
         pending = quality.read(None)
         pending["queued_pointers"].reverse()
@@ -57,18 +60,24 @@ def test_reject_drift_before_launch(args, monkeypatch, change):
 
 
 def test_pinned_blob_verification(tmp_path, monkeypatch):
-    code = tmp_path / "worker.py"
-    code.write_bytes(b"abc")
-    oid = hashlib.sha1(b"blob 3\0abc", usedforsecurity=False).hexdigest()
-    listing = f"100644 blob {oid}\tworker.py\0"
-    monkeypatch.setattr(quality, "git", lambda repo, *a: listing if "ls-tree" in a else "")
-    recovery.verify_bytes(tmp_path)
-    code.write_bytes(b"abd")
-    with pytest.raises(ValueError, match="pinned blob"):
-        recovery.verify_bytes(tmp_path)
+    monkeypatch.setattr(quality, "git", lambda *a: "")
+    monkeypatch.setattr(recovery, "checkout_binding", lambda p: {"head": recovery.BASE})
+    recovery.verify_bytes(tmp_path, recovery.BASE, production=True)
+    with pytest.raises(ValueError, match="moved"):
+        recovery.verify_bytes(tmp_path, recovery.CANDIDATE)
     monkeypatch.setattr(quality, "git", lambda *a: "ignored.py")
     with pytest.raises(ValueError, match="unexpected files"):
-        recovery.verify_bytes(tmp_path)
+        recovery.verify_bytes(tmp_path, recovery.BASE)
+
+
+def test_lock_conflict_blocks_replay(args, monkeypatch):
+    def busy(path, role):
+        assert path == args.data_root / "state/daily-ingest.lock"
+        raise RuntimeError("busy")
+
+    monkeypatch.setattr(quality, "production_lock", busy)
+    with pytest.raises(RuntimeError, match="busy"):
+        recovery.replay(args)
 
 
 @pytest.mark.parametrize("mode", ["pass", "drift", "failure"])
