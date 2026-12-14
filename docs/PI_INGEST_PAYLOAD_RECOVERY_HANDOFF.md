@@ -38313,7 +38313,7 @@ Preserve the deployed checkout. Require unchanged evidence, locked retries of
 the original observations with standard revision checks and dated, rolling
 and index readback. Stop on a failed gate. No publication is claimed here.
 
-## 2026-12-14 14:30 AEDT — Private replay budget
+## 2026-12-14 14:30 AEDT -- Private replay budget
 
 December 3 and 5 successful full canaries took about 106 and 110 minutes.
 The one-time controller selects the existing 150-minute canary option from
