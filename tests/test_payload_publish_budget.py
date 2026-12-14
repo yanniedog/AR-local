@@ -140,7 +140,8 @@ def test_sidecar_timeout_does_not_advance_pending_pin(tmp_path, monkeypatch, fai
     sync.mark_payload_publication_pending(tmp_path, "published-v1", day12)
     sync.mark_payload_publication_pending(tmp_path, "queued", day13)
     admitted = policy.publication_source_key({"pointer": day13})
-    (state / sync.DATED_SETTLEMENT_FILENAME).write_text(json.dumps({
+    receipt_path = sync.dated_settlement_path(tmp_path, admitted)
+    receipt_path.write_text(json.dumps({
         "schema_version": 1, "dated_verified": True, "run_date": "2026-12-13",
         "source_key": admitted, "index_readback": True,
     }), encoding="utf-8")
@@ -157,9 +158,9 @@ def test_sidecar_timeout_does_not_advance_pending_pin(tmp_path, monkeypatch, fai
         assert timeout_seconds == watchdog.PAYLOAD_TIMEOUT_SECONDS == 1800
         assert env["AR_LOCAL_DEFER_PAYLOAD_SIDECAR"] == "1"
         assert env[policy.ATTEMPT_ID_ENV]
-        receipt = json.loads((state / sync.DATED_SETTLEMENT_FILENAME).read_text(encoding="utf-8"))
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         receipt["attempt_id"] = env[policy.ATTEMPT_ID_ENV]
-        (state / sync.DATED_SETTLEMENT_FILENAME).write_text(json.dumps(receipt), encoding="utf-8")
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
 
     def timed_out(_repo):
         if isinstance(failure, BaseException):
@@ -170,7 +171,7 @@ def test_sidecar_timeout_does_not_advance_pending_pin(tmp_path, monkeypatch, fai
     monkeypatch.setattr(sync, "refresh_economic_data", timed_out)
     result = watchdog.run_payload_retry(False)
     pending = sync.read_payload_publication_pending(tmp_path)
-    receipt = json.loads((state / sync.DATED_SETTLEMENT_FILENAME).read_text(encoding="utf-8"))
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     expected_error = type(failure).__name__ if isinstance(failure, BaseException) else failure["message"]
     assert result["status"] == "held" and result["dated_verified"] is True
     assert result["reason"] == "sidecar_timeout"

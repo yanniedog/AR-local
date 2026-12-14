@@ -166,7 +166,7 @@ def _hold_verified_pin(path: Path, receipt: dict, admission: dict, reason: str,
 
 def _current_settlement(admission: dict) -> tuple[Path, dict] | None:
     import pi_daily_sync as sync
-    path = sync.data_state_root(REPO_ROOT) / sync.DATED_SETTLEMENT_FILENAME
+    path = sync.dated_settlement_path(REPO_ROOT, str(admission.get("source_key") or ""))
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError):

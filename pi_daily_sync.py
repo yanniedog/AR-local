@@ -54,6 +54,15 @@ PUBLISH_SUPERSEDED = "superseded"
 PUBLISH_HELD = "held"
 DEFER_PAYLOAD_SIDECAR_ENV = "AR_LOCAL_DEFER_PAYLOAD_SIDECAR"
 DATED_SETTLEMENT_FILENAME = "app-payload-dated-settlement.json"
+
+
+def dated_settlement_path(repo_root: Path, source_key: str) -> Path:
+    """One receipt per source so concurrent retries cannot replace each other."""
+    if len(source_key) != 64 or any(char not in "0123456789abcdef" for char in source_key):
+        raise ValueError("settlement source key must be a sha256 hex digest")
+    stem = DATED_SETTLEMENT_FILENAME.removesuffix(".json")
+    name = f"{stem}-{source_key}.json"
+    return data_state_root(repo_root) / name
 V2_SOURCE_FILENAME = "app-payload-v2-source.json"
 # The publication policy itself lives in app_payload_observation_gate so the
 # backfill path cannot drift away from it. Re-exported here because operators and
@@ -425,7 +434,7 @@ def _deferred_v2_eligible(repo_root: Path, attempt: str) -> bool:
 def _write_dated_settlement(repo_root: Path, *, run_date: str, source_key: str,
                             index_readback: bool) -> None:
     attempt = os.environ.get(ATTEMPT_ID_ENV, "")
-    atomic_replace_json(data_state_root(repo_root) / DATED_SETTLEMENT_FILENAME, {
+    atomic_replace_json(dated_settlement_path(repo_root, source_key), {
         "schema_version": 1, "dated_verified": True, "run_date": run_date,
         "source_key": source_key, "attempt_id": attempt,
         "index_readback": bool(index_readback),
