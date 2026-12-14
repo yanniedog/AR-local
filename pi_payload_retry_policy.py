@@ -27,6 +27,7 @@ CLEANUP_SECONDS = 45
 # Macro refresh keeps its own 180s deadline after the 1800s child. Admission must
 # leave that deadline plus cleanup before the quiet cutoff. The child cap is unchanged.
 SIDECAR_DEADLINE_SECONDS = REFRESH_TIMEOUT_SECONDS
+OUTLOOK_DEADLINE_SECONDS = REFRESH_TIMEOUT_SECONDS
 ATTEMPT_ID_ENV = "AR_LOCAL_PAYLOAD_ATTEMPT_ID"
 RETRY_BASE_SECONDS = 60 * 60
 RETRY_MAX_SECONDS = 6 * 60 * 60
@@ -41,20 +42,22 @@ def payload_retry_window_reason(now_utc: datetime | None = None) -> str:
         if not early_daily_allowed(now):
             return "protected_natural_ingest_window"
     closing = maintenance_closes_at(local)
-    needed = PAYLOAD_TIMEOUT_SECONDS + CLEANUP_SECONDS + SIDECAR_DEADLINE_SECONDS
+    needed = (PAYLOAD_TIMEOUT_SECONDS + CLEANUP_SECONDS + SIDECAR_DEADLINE_SECONDS
+              + OUTLOOK_DEADLINE_SECONDS)
     if (closing - local).total_seconds() < needed:
         return "insufficient_publication_window"
     return ""
 
 
-def sidecar_window_reason(now_utc: datetime | None = None) -> str:
-    """Refuse a post-proof sidecar that would run into the quiet cutoff."""
+def sidecar_window_reason(now_utc: datetime | None = None, *, needed_seconds: int | None = None) -> str:
+    """Refuse post-proof work that would run into the quiet cutoff."""
     now = now_utc or datetime.now(timezone.utc)
     local = now.astimezone(DAILY_INGEST_TZ)
     if not maintenance_window_open(local):
         return "protected_natural_ingest_window"
     closing = maintenance_closes_at(local)
-    if (closing - local).total_seconds() < SIDECAR_DEADLINE_SECONDS + CLEANUP_SECONDS:
+    needed = SIDECAR_DEADLINE_SECONDS + CLEANUP_SECONDS if needed_seconds is None else needed_seconds
+    if (closing - local).total_seconds() < needed:
         return "insufficient_sidecar_window"
     return ""
 
@@ -75,6 +78,12 @@ def macro_result_is_sidecar_timeout(result: object) -> bool:
     return isinstance(candidate, type) and issubclass(candidate, OSError)
 
 
+def _carry_previous(result: object, payload: dict) -> dict:
+    if isinstance(result, dict) and result.get("previous_status"):
+        payload["previous_status"] = result["previous_status"]
+    return payload
+
+
 def classify_macro_sidecar(result: object, error: BaseException | None = None) -> dict:
     """Record TimeoutExpired and OSError as one timeout sidecar result."""
     message = str(result.get("message") or "") if isinstance(result, dict) else ""
@@ -82,12 +91,13 @@ def classify_macro_sidecar(result: object, error: BaseException | None = None) -
     if timed_out:
         if not message and error is not None:
             message = type(error).__name__
-        return {"status": "timeout", "message": message or "timeout"}
+        return _carry_previous(result, {"status": "timeout", "message": message or "timeout"})
     if not message and error is not None:
         message = type(error).__name__
     if not isinstance(result, dict):
         return {"status": "error", "message": message}
-    return {"status": str(result.get("status") or "error"), "message": message}
+    payload = {"status": str(result.get("status") or "error"), "message": message}
+    return _carry_previous(result, payload)
 
 
 def macro_sidecar_hold(result: object) -> str:

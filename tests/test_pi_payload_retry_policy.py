@@ -40,14 +40,19 @@ PENDING = {"pointer": {"observation_date": "2026-10-01", "generation_id": "octob
     ((1, 0, 0), "protected_natural_ingest_window"),
     ((3, 29, 59), "protected_natural_ingest_window"),
     ((3, 30, 0), ""),
-    ((23, 56, 15), ""),
-    ((23, 56, 16), "insufficient_publication_window"),
+    ((23, 53, 15), ""),
+    ((23, 53, 16), "insufficient_publication_window"),
     ((22, 0, 0), ""),
 ])
 @pytest.mark.parametrize("day", [1, 4, 5])
 def test_retry_cannot_overlap_natural_ingest_or_quiet_hours(clock, expected, day):
     # Includes the Oct 4 Hobart DST transition: host timezone must not matter.
     assert policy.payload_retry_window_reason(local_time(*clock, day=day)) == expected
+
+
+def test_cooldown_after_timeout_remains_a_sidecar_hold():
+    raw = {"status": "cooldown", "previous_status": "timeout", "message": "recent"}
+    assert policy.macro_sidecar_hold(policy.classify_macro_sidecar(raw)) == "timeout"
 
 
 def test_retry_gate_does_not_move_the_natural_timer():

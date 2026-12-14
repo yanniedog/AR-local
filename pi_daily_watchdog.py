@@ -25,9 +25,9 @@ from pi_daily_sync import (
     _app_payload_enabled, payload_publication_pending, read_payload_publication_pending,
 )
 from pi_payload_retry_policy import (
-    ATTEMPT_ID_ENV, CLEANUP_SECONDS, PAYLOAD_TIMEOUT_SECONDS, classify_macro_sidecar,
-    finish_retry, macro_sidecar_hold, publication_retry_candidates, publication_source_key,
-    retry_admission, sidecar_window_reason,
+    ATTEMPT_ID_ENV, CLEANUP_SECONDS, OUTLOOK_DEADLINE_SECONDS, PAYLOAD_TIMEOUT_SECONDS,
+    SIDECAR_DEADLINE_SECONDS, classify_macro_sidecar, finish_retry, macro_sidecar_hold,
+    publication_retry_candidates, publication_source_key, retry_admission, sidecar_window_reason,
 )
 from pi_payload_freshness import check_publication
 from pi_payload_continuity import reconcile_missing_publication
@@ -212,19 +212,14 @@ def _deferred_outlook(receipt: dict) -> str:
     return "" if published else "sidecar_v2_not_confirmed"
 
 
-def _sidecar_after_dated_proof(admission: dict) -> dict | None:
-    """Run macro and v2 after a verified dated publish. Failure holds the pin.
-
-    None means this attempt left no matching settlement. A stale receipt from
-    another attempt cannot release the pin. Sidecar failure does not roll back
-    the dated publish.
-    """
+def _settle_locked_sidecar(path: Path, receipt: dict, admission: dict) -> dict | None:
+    """Macro, outlook, then pin release while daily-ingest.lock is held."""
     import pi_daily_sync as sync
-    loaded = _current_settlement(admission)
-    if loaded is None:
-        return None
-    path, receipt = loaded
-    window = sidecar_window_reason()
+    outlook_too = receipt.get("v2_eligible") is True
+    needed = SIDECAR_DEADLINE_SECONDS + CLEANUP_SECONDS
+    if outlook_too:
+        needed += OUTLOOK_DEADLINE_SECONDS
+    window = sidecar_window_reason(needed_seconds=needed)
     if window:
         return _hold_verified_pin(path, receipt, admission, window, "deferred", window)
     caught = None
@@ -241,18 +236,52 @@ def _sidecar_after_dated_proof(admission: dict) -> dict | None:
         return _hold_verified_pin(
             path, receipt, admission, reason, status or "readback",
             str(sidecar.get("message") or reason))
+    if outlook_too:
+        outlook_window = sidecar_window_reason(needed_seconds=OUTLOOK_DEADLINE_SECONDS + CLEANUP_SECONDS)
+        if outlook_window:
+            return _hold_verified_pin(path, receipt, admission, outlook_window, "deferred", outlook_window)
     outlook = _deferred_outlook(receipt)
     if outlook:
-        status = "timeout" if outlook == "sidecar_timeout" else "error"
-        return _hold_verified_pin(path, receipt, admission, outlook, status, outlook)
+        held = "timeout" if outlook == "sidecar_timeout" else "error"
+        return _hold_verified_pin(path, receipt, admission, outlook, held, outlook)
     pending = sync.read_payload_publication_pending(REPO_ROOT)
     match = next((item for item in publication_retry_candidates(pending)
                   if publication_source_key(item) == admission.get("source_key")), None)
     if match is None:
         return _hold_verified_pin(path, receipt, admission, "source_missing", "error", "source_missing")
-    sync.clear_payload_publication_pending(REPO_ROOT, match.get("pointer"))
+    settled = match.get("pointer")
+    sync.clear_payload_publication_pending(REPO_ROOT, settled)
+    current = sync.current_publication_pointer(REPO_ROOT)
+    if current and current != settled:
+        sync.mark_payload_publication_pending(REPO_ROOT, "newer_capture", current)
     sync.queue_drive_backup("repair-publication")
     return None
+
+
+def _sidecar_after_dated_proof(admission: dict) -> dict | None:
+    """Run macro and v2 after a verified dated publish. Failure holds the pin.
+
+    None means this attempt left no matching settlement. The parent holds
+    daily-ingest.lock for the sidecar so another ingest cannot move v1 underneath it.
+    """
+    import pi_daily_sync as sync
+    loaded = _current_settlement(admission)
+    if loaded is None:
+        return None
+    path, receipt = loaded
+    lock_path = sync.data_state_root(REPO_ROOT) / "daily-ingest.lock"
+    try:
+        with sync.DailyIngestLock(lock_path):
+            confirmed = _current_settlement(admission)
+            if confirmed is None:
+                return _hold_verified_pin(
+                    path, receipt, admission, "settlement_changed", "error", "settlement_changed")
+            return _settle_locked_sidecar(confirmed[0], confirmed[1], admission)
+    except RuntimeError as error:
+        print(f"pi_daily_watchdog: sidecar left pending reason={type(error).__name__}",
+              file=sys.stderr)
+        return _hold_verified_pin(
+            path, receipt, admission, "production_lock_active", "error", type(error).__name__)
 
 
 def run_payload_retry(dry_run: bool, *, source_key: str | None = None) -> dict:
