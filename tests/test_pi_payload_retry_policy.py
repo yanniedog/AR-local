@@ -55,6 +55,11 @@ def test_cooldown_after_timeout_remains_a_sidecar_hold():
     assert policy.macro_sidecar_hold(policy.classify_macro_sidecar(raw)) == "timeout"
 
 
+def test_absent_macro_result_does_not_hold_the_pin():
+    assert policy.macro_sidecar_hold(policy.classify_macro_sidecar({})) == ""
+    assert policy.macro_sidecar_hold(policy.classify_macro_sidecar(None)) == ""
+
+
 def test_retry_gate_does_not_move_the_natural_timer():
     midnight = local_time(0)
     assert next_daily_due_utc(midnight).astimezone(DAILY_INGEST_TZ).hour == 1

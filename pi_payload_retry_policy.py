@@ -95,8 +95,10 @@ def classify_macro_sidecar(result: object, error: BaseException | None = None) -
     if not message and error is not None:
         message = type(error).__name__
     if not isinstance(result, dict):
-        return {"status": "error", "message": message}
-    payload = {"status": str(result.get("status") or "error"), "message": message}
+        fallback = "error" if error is not None else "ok"
+        return {"status": fallback, "message": message}
+    fallback = "error" if error is not None else "ok"
+    payload = {"status": str(result.get("status") or fallback), "message": message}
     return _carry_previous(result, payload)
 
 
