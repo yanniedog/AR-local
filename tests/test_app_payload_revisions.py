@@ -212,6 +212,7 @@ def test_dual_build_promotes_full_revision_before_compatibility_aliases(tmp_path
 
     monkeypatch.setenv("AR_LOCAL_PAYLOAD_REVISIONS", "1")
     monkeypatch.setenv("AR_APP_REVISION_CONSUMER_SHA", CONSUMER)
+    monkeypatch.setattr(app_payload_revisions, "verified_public_head", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_payload, "_live_manifest_status", lambda *args:
                         ("present", {"run_date": "2026-05-20"}) if historical else ("missing", None))
     monkeypatch.setattr(app_payload, "_compute_payload", compute)

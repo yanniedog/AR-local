@@ -161,6 +161,68 @@ def _prepare_archive(
     return archived
 
 
+def verified_public_head(
+    run_date: str, *, state_dir: Path, repo: str = DEFAULT_REPO, store: Any = None,
+) -> RevisionPublication | None:
+    """Return the public archive when both _publish_locked checks still pass.
+
+    A dates-index head alone is not acceptance. bundle_sha256 must match the head
+    and encrypted_selection must read the manifest, assets, and dates index back.
+    Nothing here rewrites the index, the rolling manifest, or the pending pin.
+    """
+    try:
+        backend = store or GitHubRevisionStore(repo)
+        prior_raw = backend.read(DEFAULT_TAG, "dates-index.json")
+        if not prior_raw:
+            return None
+        index = decode_document(prior_raw)
+        validate_index(index, repo=repo)
+        head = (index.get("revision_heads") or {}).get(run_date)
+        if not isinstance(head, dict) or not isinstance(head.get("revision"), int):
+            return None
+        root = Path(state_dir).expanduser().resolve()
+        archive, manifest = _load_selected(backend, head, run_date, root)
+        if bundle_sha256(manifest) != head.get("bundle_sha256"):
+            return None
+        from app_payload_revision_transport import encrypted_selection
+        controls = root / "revisions" / run_date / f"r{head['revision']:06d}"
+        if not encrypted_selection(backend, manifest, archive, prior_raw, controls):
+            return None
+        return RevisionPublication(archive, manifest, head, False)
+    except (RevisionError, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def publish_verified_aliases(
+    publication: RevisionPublication, *, repo: str, run_date: str, need_latest: bool,
+    update_latest: bool, pre_promotion_guard: Callable[[], None] | None,
+    pre_promotion_fence: Callable[[], ContextManager] | None,
+) -> tuple[dict[str, Any], bool, bool]:
+    """Publish compatibility aliases from an archive that already verified.
+
+    Skips history rebuild and does not replace dates-index.json.
+    """
+    from app_payload_common import dated_tag
+    from app_payload_publish import publish_payload
+    guard: dict[str, Any] = {}
+    if pre_promotion_guard is not None or pre_promotion_fence is not None:
+        guard = {"pre_promotion_guard": pre_promotion_guard,
+                 "pre_promotion_fence": pre_promotion_fence}
+    if pre_promotion_guard:
+        pre_promotion_guard()
+    dated = publish_payload(publication.archive_dir, repo=repo, tag=dated_tag(run_date), **guard)
+    if pre_promotion_guard and need_latest:
+        pre_promotion_guard()
+    latest = (publish_payload(publication.archive_dir, repo=repo, tag=DEFAULT_TAG, **guard)
+              if need_latest else False)
+    if update_latest and not need_latest:
+        from publication_status import refresh_current
+        refresh_current(repo)
+    if not dated:
+        raise RuntimeError("dated compatibility alias not verified")
+    return publication.manifest, dated, latest
+
+
 def publish_revision_bundle(
     payload_dir: Path, *, state_dir: Path, repo: str = DEFAULT_REPO,
     consumer_commit: str | None = None, enabled: bool = False, store: Any = None,
