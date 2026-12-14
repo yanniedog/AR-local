@@ -48,6 +48,11 @@ PUBLISH_PUBLISHED = "published"
 PUBLISH_WITHHELD = "withheld"
 PUBLISH_FAILED = "failed"
 PUBLISH_SUPERSEDED = "superseded"
+# Dated v1 verified; macro, outlook, or dates-index readback has not released the pin.
+PUBLISH_HELD = "held"
+DEFER_PAYLOAD_SIDECAR_ENV = "AR_LOCAL_DEFER_PAYLOAD_SIDECAR"
+DATED_SETTLEMENT_FILENAME = "app-payload-dated-settlement.json"
+_SIDECAR_HOLD_STATUSES = {"timeout", "error", "partial"}
 
 # The publication policy itself lives in app_payload_observation_gate so the
 # backfill path cannot drift away from it. Re-exported here because operators and
@@ -332,6 +337,102 @@ def _clear_payload_publication_pending(repo_root: Path, pointer: Optional[dict])
         fsync_directory(path.parent)
 
 
+def _run_post_proof_sidecars(repo_root: Path, exports: Path, manifest: dict,
+                             payload_state: Path) -> str:
+    """Refresh macro and v2 after dated proof. Return a hold reason, or ''."""
+    import app_payload
+    try:
+        macro = refresh_economic_data(repo_root) or {}
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"[pi_daily_sync] macro refresh isolated error={type(error).__name__}",
+              file=sys.stderr)
+        return "sidecar_timeout" if isinstance(error, subprocess.TimeoutExpired) else "sidecar_oserror"
+    if not isinstance(macro, dict):
+        macro = {}
+    status = str(macro.get("status") or "ok")
+    if status in _SIDECAR_HOLD_STATUSES:
+        print(f"[pi_daily_sync] macro refresh isolated status={status}", file=sys.stderr)
+        return f"sidecar_{status}"
+    try:
+        v2_manifest, published_v2 = app_payload.build_and_publish_v2(
+            exports, v1_manifest=manifest, out_dir=payload_state / "v2",
+            economic_store_path=DEFAULT_MACRO_STORE_PATH,
+        )
+        pruned_v2 = prune_payload_staging(payload_state / "v2", app_payload.V2_MANIFEST_FILENAME)
+        print(
+            "[pi_daily_sync] app_payload v2 finished "
+            f"run_date={v2_manifest.get('run_date', '')} "
+            f"capabilities={v2_manifest.get('capabilities', [])} "
+            f"published={published_v2} pruned_local_assets={pruned_v2} exit=0"
+        )
+        if not published_v2:
+            return "sidecar_v2_not_confirmed"
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"[pi_daily_sync] economic outlook isolated error={type(error).__name__}",
+              file=sys.stderr)
+        return "sidecar_timeout" if isinstance(error, subprocess.TimeoutExpired) else "sidecar_oserror"
+    except Exception as error:  # noqa: BLE001 - dated v1 is already verified
+        print(f"[pi_daily_sync] economic outlook isolated error={type(error).__name__}",
+              file=sys.stderr)
+        return "sidecar_outlook"
+    return ""
+
+
+def _publication_source_key(pointer: Optional[dict]) -> str:
+    if not isinstance(pointer, dict) or not pointer:
+        return ""
+    return publication_source_key({"pointer": pointer})
+
+
+def _dates_index_readback_ok(repo_root: Path, run_date: str) -> bool:
+    """True only after encrypted readback, not because the date is already indexed."""
+    if not run_date:
+        return False
+    from app_payload_revisions import verified_public_head
+    state = data_state_root(repo_root) / "app-payload" / "v1" / "revision-history"
+    return verified_public_head(run_date, state_dir=state) is not None
+
+
+def _write_dated_settlement(repo_root: Path, *, run_date: str, source_key: str,
+                            index_readback: bool) -> None:
+    atomic_replace_json(data_state_root(repo_root) / DATED_SETTLEMENT_FILENAME, {
+        "schema_version": 1, "dated_verified": True, "run_date": run_date,
+        "source_key": source_key, "index_readback": bool(index_readback),
+    })
+
+
+def release_publication_pin(repo_root: Path, outcome: str, pointer: Optional[dict]) -> str:
+    """Advance the pending pin only after dates-index encrypted readback.
+
+    The watchdog child records settlement and leaves the pin for the sidecar,
+    which runs outside the history budget. A sidecar or readback failure keeps
+    the current day pending and does not roll back the dated publish.
+    """
+    from app_payload_revisions import revision_mode_enabled
+    if outcome == PUBLISH_SUPERSEDED:
+        if os.environ.get(DEFER_PAYLOAD_SIDECAR_ENV) == "1":
+            return "deferred"
+        clear_payload_publication_pending(repo_root, pointer)
+        return "cleared"
+    if outcome not in {PUBLISH_PUBLISHED, PUBLISH_HELD}:
+        return outcome
+    day = str((pointer or {}).get("observation_date") or "")
+    index_ok = not revision_mode_enabled() or _dates_index_readback_ok(repo_root, day)
+    if os.environ.get(DEFER_PAYLOAD_SIDECAR_ENV) == "1":
+        _write_dated_settlement(repo_root, run_date=day, source_key=_publication_source_key(pointer),
+                                index_readback=index_ok and outcome == PUBLISH_PUBLISHED)
+        print(f"[pi_daily_sync] dated publish verified; sidecar deferred "
+              f"run_date={day} index_readback={index_ok}")
+        return "deferred"
+    if outcome == PUBLISH_HELD or not index_ok:
+        reason = "sidecar" if outcome == PUBLISH_HELD else "dates_index_readback_pending"
+        print(f"[pi_daily_sync] dated publish verified; pending pin held "
+              f"run_date={day} reason={reason}", file=sys.stderr)
+        return "held"
+    clear_payload_publication_pending(repo_root, pointer)
+    return "cleared"
+
+
 def _read_observation_pointer(state_dir: Path, name: str) -> dict:
     path = state_dir / "observation-pointers-v2" / name
     try:
@@ -564,39 +665,18 @@ def maybe_publish_app_payload(repo_root: Path, pointer: Optional[dict] = None) -
         )
         publication_failure_reason = ("rolling_manifest_not_confirmed" if dated_confirmed
                                       else "dated_manifest_not_confirmed")
+        post_proof_hold = ""
+        defer_sidecar = os.environ.get(DEFER_PAYLOAD_SIDECAR_ENV) == "1"
         if v2_eligible and not v2_publication_allowed():
             print(
                 "[pi_daily_sync] app_payload v2 skipped "
                 "reason=payload_encryption_enabled_plaintext_v2_forbidden"
             )
-        elif v2_eligible:
-            try:
-                refresh_economic_data(repo_root)
-                v2_manifest, published_v2 = app_payload.build_and_publish_v2(
-                    exports,
-                    v1_manifest=manifest,
-                    out_dir=payload_state / "v2",
-                    economic_store_path=DEFAULT_MACRO_STORE_PATH,
-                )
-                if not published_v2:
-                    outcome = PUBLISH_FAILED
-                    publication_failure_reason = "v2_not_confirmed"
-                pruned_v2 = prune_payload_staging(
-                    payload_state / "v2", app_payload.V2_MANIFEST_FILENAME
-                )
-                print(
-                    "[pi_daily_sync] app_payload v2 finished "
-                    f"run_date={v2_manifest.get('run_date', '')} "
-                    f"capabilities={v2_manifest.get('capabilities', [])} "
-                    f"published={published_v2} pruned_local_assets={pruned_v2} exit=0"
-                )
-            except Exception as v2_exc:  # noqa: BLE001 - v1 is already complete
-                outcome = PUBLISH_FAILED
-                publication_failure_reason = "v2_publication_failed"
-                print(
-                    "[pi_daily_sync] app_payload v2 failed "
-                    f"(v1 preserved; publication retry pending) error={v2_exc!r} exit=0"
-                )
+        elif v2_eligible and not defer_sidecar and outcome == PUBLISH_PUBLISHED:
+            # Macro and the economic outlook run after the dated proof. Their
+            # failure must not un-publish that proof or share its deadline.
+            post_proof_hold = _run_post_proof_sidecars(
+                repo_root, exports, manifest, payload_state)
         from app_payload_revisions import revision_mode_enabled
 
         if (published_dated or published_latest) and not revision_mode_enabled():
@@ -605,11 +685,19 @@ def maybe_publish_app_payload(repo_root: Path, pointer: Optional[dict] = None) -
                 app_payload.refresh_dates_index(
                     runs_root, out_dir=payload_state / "v1-dates-index"
                 )
-            except Exception as idx_exc:  # noqa: BLE001 - index is informational
+            except Exception as idx_exc:  # noqa: BLE001 - dated proof stays settled
+                post_proof_hold = post_proof_hold or "dates_index"
                 print(
                     f"[pi_daily_sync] app_payload dates-index refresh failed "
-                    f"(non-fatal) error={idx_exc!r}"
+                    f"(dated publish preserved) error={idx_exc!r}"
                 )
+        if post_proof_hold and outcome == PUBLISH_PUBLISHED:
+            print(
+                "[pi_daily_sync] dated publish verified; pending pin held "
+                f"run_date={run_date} reason={post_proof_hold}",
+                file=sys.stderr,
+            )
+            return PUBLISH_HELD
         if outcome != PUBLISH_PUBLISHED:
             print(
                 "[pi_daily_sync] app_payload publication incomplete "
@@ -754,8 +842,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                             return 0
                         pending_pointer = selected.get("pointer")
                     outcome = maybe_publish_app_payload(REPO_ROOT, pending_pointer)
-                    if outcome in {PUBLISH_PUBLISHED, PUBLISH_SUPERSEDED}:
-                        clear_payload_publication_pending(REPO_ROOT, pending_pointer)
+                    disposition = release_publication_pin(REPO_ROOT, outcome, pending_pointer)
+                    if disposition == "cleared":
                         # A killed older publisher must not strand a newer finalized
                         # capture whose wrapper never reached publication intent.
                         current = current_publication_pointer(REPO_ROOT)
@@ -831,12 +919,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                 mark_payload_publication_pending(REPO_ROOT, "publication_started", pointer,
                                                   allow_policy_supersession=True)
                 outcome = maybe_publish_app_payload(REPO_ROOT, pointer or None)
-                if outcome in {PUBLISH_PUBLISHED, PUBLISH_SUPERSEDED}:
-                    clear_payload_publication_pending(REPO_ROOT, pointer)
-                    if outcome == PUBLISH_SUPERSEDED:
-                        current = current_publication_pointer(REPO_ROOT)
-                        if current and current != pointer:
-                            mark_payload_publication_pending(REPO_ROOT, 'public_pricing_source_changed', current)
+                disposition = release_publication_pin(REPO_ROOT, outcome, pointer)
+                if disposition == "cleared" and outcome == PUBLISH_SUPERSEDED:
+                    current = current_publication_pointer(REPO_ROOT)
+                    if current and current != pointer:
+                        mark_payload_publication_pending(REPO_ROOT, 'public_pricing_source_changed', current)
                 elif outcome == PUBLISH_FAILED:
                     mark_payload_publication_pending(
                         REPO_ROOT, "publish_failed", pointer

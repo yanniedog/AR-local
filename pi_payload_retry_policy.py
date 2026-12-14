@@ -14,6 +14,11 @@ from ar_local_pi_runtime import data_state_root
 from cdr_atomic import atomic_write_json, canonical_json_bytes
 from cdr_file_lock import FileLock
 
+# History rebuild, upload, bundle_sha256, and encrypted readback only.
+# Measured 2026-12-14: bank-rate history inside build_and_publish_dual took 1403s
+# of this 1800s child budget, then the same process was killed during macro refresh.
+# Do not fold macro or the economic-outlook sidecar back into this clock. Raise it
+# only when a later history-plus-upload-plus-readback run exceeds 1800s on purpose.
 PAYLOAD_TIMEOUT_SECONDS = 30 * 60
 CLEANUP_SECONDS = 45
 RETRY_BASE_SECONDS = 60 * 60

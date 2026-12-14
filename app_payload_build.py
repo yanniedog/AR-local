@@ -811,6 +811,7 @@ def build_and_publish_dual(
     pre_promotion_guard: Callable[[], None] | None = None,
     pre_promotion_fence: Callable[[], ContextManager] | None = None,
     optional_evidence: Any = None,
+    revision_store: Any = None,
 ) -> Tuple[Dict[str, Any], bool, bool]:
     """Build + publish immutable dated snapshot and rolling latest (when allowed).
 
@@ -862,7 +863,16 @@ def build_and_publish_dual(
             if original_guard: original_guard()
             optional_evidence.check()
         pre_promotion_guard = guard
-    if resumed is None:
+    verified = None
+    if revisions and resumed is None and state_dir is not None:
+        history = state_dir / "revision-history"
+        # First publish of a day has no local revision tree and must scan history.
+        # A settle attempt reuses the public head only when both publish checks pass.
+        if revision_store is not None or (history / "revisions" / run_date).is_dir():
+            from app_payload_revisions import verified_public_head
+            verified = verified_public_head(
+                run_date, state_dir=history, repo=repo, store=revision_store)
+    if resumed is None and verified is None:
         data = _app_payload("_compute_payload")(
             exports_dir,
             include_history=need_latest or revisions,
@@ -883,6 +893,13 @@ def build_and_publish_dual(
         data['public_rates_receipt'] = public_rates_receipt
 
     if revisions:
+        if verified is not None:
+            from app_payload_revisions import publish_verified_aliases
+            return publish_verified_aliases(
+                verified, repo=repo, run_date=run_date, need_latest=need_latest,
+                update_latest=update_latest, pre_promotion_guard=pre_promotion_guard,
+                pre_promotion_fence=pre_promotion_fence,
+            )
         # The caller holds the production lock through archive verification,
         # selected-head promotion and both compatibility aliases.
         full_dir = state_dir / "v1-latest"

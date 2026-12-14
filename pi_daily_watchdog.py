@@ -148,6 +148,57 @@ def run_recovery_ingest(date_text: str, timeout_seconds: float, generation: str)
                      timeout_seconds=timeout_seconds, expected_generation=generation)
 
 
+def _sidecar_after_dated_proof(admission: dict) -> dict | None:
+    """Run macro after a verified dated publish. Failure holds the pin.
+
+    None means the dated child did not leave a settlement receipt; the caller
+    keeps the previous pending-marker result. A receipt with a failed sidecar
+    or a failed dates-index readback does not mark the dated publish failed.
+    """
+    import pi_daily_sync as sync
+    path = sync.data_state_root(REPO_ROOT) / sync.DATED_SETTLEMENT_FILENAME
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return None
+    if (not isinstance(receipt, dict) or receipt.get("dated_verified") is not True
+            or receipt.get("source_key") != admission.get("source_key")):
+        return None
+    try:
+        sidecar = sync.refresh_economic_data(REPO_ROOT) or {}
+    except (OSError, subprocess.SubprocessError) as error:
+        sidecar = {"status": "timeout" if isinstance(error, subprocess.TimeoutExpired) else "error",
+                   "message": type(error).__name__}
+    if not isinstance(sidecar, dict):
+        sidecar = {}
+    status = str(sidecar.get("status") or "error")
+    index_ok = receipt.get("index_readback") is True
+    if status in {"timeout", "error", "partial"} or not index_ok:
+        reason = "dates_index_readback_pending" if not index_ok else f"sidecar_{status}"
+        print(f"pi_daily_watchdog: dated publish remains verified; pin held reason={reason}",
+              file=sys.stderr)
+        try:
+            path.write_text(json.dumps({
+                **receipt, "sidecar_status": status,
+                "sidecar_error": sidecar.get("message") or reason,
+            }, sort_keys=True) + "\n", encoding="utf-8")
+        except OSError as error:
+            print(f"pi_daily_watchdog: sidecar receipt record failed reason={type(error).__name__}",
+                  file=sys.stderr)
+        finish_retry(REPO_ROOT, admission, succeeded=True, reason=reason)
+        return {"status": "held", "reason": reason, "dated_verified": True}
+    pending = sync.read_payload_publication_pending(REPO_ROOT)
+    match = next((item for item in publication_retry_candidates(pending)
+                  if publication_source_key(item) == admission.get("source_key")), None)
+    if match is None:
+        print("pi_daily_watchdog: dated publish remains verified; pin held reason=source_missing",
+              file=sys.stderr)
+        finish_retry(REPO_ROOT, admission, succeeded=True, reason="source_missing")
+        return {"status": "held", "reason": "source_missing", "dated_verified": True}
+    sync.clear_payload_publication_pending(REPO_ROOT, match.get("pointer"))
+    return None
+
+
 def run_payload_retry(dry_run: bool, *, source_key: str | None = None) -> dict:
     if not _app_payload_enabled():
         return {"status": "deferred", "reason": "publication_disabled"}
@@ -176,11 +227,17 @@ def run_payload_retry(dry_run: bool, *, source_key: str | None = None) -> dict:
     if dry_run:
         print(f"DRY RUN: would run {shlex.join(cmd)}")
         return {"status": "dry_run"}
+    # Macro and the economic outlook stay outside this 1800s history budget.
+    child_env = dict(os.environ)
+    child_env["AR_LOCAL_DEFER_PAYLOAD_SIDECAR"] = "1"
     try:
-        run_ingest_process_group(cmd, timeout_seconds=SUBPROCESS_PAYLOAD_TIMEOUT_SEC)
+        run_ingest_process_group(cmd, timeout_seconds=SUBPROCESS_PAYLOAD_TIMEOUT_SEC, env=child_env)
     except (OSError, subprocess.SubprocessError) as error:
         finish_retry(REPO_ROOT, admission, succeeded=False, reason=type(error).__name__)
         raise
+    held = _sidecar_after_dated_proof(admission)
+    if held is not None:
+        return held
     pending = payload_publication_pending(REPO_ROOT)
     next_source = read_payload_publication_pending(REPO_ROOT) if pending else {}
     outstanding = {publication_source_key(item) for item in publication_retry_candidates(next_source)}
