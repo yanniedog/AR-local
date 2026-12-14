@@ -864,14 +864,19 @@ def build_and_publish_dual(
             optional_evidence.check()
         pre_promotion_guard = guard
     verified = None
-    if revisions and resumed is None and state_dir is not None:
+    if revisions and resumed is None and optional_evidence is None and state_dir is not None:
         history = state_dir / "revision-history"
         # First publish of a day has no local revision tree and must scan history.
-        # A settle attempt reuses the public head only when both publish checks pass.
+        # A settle attempt reuses the public head only when both publish checks pass
+        # and the requested source observation is the one already in that archive.
         if revision_store is not None or (history / "revisions" / run_date).is_dir():
             from app_payload_revisions import verified_public_head
             verified = verified_public_head(
                 run_date, state_dir=history, repo=repo, store=revision_store)
+            requested = dict(source_observation) if source_observation else None
+            archived = verified.manifest.get("source_observation") if verified is not None else None
+            if verified is not None and requested is not None and archived != requested:
+                verified = None
     if resumed is None and verified is None:
         data = _app_payload("_compute_payload")(
             exports_dir,

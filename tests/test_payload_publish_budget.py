@@ -50,7 +50,7 @@ def _publish(tmp_path, store):
     )
 
 
-def _dual(tmp_path, store, monkeypatch, compute):
+def _dual(tmp_path, store, monkeypatch, compute, source=None):
     exports = tmp_path / "exports"
     (exports / "dashboard-cache").mkdir(parents=True)
     (exports / "dashboard-cache" / "latest.json").write_bytes(canonical({"run_date": DAY}))
@@ -68,6 +68,7 @@ def _dual(tmp_path, store, monkeypatch, compute):
     monkeypatch.setattr("app_payload_publish.publish_payload", alias)
     app_payload_build.build_and_publish_dual(
         exports, repo=REPO, state_dir=tmp_path / "persistent", revision_store=store,
+        source_observation=source,
     )
     return aliases
 
@@ -85,6 +86,20 @@ def test_verified_public_head_skips_history_compute(tmp_path, monkeypatch):
     assert store.promotions == 1
     assert store.objects[(DEFAULT_TAG, "dates-index.json")] == index_before
     assert published.index_changed is True
+
+
+def test_different_source_observation_still_computes_history(tmp_path, monkeypatch):
+    store = ReadbackStore()
+    _publish(tmp_path, store)
+    seen = []
+
+    def compute(*_args, **_kwargs):
+        seen.append(True)
+        raise RuntimeError("history-computed")
+
+    with pytest.raises(RuntimeError, match="history-computed"):
+        _dual(tmp_path, store, monkeypatch, compute, source={"generation_id": "newer"})
+    assert seen == [True]
 
 
 @pytest.mark.parametrize("fault", ["sha256", "readback"])
@@ -108,8 +123,13 @@ def test_failed_sha256_or_readback_still_computes_history(tmp_path, monkeypatch,
     assert seen == [True]
 
 
-def test_sidecar_timeout_does_not_advance_pending_pin(tmp_path, monkeypatch):
-    """A finished dated proof stays put when macro refresh times out."""
+@pytest.mark.parametrize("failure", [
+    subprocess.TimeoutExpired("cdr_macro_ingest.py", 180),
+    OSError("macro refresh could not start"),
+    {"status": "error", "message": "Macro refresh could not start: OSError"},
+])
+def test_sidecar_timeout_does_not_advance_pending_pin(tmp_path, monkeypatch, failure):
+    """A finished dated proof stays put when macro refresh times out or cannot start."""
     state = tmp_path / "state"
     monkeypatch.setattr(sync, "data_state_root", lambda _repo: state)
     monkeypatch.setattr(policy, "data_state_root", lambda _repo: state)
@@ -131,22 +151,31 @@ def test_sidecar_timeout_does_not_advance_pending_pin(tmp_path, monkeypatch):
     monkeypatch.setattr(watchdog, "finish_retry", lambda repo, attempt, **kwargs:
                         real_finish(repo, attempt, now_utc=_local_time(), **kwargs))
 
+    monkeypatch.setattr(watchdog, "sidecar_window_reason", lambda *args, **kwargs: "")
+
     def launch(_cmd, timeout_seconds=None, env=None):
         assert timeout_seconds == watchdog.PAYLOAD_TIMEOUT_SECONDS == 1800
         assert env["AR_LOCAL_DEFER_PAYLOAD_SIDECAR"] == "1"
+        assert env[policy.ATTEMPT_ID_ENV]
+        receipt = json.loads((state / sync.DATED_SETTLEMENT_FILENAME).read_text(encoding="utf-8"))
+        receipt["attempt_id"] = env[policy.ATTEMPT_ID_ENV]
+        (state / sync.DATED_SETTLEMENT_FILENAME).write_text(json.dumps(receipt), encoding="utf-8")
 
     def timed_out(_repo):
-        raise subprocess.TimeoutExpired("cdr_macro_ingest.py", 180)
+        if isinstance(failure, BaseException):
+            raise failure
+        return failure
 
     monkeypatch.setattr(watchdog, "run_ingest_process_group", launch)
     monkeypatch.setattr(sync, "refresh_economic_data", timed_out)
     result = watchdog.run_payload_retry(False)
     pending = sync.read_payload_publication_pending(tmp_path)
     receipt = json.loads((state / sync.DATED_SETTLEMENT_FILENAME).read_text(encoding="utf-8"))
+    expected_error = type(failure).__name__ if isinstance(failure, BaseException) else failure["message"]
     assert result["status"] == "held" and result["dated_verified"] is True
     assert result["reason"] == "sidecar_timeout"
     assert pending["pointer"] == day12
     assert pending["queued_pointers"] == [day13]
     assert receipt["sidecar_status"] == "timeout"
-    assert receipt["sidecar_error"] == "TimeoutExpired"
+    assert receipt["sidecar_error"] == expected_error
     assert watchdog.SUBPROCESS_PAYLOAD_TIMEOUT_SEC == 1800

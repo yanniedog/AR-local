@@ -40,8 +40,8 @@ PENDING = {"pointer": {"observation_date": "2026-10-01", "generation_id": "octob
     ((1, 0, 0), "protected_natural_ingest_window"),
     ((3, 29, 59), "protected_natural_ingest_window"),
     ((3, 30, 0), ""),
-    ((23, 59, 15), ""),
-    ((23, 59, 16), "insufficient_publication_window"),
+    ((23, 56, 15), ""),
+    ((23, 56, 16), "insufficient_publication_window"),
     ((22, 0, 0), ""),
 ])
 @pytest.mark.parametrize("day", [1, 4, 5])

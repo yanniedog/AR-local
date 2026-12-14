@@ -25,8 +25,9 @@ from pi_daily_sync import (
     _app_payload_enabled, payload_publication_pending, read_payload_publication_pending,
 )
 from pi_payload_retry_policy import (
-    CLEANUP_SECONDS, PAYLOAD_TIMEOUT_SECONDS, finish_retry, publication_retry_candidates,
-    publication_source_key, retry_admission,
+    ATTEMPT_ID_ENV, CLEANUP_SECONDS, PAYLOAD_TIMEOUT_SECONDS, classify_macro_sidecar,
+    finish_retry, macro_sidecar_hold, publication_retry_candidates, publication_source_key,
+    retry_admission, sidecar_window_reason,
 )
 from pi_payload_freshness import check_publication
 from pi_payload_continuity import reconcile_missing_publication
@@ -148,54 +149,109 @@ def run_recovery_ingest(date_text: str, timeout_seconds: float, generation: str)
                      timeout_seconds=timeout_seconds, expected_generation=generation)
 
 
-def _sidecar_after_dated_proof(admission: dict) -> dict | None:
-    """Run macro after a verified dated publish. Failure holds the pin.
+def _hold_verified_pin(path: Path, receipt: dict, admission: dict, reason: str,
+                       sidecar_status: str, message: str) -> dict:
+    print(f"pi_daily_watchdog: dated publish remains verified; pin held reason={reason}",
+          file=sys.stderr)
+    try:
+        path.write_text(json.dumps({
+            **receipt, "sidecar_status": sidecar_status, "sidecar_error": message or reason,
+        }, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"pi_daily_watchdog: sidecar receipt record failed reason={type(error).__name__}",
+              file=sys.stderr)
+    finish_retry(REPO_ROOT, admission, succeeded=True, reason=reason)
+    return {"status": "held", "reason": reason, "dated_verified": True}
 
-    None means the dated child did not leave a settlement receipt; the caller
-    keeps the previous pending-marker result. A receipt with a failed sidecar
-    or a failed dates-index readback does not mark the dated publish failed.
-    """
+
+def _current_settlement(admission: dict) -> tuple[Path, dict] | None:
     import pi_daily_sync as sync
     path = sync.data_state_root(REPO_ROOT) / sync.DATED_SETTLEMENT_FILENAME
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError):
         return None
+    attempt = str(admission.get("attempt_id") or "")
     if (not isinstance(receipt, dict) or receipt.get("dated_verified") is not True
-            or receipt.get("source_key") != admission.get("source_key")):
+            or receipt.get("source_key") != admission.get("source_key")
+            or not attempt or receipt.get("attempt_id") != attempt):
         return None
+    return path, receipt
+
+
+def _deferred_outlook(receipt: dict) -> str:
+    """Publish v2 outside the history child. '' means the pin may advance."""
+    if receipt.get("v2_eligible") is not True:
+        return ""
+    import app_payload
+    import pi_daily_sync as sync
+    source_path = sync.data_state_root(REPO_ROOT) / sync.V2_SOURCE_FILENAME
     try:
-        sidecar = sync.refresh_economic_data(REPO_ROOT) or {}
+        source = json.loads(source_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return "sidecar_v2_not_confirmed"
+    if (not isinstance(source, dict) or source.get("attempt_id") != receipt.get("attempt_id")):
+        return "sidecar_v2_not_confirmed"
+    pointer = {"export_path": source.get("exports_relative") or ""}
+    exports = sync._exports_from_pointer(sync.data_state_root(REPO_ROOT), pointer)
+    manifest = source.get("v1_manifest")
+    if exports is None or not isinstance(manifest, dict):
+        return "sidecar_v2_not_confirmed"
+    try:
+        _manifest, published = app_payload.build_and_publish_v2(
+            exports, v1_manifest=manifest, out_dir=sync.data_state_root(REPO_ROOT) / "app-payload" / "v2",
+            economic_store_path=sync.DEFAULT_MACRO_STORE_PATH,
+        )
     except (OSError, subprocess.SubprocessError) as error:
-        sidecar = {"status": "timeout" if isinstance(error, subprocess.TimeoutExpired) else "error",
-                   "message": type(error).__name__}
-    if not isinstance(sidecar, dict):
-        sidecar = {}
-    status = str(sidecar.get("status") or "error")
+        if isinstance(error, (subprocess.TimeoutExpired, OSError)):
+            return "sidecar_timeout"
+        return "sidecar_oserror"
+    except Exception as error:  # noqa: BLE001 - dated v1 stays verified
+        print(f"pi_daily_watchdog: outlook isolated error={type(error).__name__}", file=sys.stderr)
+        return "sidecar_outlook"
+    return "" if published else "sidecar_v2_not_confirmed"
+
+
+def _sidecar_after_dated_proof(admission: dict) -> dict | None:
+    """Run macro and v2 after a verified dated publish. Failure holds the pin.
+
+    None means this attempt left no matching settlement. A stale receipt from
+    another attempt cannot release the pin. Sidecar failure does not roll back
+    the dated publish.
+    """
+    import pi_daily_sync as sync
+    loaded = _current_settlement(admission)
+    if loaded is None:
+        return None
+    path, receipt = loaded
+    window = sidecar_window_reason()
+    if window:
+        return _hold_verified_pin(path, receipt, admission, window, "deferred", window)
+    caught = None
+    try:
+        raw = sync.refresh_economic_data(REPO_ROOT) or {}
+    except (OSError, subprocess.SubprocessError) as error:
+        raw = {}
+        caught = error
+    sidecar = classify_macro_sidecar(raw, caught)
+    status = macro_sidecar_hold(sidecar)
     index_ok = receipt.get("index_readback") is True
-    if status in {"timeout", "error", "partial"} or not index_ok:
+    if status or not index_ok:
         reason = "dates_index_readback_pending" if not index_ok else f"sidecar_{status}"
-        print(f"pi_daily_watchdog: dated publish remains verified; pin held reason={reason}",
-              file=sys.stderr)
-        try:
-            path.write_text(json.dumps({
-                **receipt, "sidecar_status": status,
-                "sidecar_error": sidecar.get("message") or reason,
-            }, sort_keys=True) + "\n", encoding="utf-8")
-        except OSError as error:
-            print(f"pi_daily_watchdog: sidecar receipt record failed reason={type(error).__name__}",
-                  file=sys.stderr)
-        finish_retry(REPO_ROOT, admission, succeeded=True, reason=reason)
-        return {"status": "held", "reason": reason, "dated_verified": True}
+        return _hold_verified_pin(
+            path, receipt, admission, reason, status or "readback",
+            str(sidecar.get("message") or reason))
+    outlook = _deferred_outlook(receipt)
+    if outlook:
+        status = "timeout" if outlook == "sidecar_timeout" else "error"
+        return _hold_verified_pin(path, receipt, admission, outlook, status, outlook)
     pending = sync.read_payload_publication_pending(REPO_ROOT)
     match = next((item for item in publication_retry_candidates(pending)
                   if publication_source_key(item) == admission.get("source_key")), None)
     if match is None:
-        print("pi_daily_watchdog: dated publish remains verified; pin held reason=source_missing",
-              file=sys.stderr)
-        finish_retry(REPO_ROOT, admission, succeeded=True, reason="source_missing")
-        return {"status": "held", "reason": "source_missing", "dated_verified": True}
+        return _hold_verified_pin(path, receipt, admission, "source_missing", "error", "source_missing")
     sync.clear_payload_publication_pending(REPO_ROOT, match.get("pointer"))
+    sync.queue_drive_backup("repair-publication")
     return None
 
 
@@ -230,6 +286,7 @@ def run_payload_retry(dry_run: bool, *, source_key: str | None = None) -> dict:
     # Macro and the economic outlook stay outside this 1800s history budget.
     child_env = dict(os.environ)
     child_env["AR_LOCAL_DEFER_PAYLOAD_SIDECAR"] = "1"
+    child_env[ATTEMPT_ID_ENV] = str(admission.get("attempt_id") or "")
     try:
         run_ingest_process_group(cmd, timeout_seconds=SUBPROCESS_PAYLOAD_TIMEOUT_SEC, env=child_env)
     except (OSError, subprocess.SubprocessError) as error:
