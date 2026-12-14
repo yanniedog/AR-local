@@ -115,3 +115,28 @@ def test_pressure_startup_failure_prevents_workload_launch(canary_args, monkeypa
     monkeypatch.setattr(service, 'ServiceCompanion', Companion)
     monkeypatch.setattr(activate, 'run', lambda *a, **k: pytest.fail('workload must not launch'))
     with pytest.raises(ValueError, match='initial service failed'): activate.canary(args)
+
+
+@pytest.mark.parametrize("publication", [False, True])
+def test_wrong_resource_profile_prevents_both_receipts(canary_args, monkeypatch, publication):
+    import pi_publication_recovery_canary as recovery
+    import pi_cdr_quality_resources as resources
+    from tests.test_cdr_quality_resources import receipt
+
+    args = canary_args
+    # Both launchers request legacy by default. Supply a mismatched unit
+    # receipt and let the real profile check reject it before any PASS write.
+    wrong = receipt()
+    wrong["schema"] = resources.PRESSURE_SCHEMA
+    monkeypatch.setattr(activate, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(activate, "read", lambda path: wrong if path.name == "resources.json"
+                        else pytest.fail("worker read before profile validation"))
+    monkeypatch.setattr(recovery, "verify_inputs", lambda opts: {})
+    monkeypatch.setattr(recovery, "datetime", activate.datetime)
+    with pytest.raises(ValueError, match="expected pressure profile"):
+        if publication:
+            recovery._locked_replay(args)
+        else:
+            activate.canary(args)
+    assert not (args.operation / "canary.json").exists()
+    assert not (args.operation / "publication-replay.json").exists()
