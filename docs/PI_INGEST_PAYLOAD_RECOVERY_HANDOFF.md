@@ -38291,3 +38291,24 @@ the guarded exact-commit canary and deployment before retrying the selected
 captures. The restricted canary and production accounts and recovery receipt
 directory were absent in the live check. Preserve both pending observations.
 Recovery requires dated and rolling public readback after publication.
+
+## 2026-12-14 11:56 AEDT — Isolated publication replay for December 12–14
+
+The December 14 primary joined the queue. All three raw archive receipts
+passed. The original launcher refused the isolated recovery commit because
+it differs from authoritative main. The rollback check independently refused
+main because the queued observations require the deployed daily sync bytes.
+
+The operator approved isolated publication recovery with the reviewed #1276
+decimal change and its regression tests only. The reviewed controller must
+run from exact current main with the existing shared queue, prepared Python
+and a fresh operation directory. Use pi_publication_recovery_canary.py with
+the pinned isolated candidate, deployed production and data paths, reviewed
+dispositions and exact controller commit. Use -B to avoid bytecode in either
+checkout. The full worker retains the protected mounts, resource guard,
+source audit and rollback contract. A publication-replay.json receipt is
+private replay evidence only. It cannot authorize seal or activation.
+
+Preserve the deployed checkout. Require unchanged evidence, locked retries of
+the original observations with standard revision checks and dated, rolling
+and index readback. Stop on a failed gate. No publication is claimed here.
