@@ -49,10 +49,10 @@ def caller_validation_nodes(caller):
     end = next(i for i,n in enumerate(function.body[start:], start)
                if isinstance(n,ast.Expr) and isinstance(n.value,ast.Call)
                and isinstance(n.value.func,ast.Name) and n.value.func.id == 'require_receipt')
-    return function.body[start:-1] if caller == 'canary' else function.body[start:end+1]
+    return function.body[start:-1] if caller == '_run_canary_unit' else function.body[start:end+1]
 
 
-@pytest.mark.parametrize('caller', ['canary', 'seal'])
+@pytest.mark.parametrize('caller', ['_run_canary_unit', 'seal'])
 def test_actual_caller_validation_forwards_its_requested_profile_before_writing(caller):
     # Execute the actual finalization/validation statements, substituting only
     # filesystem artifact providers. No systemd/HTTP/Pi process is launched.
