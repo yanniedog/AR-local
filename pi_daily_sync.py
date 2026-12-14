@@ -442,7 +442,8 @@ def _write_dated_settlement(repo_root: Path, *, run_date: str, source_key: str,
     })
 
 
-def release_publication_pin(repo_root: Path, outcome: str, pointer: Optional[dict]) -> str:
+def release_publication_pin(repo_root: Path, outcome: str, pointer: Optional[dict],
+                            *, source_key: str = "") -> str:
     """Advance the pending pin only after dates-index encrypted readback.
 
     The watchdog child records settlement and leaves the pin for the sidecar,
@@ -458,7 +459,12 @@ def release_publication_pin(repo_root: Path, outcome: str, pointer: Optional[dic
     day = str((pointer or {}).get("observation_date") or "")
     index_ok = not revision_mode_enabled() or _dates_index_readback_ok(repo_root, day)
     if os.environ.get(DEFER_PAYLOAD_SIDECAR_ENV) == "1":
-        _write_dated_settlement(repo_root, run_date=day, source_key=_publication_source_key(pointer),
+        key = source_key or _publication_source_key(pointer)
+        if not key or not day:
+            print(f"[pi_daily_sync] dated publish verified; pending pin held "
+                  f"reason=unresolved_observation run_date={day}", file=sys.stderr)
+            return "held"
+        _write_dated_settlement(repo_root, run_date=day, source_key=key,
                                 index_readback=index_ok and outcome == PUBLISH_PUBLISHED)
         print(f"[pi_daily_sync] dated publish verified; sidecar deferred "
               f"run_date={day} index_readback={index_ok}")
@@ -883,8 +889,12 @@ def main(argv: Optional[list[str]] = None) -> int:
                             print("[pi_daily_sync] retry deferred reason=source_no_longer_pending", flush=True)
                             return 0
                         pending_pointer = selected.get("pointer")
+                    if not pending_pointer:
+                        pending_pointer = current_publication_pointer(REPO_ROOT) or None
                     outcome = maybe_publish_app_payload(REPO_ROOT, pending_pointer)
-                    disposition = release_publication_pin(REPO_ROOT, outcome, pending_pointer)
+                    disposition = release_publication_pin(
+                        REPO_ROOT, outcome, pending_pointer,
+                        source_key=str(args.publication_source_key or ""))
                     if disposition == "cleared":
                         # A killed older publisher must not strand a newer finalized
                         # capture whose wrapper never reached publication intent.

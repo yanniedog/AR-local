@@ -180,3 +180,17 @@ def test_sidecar_timeout_does_not_advance_pending_pin(tmp_path, monkeypatch, fai
     assert receipt["sidecar_status"] == "timeout"
     assert receipt["sidecar_error"] == expected_error
     assert watchdog.SUBPROCESS_PAYLOAD_TIMEOUT_SEC == 1800
+
+
+def test_legacy_retry_settles_the_resolved_observation(tmp_path, monkeypatch):
+    monkeypatch.setattr(sync, "data_state_root", lambda _repo: tmp_path)
+    monkeypatch.setattr("app_payload_revisions.revision_mode_enabled", lambda: False)
+    monkeypatch.setenv(sync.DEFER_PAYLOAD_SIDECAR_ENV, "1")
+    monkeypatch.setenv(policy.ATTEMPT_ID_ENV, "attempt-1")
+    key = "ab" * 32
+    pointer = {"observation_date": "2026-12-13", "generation_id": "legacy"}
+    assert sync.release_publication_pin(
+        tmp_path, sync.PUBLISH_PUBLISHED, pointer, source_key=key) == "deferred"
+    receipt = json.loads(sync.dated_settlement_path(tmp_path, key).read_text(encoding="utf-8"))
+    assert receipt["run_date"] == "2026-12-13" and receipt["source_key"] == key
+    assert sync.release_publication_pin(tmp_path, sync.PUBLISH_PUBLISHED, None) == "held"
