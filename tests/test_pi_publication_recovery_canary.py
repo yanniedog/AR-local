@@ -84,6 +84,7 @@ def test_lock_conflict_blocks_replay(args, monkeypatch):
 def test_replay_cannot_issue_activation_evidence(args, monkeypatch, mode):
     def run(opts, authorization, extension, closing):
         assert opts.expected_commit == recovery.CANDIDATE and closing == 123
+        assert opts.canary_minutes == 150
         assert authorization is extension is None
         opts.operation.mkdir()
         if mode == "drift":

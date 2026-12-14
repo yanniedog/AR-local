@@ -94,6 +94,9 @@ def replay(args) -> None:
 def _locked_replay(args) -> None:
     before = verify_inputs(args)
     args.expected_commit = CANDIDATE
+    # Full real-history replays on the Pi exceeded 106 minutes in December.
+    # Use the existing bounded profile, with the normal earlier quiet cutoff.
+    args.canary_minutes = 150
     args.python = Path(sys.executable)
     closing = deadline(datetime.now(quality.TZ), None)
     result = quality._run_canary_unit(args, None, None, closing)

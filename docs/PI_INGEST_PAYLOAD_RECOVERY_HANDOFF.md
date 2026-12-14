@@ -38312,3 +38312,11 @@ private replay evidence only. It cannot authorize seal or activation.
 Preserve the deployed checkout. Require unchanged evidence, locked retries of
 the original observations with standard revision checks and dated, rolling
 and index readback. Stop on a failed gate. No publication is claimed here.
+
+## 2026-12-14 14:30 AEDT — Private replay budget
+
+December 3 and 5 successful full canaries took about 106 and 110 minutes.
+The one-time controller selects the existing 150-minute canary option from
+#1234. Use the corresponding 9,600-second shared queue limit, preserving
+the earlier quiet cutoff, cleanup and all resource checks. Require the exact
+150-minute resource receipt before accepting this private replay.
