@@ -38320,3 +38320,92 @@ The one-time controller selects the existing 150-minute canary option from
 #1234. Use the corresponding 9,600-second shared queue limit, preserving
 the earlier quiet cutoff, cleanup and all resource checks. Require the exact
 150-minute resource receipt before accepting this private replay.
+
+## Entry `HANDOFF-20261215T211927+1100` -- Publication retry source repair
+
+Created 2026-12-15 21:19:27 Australia/Hobart (2026-12-15 10:19:27 UTC) by Codex for the operator.
+Result **BLOCKED** at runtime acceptance. Previous entry 2026-12-14 14:30
+AEDT, Private replay budget. That isolated controller is historical. The
+deployed producer and public state have advanced, so do not resume that
+operation or reuse its evidence as an activation receipt.
+
+ARL-OPS-001 v1.5, document commit
+`9094a8e115958fcaf2cb36525736bd5e297e6b04`, controlled SHA-256
+`a512b7424de16dabf7d0b71db00539b4b0b653d1239749bceda6b27e05bd7ada`,
+workstation raw SHA-256
+`d7be2c8a437baba8babc4f777cd3022c004a5e1a08b8c41edba6d3e8e0a226a4`.
+Clean Pi `/srv/ar-local/AR-local` at
+`a08e5e1d43a24840c1c2dd039f9f51e76e3773bb` at 21:12 AEDT. Main moved there
+at 18:15, after natural ingest at `fb00e053`. Clean isolated AR-local
+source candidate `00a8eb3a4efd0e2b0df41414cb13009da2b71ae0` in PR #1272
+before this ledger append. No live candidate or catalog transaction, no
+new catalog sequence and no production writes in this investigation.
+Preserve D-027 rollback compatibility. Daily sync blob remains
+`00a5510e04a0e6a662cbd318743a96cec3988838`.
+
+### Capture, source and backup
+
+15 December natural ingest ran 01:00:01-01:59:18 AEDT. Capture and
+finalization succeeded with partial coverage, 250 complete, 5 partial and
+6 failed providers. Dashboard date 15 December, 3,387 products, 32,868 rates.
+The 02:59:58 raw archive receipt under
+`/var/lib/ar-local-day-archives/meta/raw-progress.jsonl` records PASS for
+`2026-12-15.tar.zst`, 313294442 bytes, SHA-256
+`caf68fb98a865fe7960c8fe5d39e4e20052431eb9f14f785944d357acf804240`
+for this generation. No independent restore claimed.
+
+Both retained partial selections matched the pending pointers and contracts.
+Paths below are relative to `/srv/ar-local/data/state`, with bytes and SHA-256.
+
+- `app-payload-publication-pending.json` 723
+  `92d57f86645472c41140e57003afd0f15d5639565df67a3d48e9a9e6ff38831c`
+- `2026-12-15.done.json` 4104
+  `b4e66de21db17ac04fe38d39687bee485b4e3200419e8ae2be7b3972a0a05c31`
+- `export-contracts-v2/2026-12-15/obs-2026-12-15-0e2dfaabf4175242.json` 3134535
+  `e24edb62fff550f7dd0ce319c9dcd01afe750d30c2d2d61970ea420bfad2586b`
+- `2026-12-12.done.json` 4103
+  `dd53ff9d3cd9e0f3c24d9c92f997e837fe0d7cf8e58026d98aeff337e2d13705`
+- `export-contracts-v2/2026-12-12/obs-2026-12-12-2a39977e6f71af7e.json` 3168202
+  `e1ff5b178673565f35381f313c513805b77daddaa81c562bf227c11fd00ed378`
+
+### Publication and next gate
+
+The observer and independent ciphertext checks agree on 14 December.
+Index 87776 bytes, SHA-256
+`fc9a6ada475c2db68ea9d77384aaf00f231b9e174e22a61e87226580704cce04`.
+December 12 is indexed with pending work after an interrupted sidecar.
+December 15 has no staged revision. Rotated logs leave its exact first
+failure unproven. SSH lacks the service key environment and cannot provide
+authenticated archive acceptance. Leave the credentials in place. The six
+calendar gaps before 29 October remain outside this backfill authority.
+
+The 14 December retained ready document used 3,486,487 of 4,194,304 decoded
+bytes. Both earlier recovery jobs took over 37 minutes. A 35-minute service
+would interrupt them. The revised service allows 50 minutes with separate
+v1, macro and v2 clocks. The rolling release has 813 assets, with 187
+slots remaining. No retry timer is installed. Local verification
+finished with 1,626 distinct passes and six POSIX-only skips after
+correcting a misplaced assertion, a newline comparison and stale sample
+tests. Systemd parsed all three proposed timer expressions. Runtime and CI
+acceptance are open. Preserve the original observations and retry records on any error.
+
+1. Run `npm run pr:gates:check -- --pr 1272` against the latest head.
+   Require CI, feedback disposition, guarded closeout and reviewed exact
+   source. Then re-evaluate D-027, the queue, rollback, resource, backup and
+   native canary gates. No activation, timer installation or schedule change
+   follows from this entry. Follow `docs/PI_PUBLICATION_RETRY.md` for review.
+2. Recheck `systemctl show ar-local-daily.timer -p NextElapseUSecRealtime`,
+   `python3 -B /usr/local/lib/shared-pi-queue/pi_shared_queue.py status`,
+   terminal ingest and backup units, selected generations, public controls and
+   retry clocks in place. Preserve the natural 01:00 run. Reservations expire
+   at 00:00:00.608 (15th) and 03:00:00.588 (12th) on 16 December. Neither
+   permits a full attempt before 03:30 AEDT. Earliest ordinary proposed tick
+   is 03:50 after commissioning, last 23:20, all cleanup before 00:30.
+   Require the full operation-specific window for any canary or deployment.
+3. Stop on drift, missing approval, a busy queue, inadequate time, unknown
+   ownership or failed proof. Require separate authenticated readback of
+   each original date, selected assets, index, current rolling manifest and
+   operational receipt. Confirm any required v2 and app delivery, then run
+   `npm run verify:pi` and check the next natural ingest and backup separately.
+   Never bypass reservations, delete release assets or relabel a newer capture.
+   If activation fails, use controlled rollback with all pins preserved.
