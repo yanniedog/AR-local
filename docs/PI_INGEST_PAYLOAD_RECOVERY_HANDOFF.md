@@ -38409,3 +38409,23 @@ acceptance are open. Preserve the original observations and retry records on any
    `npm run verify:pi` and check the next natural ingest and backup separately.
    Never bypass reservations, delete release assets or relabel a newer capture.
    If activation fails, use controlled rollback with all pins preserved.
+
+## Entry `HANDOFF-20261215T213628+1100` -- Restore frozen fee projection identity
+
+2026-12-15 21:36:28 Hobart (2026-12-15 10:36:28 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T211927+1100. CI **FAIL** on
+`b644ff250ba0dabf3e400e8e31a64947a34627d2`, Actions run 49517318623.
+Eight historical fee tests rejected even a comment change to byte-pinned
+`app_payload_common.py`. Restored the entire original file from
+`a08e5e1d43a24840c1c2dd039f9f51e76e3773bb` on the isolated PR #1272 branch.
+All 160 projection, embedded and archive checks then passed locally.
+No pin, receipt or gate changed. Revalidate CI on the corrected PR head.
+
+The operator requested full Pi deployment after all open PRs have green
+gates and are squash merged. Use the final protected main commit for a
+fresh canary and protected approval. The prior entry's ARL-OPS-001 v1.5
+identity, production checkout and selected-source hashes, archive and
+dashboard evidence, pending observations and overnight stop rules carry
+forward as last observed. No catalog operation or Pi change in this step.
+Recheck all live conditions and follow that entry's commands before
+advancing. Preserve all pins and the 01:00 timer on any failure.
