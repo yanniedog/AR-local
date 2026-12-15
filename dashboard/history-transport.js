@@ -21,6 +21,9 @@
     const knownDates = new Set(dates);
     if (!Number.isSafeInteger(payload.carry_forward_count) || payload.carry_forward_count < 0) invalid();
     const { columns, values, templates, row_count: count } = payload;
+    if (Number.isSafeInteger(count) && count > MAX_ROWS) {
+      throw new Error('Invalid or oversized dashboard history transport (row limit exceeded)');
+    }
     const observations = grouped ? payload.observation_groups : payload.observations;
     if (!Array.isArray(columns) || columns.length > 64 || new Set(columns).size !== columns.length
         || columns.some(key => typeof key !== 'string' || !key.length || key.length > 128 || variableFields.includes(key))) invalid();
@@ -28,7 +31,7 @@
       value !== null && !['string', 'boolean', 'number'].includes(typeof value)
       || typeof value === 'number' && !Number.isFinite(value))) invalid();
     if (!Array.isArray(templates) || templates.length > 100000 || !Array.isArray(observations)
-        || !Number.isSafeInteger(count) || count < observations.length || count > MAX_ROWS) invalid();
+        || !Number.isSafeInteger(count) || count < observations.length) invalid();
     const validIndex = index => Number.isSafeInteger(index) && index >= -1 && index < values.length;
     const decodedTemplates = templates.map(template => {
       if (!Array.isArray(template) || template.length !== columns.length || !template.every(validIndex)) invalid();

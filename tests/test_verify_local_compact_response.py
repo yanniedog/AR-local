@@ -40,6 +40,8 @@ def transport():
         def do_GET(self):
             parsed = urlsplit(self.path)
             state["paths"].append(parsed.path)
+            if parsed.path.endswith("/series"):
+                state.setdefault("grouped", []).append(parse_qs(parsed.query).get("grouped"))
             status = 404 if parsed.path == "/api/energy" else 200
             payload = {}
             if parsed.path == "/api/catalogue/health":

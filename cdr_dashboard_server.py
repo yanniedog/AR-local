@@ -851,9 +851,10 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         body = build_local_rba_history_rows()
         return body, maybe_gzip(body, "application/json")
 
-    def bank_history_payload(max_run_date: str, section: str = "", *, dictionary: bool = False) -> Tuple[bytes, bytes | None]:
+    def bank_history_payload(max_run_date: str, section: str = "", *, dictionary: bool = False,
+                             allow_groups: bool = False) -> Tuple[bytes, bytes | None]:
         inventory = bank_history_inventory(max_run_date)
-        cache_key = (max_run_date, section, inventory.signature, dictionary)
+        cache_key = (max_run_date, section, inventory.signature, dictionary, allow_groups)
         with history_cache_lock:
             cached = history_cache.get(cache_key)
             if cached is not None:
@@ -869,7 +870,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         }
         if dictionary:
             try:
-                body = encode_history_transport(payload)
+                body = encode_history_transport(payload, allow_groups=allow_groups)
             except ValueError as exc:
                 raise BadRequestError(str(exc)) from exc
         else:
@@ -1166,7 +1167,9 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                 raw_date = str(query.get("date", [""])[0] or "").strip()
                 date = parse_run_date_param(raw_date) if raw_date else ""
                 section = parse_bank_section_param(query.get("section", [""])[0])
-                body, gz = bank_history_payload(date, section, dictionary=path.endswith("/series"))
+                series = path.endswith("/series")
+                body, gz = bank_history_payload(date, section, dictionary=series,
+                                               allow_groups=series and query.get("grouped") == ["1"])
                 return body, "application/json; charset=utf-8", gz
             if path == "/api/banks/history/section/compact":
                 raw_date = str(query.get("date", [""])[0] or "").strip()

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import math
+from array import array
 from collections import Counter
 from datetime import date
+from io import BytesIO
 
 FORMAT = "ar-dashboard-history-dictionary-v1"
 GROUPED_FORMAT = "ar-dashboard-history-grouped-v2"
@@ -21,28 +23,52 @@ MAX_COLUMNS = 64
 VARIABLES = ("run_date", "carry_forward")
 
 
-def _group_observations(observations):
-    """Share only adjacent equal (day, carry) indices, keeping order and duplicates."""
-    groups = []
-    for template, day, carry in observations:
-        if not groups or groups[-1][0] != day or groups[-1][1] != carry:
-            groups.append([day, carry, []])
-        groups[-1][2].append(template)
-    return groups
+def _serialize(metadata, indices, v1_bytes, allow_groups):
+    """Choose the representation before emitting any rows into the bounded buffer."""
+    stream = BytesIO()
+
+    def write(chunk):
+        if stream.tell() + len(chunk) > MAX_BYTES:
+            raise ValueError("Dashboard history transport exceeds 20 MiB")
+        stream.write(chunk)
+
+    encoder = json.JSONEncoder(separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    for token in encoder.iterencode(metadata):
+        write(token.encode("utf8"))
+    stream.seek(-1, 2)  # Replace the final object brace with the chosen wire fields.
+    header = f',"format":"{FORMAT}","observations":['.encode("ascii")
+    grouped = stream.tell() + len(header) + v1_bytes + len(b"]}") > MAX_BYTES
+    if grouped:
+        if not allow_groups:
+            raise ValueError("Dashboard history transport exceeds 20 MiB")
+        header = f',"format":"{GROUPED_FORMAT}","observation_groups":['.encode("ascii")
+    write(header)
+    previous = None
+    values = iter(indices)
+    for template, day, carry in zip(values, values, values, strict=True):
+        if not grouped:
+            chunk = ("," if previous else "") + f"[{template},{day},{carry}]"
+        elif previous == (day, carry):
+            chunk = f",{template}"
+        else:
+            chunk = ("]]," if previous else "") + f"[{day},{carry},[{template}"
+        write(chunk.encode("ascii"))
+        previous = (day, carry)
+    write(b"]]]}" if grouped and previous else b"]}")
+    return stream.getvalue()
 
 
-def _serialize(result):
-    return json.dumps(result, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf8")
-
-
-def encode(payload: dict) -> bytes:
+def encode(payload: dict, *, allow_groups: bool = True) -> bytes:
     rows = payload["rates"]
     if len(rows) > MAX_ROWS:
         raise ValueError("Dashboard history row budget exceeded")
     columns = sorted({key for row in rows for key in row if key not in VARIABLES})
     if len(columns) > MAX_COLUMNS or any(not isinstance(k, str) or not 0 < len(k) <= 128 for k in columns):
         raise ValueError("Dashboard history column budget exceeded")
-    values, value_ids, templates, template_ids, observations = [], {}, [], {}, []
+    values, value_ids, templates, template_ids = [], {}, [], {}
+    # Three signed indices per row, with no Python list per observation or group.
+    indices = array("i")
+    v1_bytes = 0
 
     def value_id(value):
         if type(value) not in (str, int, float, bool, type(None)):
@@ -64,22 +90,16 @@ def encode(payload: dict) -> bytes:
                 raise ValueError("Dashboard history template budget exceeded")
             template_ids[template] = len(templates)
             templates.append(template)
-        observations.append([template_ids[template], *(
-            value_id(row[key]) if key in row else -1 for key in VARIABLES)])
+        tid = template_ids[template]
+        day, carry = (value_id(row[key]) if key in row else -1 for key in VARIABLES)
+        indices.extend((tid, day, carry))
+        v1_bytes += len(f"[{tid},{day},{carry}]") + bool(v1_bytes)
+    del template_ids, value_ids
     result = {key: value for key, value in payload.items() if key != "rates"}
-    result.update(format=FORMAT, columns=columns, values=values, templates=templates,
-                  observations=observations, row_count=len(rows))
-    body = _serialize(result)
-    if len(body) > MAX_BYTES:
-        # Keep v1 wherever it fits. Discard the oversized body before packing.
-        del body
-        result["format"] = GROUPED_FORMAT
-        result["observation_groups"] = _group_observations(result.pop("observations"))
-        del observations
-        body = _serialize(result)
-    if len(body) > MAX_BYTES:
-        raise ValueError("Dashboard history transport exceeds 20 MiB")
-    return body
+    if any(key in result for key in ("format", "observations", "observation_groups")):
+        raise ValueError("Reserved dashboard history wire field")
+    result.update(columns=columns, values=values, templates=templates, row_count=len(rows))
+    return _serialize(result, indices, v1_bytes, allow_groups)
 
 
 def _observations(payload):
@@ -87,8 +107,10 @@ def _observations(payload):
     key = "observation_groups" if grouped else "observations"
     other = "observations" if grouped else "observation_groups"
     rows, expected = payload.get(key), payload.get("row_count")
+    if type(expected) is int and expected > MAX_ROWS:
+        raise ValueError("Dashboard history row budget exceeded")
     if (other in payload or not isinstance(rows, list) or type(expected) is not int
-            or not len(rows) <= expected <= MAX_ROWS):
+            or expected < len(rows)):
         raise ValueError("Invalid dashboard history row count")
     count = 0
     for row in rows:

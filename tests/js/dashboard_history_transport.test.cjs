@@ -35,6 +35,15 @@ test('malformed shape, references, limits and fallback responses fail closed',()
   }
 });
 test('requested section binding cannot be relaxed',()=>assert.throws(()=>decode(fixture(),'Mortgage')));
+test('a valid oversized group is rejected at the row budget', () => {
+  const value = fixture();
+  value.format = 'ar-dashboard-history-grouped-v2';
+  value.row_count = 2000001;
+  value.carry_forward_count = 0;
+  value.observation_groups = [[3, -1, new Array(value.row_count).fill(0)]];
+  delete value.observations;
+  assert.throws(() => decode(value), /row limit exceeded/);
+});
 test('empty history is complete and explicit',()=>{
   const value=fixture();Object.assign(value,{columns:[],values:[],templates:[],observations:[],row_count:0,carry_forward_count:0});
   assert.deepEqual(decode(value).rates,[]);

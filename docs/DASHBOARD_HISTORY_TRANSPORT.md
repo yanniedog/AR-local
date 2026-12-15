@@ -11,7 +11,13 @@ value. Index `-1` means an absent field; a dictionary entry containing `null`
 remains an explicit null. Strings, including exact decimal tokens, remain strings.
 The decoder reconstructs independent row objects before existing normalization.
 
-When the v1 representation exceeds the JSON byte limit, the series endpoint
+The dashboard and verifier request `grouped=1` on the series endpoint.
+Older clients keep the v1 contract and its byte limit. The cache separates
+the two requests. Refresh older dashboard tabs to use the new decoder.
+The encoder stores three integer indices per row in a flat buffer. It
+calculates the v1 byte count before writing the observations and streams
+only the chosen representation into a bounded output buffer.
+When v1 exceeds the JSON byte limit and the client opts in, the endpoint
 tries `ar-dashboard-history-grouped-v2`. It replaces `observations` with
 `observation_groups`. Each group stores the date index, carry-forward index
 and ordered list of template indices for consecutive rows with that pair.

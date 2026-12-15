@@ -93,7 +93,7 @@ def test_dashboard_decoder_failure_and_prototype_controls():
     result = subprocess.run(["node", "--test", "--test-reporter=tap", "tests/js/dashboard_history_transport.test.cjs"],
                             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "# pass 4" in result.stdout and "# fail 0" in result.stdout
+    assert "# pass 5" in result.stdout and "# fail 0" in result.stdout
 
 
 def test_browser_decoder_row_limit_matches_server_limit():
@@ -161,3 +161,41 @@ def test_grouped_history_reconciles_every_duplicate_current_rate(monkeypatch):
     current["rates"][0]["rate"] = "0.01"
     with pytest.raises(ValueError, match="differ"):
         transport.validate_current(packed, current, "Savings", "2001-01-01")
+
+
+def test_valid_group_over_row_budget_fails_before_expansion(monkeypatch):
+    _, packed = grouped_history(monkeypatch)
+    day, carry, templates = packed["observation_groups"][0]
+    count = transport.MAX_ROWS + 1
+    packed.update(row_count=count, carry_forward_count=0,
+                  observation_groups=[[day, carry, [templates[0]] * count]])
+    with pytest.raises(ValueError, match="row budget exceeded"):
+        transport.validate(packed, "Savings", "2001-01-02")
+
+
+def test_series_requires_explicit_group_support_even_after_cache_hit(tmp_path, monkeypatch):
+    root = tmp_path / "runs"
+    files(root, 2)
+    original = payload()
+    original["rates"] = [original["rates"][0]] * 100
+    original["carry_forward_count"] = 0
+    monkeypatch.setattr(server, "read_selected_history", lambda *_: (
+        original["rates"], original["run_dates"], original["history_coverage"]))
+    monkeypatch.setattr(server, "fill_history_gaps", lambda rows, _: (rows, 0))
+    instance = handler(root, tmp_path)
+    query = {"date": ["2001-01-02"], "section": ["Savings"]}
+    path = "/api/banks/history/section/series"
+    v1 = transport.encode(original, allow_groups=False)
+    monkeypatch.setattr(transport, "MAX_BYTES", len(v1))
+    assert transport.encode(original) == v1
+    monkeypatch.setattr(transport, "MAX_BYTES", len(v1) - 1)
+    wire = instance.route(path, {**query, "grouped": ["1"]})[0]
+    assert json.loads(wire)["format"] == transport.GROUPED_FORMAT
+    for unsupported in (query, {**query, "grouped": ["1", "0"]}):
+        with pytest.raises(server.BadRequestError, match="exceeds"):
+            instance.route(path, unsupported)
+    monkeypatch.setattr(transport, "MAX_BYTES", len(wire))
+    assert transport.encode(original) == wire
+    monkeypatch.setattr(transport, "MAX_BYTES", len(wire) - 1)
+    with pytest.raises(ValueError, match="exceeds"):
+        transport.encode(original)

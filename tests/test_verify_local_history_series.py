@@ -39,6 +39,7 @@ def smoke(series):
 def test_three_complete_series_bodies_pass(series, capsys):
     assert smoke(series) == 0
     assert series['paths'].count('/api/banks/history/section/series') == 3
+    assert series['grouped'] == [['1']] * 3
     assert 'history=series' in capsys.readouterr().out
     package=json.loads((Path(__file__).resolve().parents[1]/'package.json').read_bytes())
     assert '--history-mode=series' in package['scripts']['verify:pi']
