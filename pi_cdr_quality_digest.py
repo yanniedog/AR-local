@@ -13,9 +13,27 @@ from pi_cdr_quality_read_io import dropbehind_required, hash_dropbehind
 BLOCK_BYTES = 4 * 1024 * 1024
 
 
+class EvidenceTooLarge(ValueError):
+    """The evidence file exceeds the caller's bound before any content read."""
+
+
 def _identity(info) -> tuple:
     return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
             info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _descriptor_matches(path: Path, descriptor: int, identity: tuple) -> bool:
+    actual = _identity(os.fstat(descriptor))
+    if actual == identity:
+        return True
+    # Windows stat infers execute bits from these filename extensions.
+    # fstat only sees a handle. Keep the full path mode for all path rechecks.
+    if os.name != "nt" or path.suffix.lower() not in {".exe", ".com", ".bat", ".cmd"}:
+        return False
+    execute = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+    mode = actual[2]
+    return (stat.S_ISREG(mode) and not mode & execute
+            and (*actual[:2], mode | execute, *actual[3:]) == identity)
 
 
 def _linked(info) -> bool:
@@ -96,17 +114,17 @@ def read_digest(path: Path, *, root: Path | None = None, capture: bool = False,
     identity, ancestors = _file_state(path, root)
     size = identity[4]
     if max_bytes is not None and size > max_bytes:
-        raise ValueError("evidence JSON exceeds 64 MiB")
+        raise EvidenceTooLarge(f"evidence JSON exceeds {max_bytes} bytes")
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     descriptor = os.open(path, flags)
     try:
-        if _identity(os.fstat(descriptor)) != identity:
+        if not _descriptor_matches(path, descriptor, identity):
             raise ValueError("evidence descriptor differs from its pathname")
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
             options = {"budget": budget} if budget is not None else {}
             digest, body = _hash_stream(stream, size, capture, **options)
-        if _identity(os.fstat(descriptor)) != identity:
+        if not _descriptor_matches(path, descriptor, identity):
             raise ValueError("evidence changed during descriptor read")
         result = FileDigest(digest, size, identity, ancestors)
         result.recheck(path, root)
