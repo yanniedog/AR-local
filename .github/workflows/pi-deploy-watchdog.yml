@@ -86,16 +86,6 @@ jobs:
           tags: tag:ci
           version: latest
 
-      - name: Configure SSH for Pi
-        if: steps.secrets.outputs.configured == 'true'
-        env:
-          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_WATCHDOG_SSH_PRIVATE_KEY }}
-          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
-          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
-          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: bash scripts/configure_pi_workflow_ssh.sh ar-local-ci
-
       - name: Fail verification (Pi SSH not configured)
         id: ssh_missing
         if: steps.secrets.outputs.configured != 'true'
@@ -114,6 +104,17 @@ jobs:
           echo "::error::Pi deployment was not verified: Tailscale OAuth configuration is missing."
           echo "Pi deployment was not verified. Configure TS_OAUTH_CLIENT_ID and TS_OAUTH_SECRET for the hosted runner." >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      # Hosted SSH setup queries the tailnet. Report missing configuration first.
+      - name: Configure SSH for Pi
+        if: steps.secrets.outputs.configured == 'true'
+        env:
+          PI_SSH_PRIVATE_KEY: ${{ secrets.PI_WATCHDOG_SSH_PRIVATE_KEY }}
+          PI_SSH_KNOWN_HOSTS: ${{ secrets.PI_VERIFIED_SSH_KNOWN_HOSTS }}
+          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
+          PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash scripts/configure_pi_workflow_ssh.sh ar-local-ci
 
       - name: Verify Pi deploy
         id: verify

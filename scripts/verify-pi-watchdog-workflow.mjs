@@ -26,9 +26,13 @@ try {
     cwd: directory, encoding: 'utf8', timeout: 10_000,
     env: { ...process.env, GITHUB_STEP_SUMMARY: summary.replaceAll('\\', '/'), ...values },
   });
+  const configure = workflow.indexOf('      - name: Configure SSH for Pi\n');
+  assert.ok(configure >= 0 && configure < workflow.indexOf('      - name: Verify Pi deploy\n'));
   for (const name of ['Fail verification (Pi SSH not configured)',
     'Fail verification (Tailscale OAuth missing for hosted runner)']) {
     const result = run(name);
+    assert.ok(workflow.indexOf('      - name: ' + name + '\n') < configure,
+      'Configuration guards must run before SSH setup queries the Tailscale network map');
     assert.equal(result.status, 1, result.error?.message || result.stderr);
     assert.match(result.stdout, /::error::Pi deployment was not verified/);
     assert.match(readFileSync(summary, 'utf8'), /not verified/);
