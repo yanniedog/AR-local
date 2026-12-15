@@ -1,5 +1,6 @@
 """Real HTTP/schema fixtures, not business-data or live dashboard acceptance."""
 import copy
+import gzip
 import json
 import subprocess
 import threading
@@ -39,6 +40,8 @@ def transport():
         def do_GET(self):
             parsed = urlsplit(self.path)
             state["paths"].append(parsed.path)
+            if parsed.path.endswith("/series"):
+                state.setdefault("grouped", []).append(parse_qs(parsed.query).get("grouped"))
             status = 404 if parsed.path == "/api/energy" else 200
             payload = {}
             if parsed.path == "/api/catalogue/health":
@@ -68,6 +71,10 @@ def transport():
                 time.sleep(state["header_delay"])
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            if parsed.path.endswith("/compact"):
+                state["accept_encoding"] = self.headers.get("Accept-Encoding")
+                for encoding in state.get("encodings", ()):
+                    self.send_header("Content-Encoding", encoding)
             self.send_header("Content-Length", str(len(body) + (state["length_extra"]
                                                                if parsed.path.endswith("/compact") else 0)))
             self.end_headers()
@@ -174,6 +181,41 @@ def test_real_oversize_body_is_fatal(transport, capsys):
     transport["change"] = lambda _: b" " * (compact.MAX_JSON_BYTES + 1)
     assert smoke(transport) == 1
     assert "body limit" in capsys.readouterr().err
+
+
+def test_gzip_preserves_full_document_and_advertises_support(transport):
+    transport["encodings"] = ["GZip"]
+    transport["change"] = lambda item: gzip.compress(json.dumps(item).encode())
+    url = transport["base"] + "api/banks/history/section/compact?section=Mortgage"
+    assert compact.read_json(url, 5) == responses("Mortgage")["compact"]
+    assert "gzip" in transport["accept_encoding"]
+
+
+def test_gzip_expansion_is_bounded_before_json_parsing(transport):
+    transport["encodings"] = ["gzip"]
+    transport["change"] = lambda item: gzip.compress(b"{}" + b" " * (compact.MAX_JSON_BYTES - 1))
+    with pytest.raises(ValueError, match="body limit"):
+        compact.read_json(transport["base"] + "api/banks/history/section/compact?section=Mortgage", 5)
+
+
+# Gzip headers can include collection time. Keep case identities stable across
+# the monolithic, partitioned and per-module Pi test sessions.
+_EMPTY_GZIP = gzip.compress(b"{}", mtime=0)
+
+
+@pytest.mark.parametrize("encodings,body,reason", [
+    pytest.param(["gzip"], _EMPTY_GZIP[:-1], "incomplete", id="truncated"),
+    pytest.param(["gzip"], _EMPTY_GZIP + b"junk", "trailing", id="trailing-data"),
+    pytest.param(["gzip"], _EMPTY_GZIP * 2, "trailing", id="concatenated-members"),
+    pytest.param(["gzip"], b"{}", "JSON worker failed", id="uncompressed"),
+    pytest.param(["gzip", "identity"], b"{}", "unsupported", id="multiple-encodings"),
+    pytest.param(["br"], b"{}", "unsupported", id="unsupported-encoding"),
+])
+def test_reject_invalid_compressed_response(transport, encodings, body, reason):
+    transport["encodings"] = encodings
+    transport["change"] = lambda item: body
+    with pytest.raises(ValueError, match=reason):
+        compact.read_json(transport["base"] + "api/banks/history/section/compact?section=Mortgage", 5)
 
 
 def test_real_delayed_body_is_fatal(transport):

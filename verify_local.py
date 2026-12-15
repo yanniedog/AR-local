@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.history_mode == "series":
                 try:
                     current = request_json(f"api/banks/section?date={run_date}&section={section}")
-                    history = request_json(f"{history_endpoint}/series?date={run_date}&section={section}")
+                    history = request_json(f"{history_endpoint}/series?date={run_date}&section={section}&grouped=1")
                     validate_history_series(history, section, run_date)
                     validate_history_current(history, current, section, run_date)
                     if current.get("rates") and (history["row_count"] == 0 or run_date not in history["run_dates"]):

@@ -38454,3 +38454,80 @@ released consumer. Never edit immutable releases. No Pi changes. Carry
 forward the runbook identity, safety controls, pending pins, backup
 evidence and stop conditions of HANDOFF-20261215T211927+1100. A full
 150-minute canary and queue reserve no longer fit before quiet time.
+
+## Entry `HANDOFF-20261215T222930+1100` -- Bound Pi dashboard history for guarded activation
+
+2026-12-15 22:29:30 Hobart (2026-12-15 11:29:30 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T215004+1100. After green gates the owner
+requested squash merges. PR #1270 landed at 08129cd5616142f498d9545ebd5ccf34d9b64740
+and #1272 at 7694ac1f0c0d569042e554fff38cdecfbc47a2c3. Recheck gates
+on each updated topic before merging. No Pi or public asset mutations.
+
+The Pi verifier timed out twice on current Mortgage (16,037,137 bytes,
+24,679 rows). Requesting gzip gave 282,809 bytes and retained both size
+bounds. The live 90-day series then failed HTTP 400 at the 20 MiB history
+transport limit. Add lossless adjacent observation groups as a fallback
+and decode both versions. Preserve two million rows, all section, date,
+carry and multiplicity checks and the existing deadlines. Local tests
+passed 234 Python and four JS checks. Forced fallback on retained 19 May
+exports round-tripped all 10,514 real rows. Verify current 90-day data
+and the Pi dashboard with the final candidate before accepting deployment.
+
+The released app audited the 12 December directory and private proposed
+13 and 14 December identity corrections with coverage warnings. Public
+delivery of the selected 13 and 14 December details through the app's
+delivery service still returned HTTP 502. Verify delivery separately
+before declaring success. Do not repeatedly upload to fix a read failure.
+
+Retain the last observed ARL-OPS-001 v1.5 identity, authority, backup,
+selected-source and pending pins and stop rules of HANDOFF-20261215T211927+1100.
+Before the next guarded canary re-read the natural ingest and backup
+receipts, admission, production and protected source identities and all
+publication controls. Preserve the overnight quiet period and sole owner.
+The full canary with cleanup next fits after 03:30 Hobart on 16 December.
+Require fresh evidence, protected activation and separate timer acceptance.
+
+## Entry `HANDOFF-20261215T224638+1100` -- Complete Mortgage replay and standalone health drift
+
+2026-12-15 22:46:38 Hobart (2026-12-15 11:46:38 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T222930+1100. The Pi's legacy 15 December
+Mortgage response (gzip SHA256
+`345a0d924d8606cd3f304e9fa9a860c65d2fce52d99b7b71bf4fb60607b6b921`)
+replayed locally. All 1,241,330 ordered observations across 90 days
+matched, including 14,364 carried rows. The JavaScript decoder accepted
+the grouped 11,781,127 bytes. All 24,679 current rates reconciled.
+PR #1286 CI 49529866031 rejected three differing test IDs among 11,439
+due to collection-time gzip headers. Fix the fixture timestamp and IDs.
+Independent collections agreed on all 57 verifier cases. Require fresh CI.
+
+The installed health worker (SHA256
+`24b8fb2ed46d9f92776e24200c628cdc37dcba05784fa3a3032c27359a7cc681`)
+failed to import retired PI_TAILSCALE_IP from the production module.
+The reviewed #1259 worker loaded with the installed dependencies and
+both read-only probes passed. Treat the standalone installation as a
+separate operation. Bind it to reviewed exact source, current metadata,
+backup and rollback, queue and lease, canary and protected state checks.
+No change to any service, checkout, data, timer or release. Carry forward
+ARL-OPS-001, pending pins and stop conditions from the two preceding entries.
+Require live verification after deployment and retain the natural ingest.
+
+## Entry `HANDOFF-20261215T231212+1100` -- Bind negotiated history to the daily verifier
+
+2026-12-15 23:12:12 Hobart (2026-12-15 12:12:12 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T224638+1100. Implemented and resolved
+all three inline findings on #1286. Limit the encoder buffer, negotiate
+grouped responses explicitly and reject a valid 2,000,001-row expansion.
+All 236 dashboard and deployment tests passed. The revised 90-day replay
+matched all rows and the five JavaScript tests passed. CI run 49533934051
+then caught a stale daily repair admission verifier pin. The only change
+to the verifier was the grouped query parameter. The reviewed LF digest
+is `cf1baea79a2b9618013bf00eef0258319d50e9a0439e666a0d4d9dd400537062`.
+Updated the exact binding. All 145 admission and transport tests passed.
+Require fresh CI before squash and the complete controlled Pi procedure.
+
+At 22:58 the daily and backup receipts, pending hashes and 01:00 timer
+agreed with the preceding entries. The 47 dated manifests from 29 October
+through 14 December matched the selected hashes, with one transient fetch
+resolved on retry. The app compatibility and delivery failures remain
+open. Preserve ARL-OPS-001, pending and source pins, backup, independent
+health commissioning and stop conditions. No Pi changes in this step.

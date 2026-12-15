@@ -217,7 +217,9 @@ def test_dashboard_history_coverage_javascript():
 def test_page_loads_coverage_asset_before_app_and_route_serves_exact_bytes(tmp_path):
     root = Path(__file__).resolve().parents[1]
     page = (root / "dashboard/index.html").read_text(encoding="utf-8")
-    assert page.index('src="/assets/history-coverage.js"') < page.index('src="/assets/app.js"')
+    app = page.index('src="/assets/app.js?history=2"')
+    assert page.index('src="/assets/history-coverage.js"') < app
+    assert page.index('src="/assets/history-transport.js?history=2"') < app
     served = handler(tmp_path / "absent", tmp_path).route("/assets/history-coverage.js", {})
     assert served[0] == (root / "dashboard/history-coverage.js").read_bytes()
     assert "javascript" in served[1]
