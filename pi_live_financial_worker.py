@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from pi_cdr_quality_read_io import require_dropbehind_reads
-from pi_cdr_quality_digest import read_digest
+from pi_cdr_quality_digest import EvidenceTooLarge, read_digest
 from pi_live_financial_stage import verify_directory, verify_stage
 from pi_cdr_quality_activate import clean_commit, read, record, relative, run, source_files, write, TZ
 
@@ -21,11 +21,8 @@ def evidence_bytes(path, *, budget=None):
     # required scope makes this use drop-behind rather than a second buffered read.
     try:
         return read_digest(path, capture=True, max_bytes=16 * 1024**2, budget=budget)
-    except ValueError as error:
-        # Keep cached audit semantics unchanged; this caller has a tighter bound.
-        if str(error) == "evidence JSON exceeds 64 MiB":
-            raise ValueError("live qualification evidence exceeds 16 MiB") from error
-        raise
+    except EvidenceTooLarge as error:
+        raise ValueError("live qualification evidence exceeds 16 MiB") from error
 
 
 def archive_proof(path, generation, *, budget=None):

@@ -38630,3 +38630,12 @@ counts in the retained contract. The isolated focused test run passed
 117 checks with one platform skip. The test isolates unrelated product
 and history inputs. The full private Pi build and shipping app audit
 remain required before activation. Keep the preceding holds in force.
+
+## Entry `HANDOFF-20261216T085852+1100` — Keep qualification size errors specific
+
+2026-12-16 08:58:52 Hobart. Previous HANDOFF-20261216T085438+1100.
+The expanded suite identified a live qualification reader that matched
+the old fixed size message. Its 16 MiB limit now catches the specific
+size exception and preserves unrelated errors. The focused rerun passed
+122 checks with one platform skip. Recheck the expanded tests and the new
+head before guarded closeout. The Pi remains on the preceding release.

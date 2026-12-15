@@ -13,6 +13,10 @@ from pi_cdr_quality_read_io import dropbehind_required, hash_dropbehind
 BLOCK_BYTES = 4 * 1024 * 1024
 
 
+class EvidenceTooLarge(ValueError):
+    """The evidence file exceeds the caller's bound before any content read."""
+
+
 def _identity(info) -> tuple:
     return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
             info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -110,7 +114,7 @@ def read_digest(path: Path, *, root: Path | None = None, capture: bool = False,
     identity, ancestors = _file_state(path, root)
     size = identity[4]
     if max_bytes is not None and size > max_bytes:
-        raise ValueError(f"evidence JSON exceeds {max_bytes} bytes")
+        raise EvidenceTooLarge(f"evidence JSON exceeds {max_bytes} bytes")
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     descriptor = os.open(path, flags)

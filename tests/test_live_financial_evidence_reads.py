@@ -44,8 +44,9 @@ def test_evidence_size_limit_precedes_read_and_parse(tmp_path, monkeypatch):
     with path.open("wb") as stream:
         stream.truncate(16 * 1024**2 + 1)
     monkeypatch.setattr(digest, "_hash_stream", lambda *_a, **_k: pytest.fail("oversize read"))
-    with pytest.raises(ValueError, match="live qualification evidence exceeds 16 MiB$"):
+    with pytest.raises(ValueError, match="live qualification evidence exceeds 16 MiB$") as caught:
         worker.archive_matches(path, "observed")
+    assert isinstance(caught.value.__cause__, digest.EvidenceTooLarge)
 
 
 def test_non_size_digest_errors_remain_unchanged(tmp_path, monkeypatch):
