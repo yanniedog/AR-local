@@ -26,15 +26,21 @@ service user with the daily service environment (the workflow does this).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
+from time import monotonic
+from zoneinfo import ZoneInfo
 
 WAIVED = "unverified_provider_population"
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+APP_REPO = "yanniedog/AR-local"
+APP_DATA_HOST = "ar-app-data.jkokavec.workers.dev"
 AUTHORITY = {
     "population": "repository owner, 2026-11-06 (population verdict only)",
     "all": "repository owner, 2026-11-07 (payload for every observed date)",
@@ -101,18 +107,192 @@ def sealed_status_intact(source, exports, contract):
         return False
 
 
-def dated_release_complete(day):
-    """True only when ``app-payload-<day>`` serves a live manifest for ``day``.
+def uploaded_files(files, assets, overhead):
+    """Match every declared alias file, not just any older core for that day."""
+    if not isinstance(files, dict) or not {"core", "details"} <= files.keys():
+        return False
+    if not isinstance(assets, list) or any(not isinstance(a, dict) for a in assets):
+        raise ValueError("invalid release inventory")
+    sizes = {a["name"]: a["size"] for a in assets if a.get("state") == "uploaded"}
+    if (len(sizes) != len(assets) or type(sizes.get("manifest.json")) is not int
+            or sizes["manifest.json"] <= 0):
+        return False
+    for entry in files.values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            return False
+        size = entry.get("bytes")
+        if (type(size) is not int or size <= 0
+                or sizes.get(entry["name"]) != size + overhead):
+            return False
+    return True
 
-    ``maybe_publish_app_payload`` can report success once the rolling manifest is
-    confirmed even if the dated alias upload failed; the pending pointer must stay
-    queued until the dated release itself is usable. This is the publisher's own
-    check (``_published_history_dates`` uses it): the public manifest URL is
-    fetched, decoded and its ``run_date`` compared.
-    """
-    from app_payload import DEFAULT_REPO, _live_manifest_status, dated_tag
-    status, live = _live_manifest_status(DEFAULT_REPO, dated_tag(day))
-    return status == "present" and isinstance(live, dict) and str(live.get("run_date") or "") == day
+
+def alias_matches_selection(raw, manifest, head):
+    """Only a confirmed older revision is repairable. Unknown ordering stops the pass."""
+    from app_payload_revisions_state import bundle_sha256, revision_tag
+    identity = manifest.get("payload_revision")
+    if not isinstance(identity, dict) or identity.get("schema_version") != 1:
+        raise ValueError("indexed publication alias lacks a revision")
+    revision = identity.get("revision")
+    if manifest.get("tag") != revision_tag(manifest["run_date"], revision):
+        raise ValueError("publication alias tag differs from its revision")
+    if revision < head["revision"]:
+        bundle = bundle_sha256(manifest)
+        if identity.get("bundle_sha256") != bundle or identity.get("generation_id") != "sha256-" + bundle:
+            raise ValueError("older publication alias has inconsistent identity")
+        return False
+    if (revision != head["revision"]
+            or identity.get("generation_id") != head["generation_id"]
+            or identity.get("bundle_sha256") != head["bundle_sha256"]
+            or hashlib.sha256(raw).hexdigest() != head["manifest_sha256"]):
+        raise ValueError("publication alias conflicts with selected revision")
+    return True
+
+
+def dated_release_complete(day, *, readback=False, expected_head=None):
+    """Scan exact uploaded names and sizes. Authenticate bytes on the due day and after repair."""
+    from app_payload import DEFAULT_REPO, dated_tag
+    from app_payload_bundle_identity import consumer_numbers_compatible
+    from app_payload_revisions_github import GitHubRevisionStore
+    from app_payload_revisions_state import decode_document, validate_manifest
+    from release_transport import OVERHEAD
+    tag = dated_tag(day)
+    store = GitHubRevisionStore(DEFAULT_REPO)
+    raw = store.read(tag, "manifest.json", 4 * 1024 * 1024, require_encrypted=True)
+    if raw is None:
+        return False
+    live = decode_document(raw)
+    if live.get("run_date") != day:
+        raise ValueError("cannot verify dated release")
+    if expected_head is not None and not alias_matches_selection(raw, live, expected_head):
+        return False
+    if not isinstance(live.get("files"), dict) or not {"core", "details"} <= live["files"].keys():
+        return False
+    validate_manifest(live)
+    if not consumer_numbers_compatible(live):
+        return False
+    release = json.loads(store._run(["api", f"repos/{DEFAULT_REPO}/releases/tags/{tag}"]).stdout)
+    if release.get("tag_name") != tag:
+        raise ValueError("dated release identity differs")
+    if not uploaded_files(live["files"], release.get("assets"), OVERHEAD):
+        return False
+    if readback:
+        for kind in ("core", "details"):
+            entry = live["files"][kind]
+            raw = store.read(tag, entry["name"], entry["bytes"], require_encrypted=True)
+            if raw is None or len(raw) != entry["bytes"] or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+                return False
+    return True
+
+
+def due_date(now):
+    """Latest 01:00 Hobart capture past its 90-minute publication grace."""
+    if now.tzinfo is None:
+        raise ValueError("publication check requires an aware timestamp")
+    local = (now.astimezone(timezone.utc) - timedelta(minutes=90)).astimezone(ZoneInfo("Australia/Hobart"))
+    return local.date() - timedelta(days=int(local.hour < 1))
+
+
+def rolling_behind(day, result):
+    """Only confirmed stale control documents justify replaying an existing date."""
+    if result.get("manifest_error") or result.get("dates_index_error"):
+        raise ValueError("cannot verify rolling publication")
+    stamps = (result.get("manifest_run_date"), result.get("dates_index_latest_date"))
+    if any(not isinstance(value, str) or date.fromisoformat(value).isoformat() != value
+           or value > day for value in stamps):
+        raise ValueError("unexpected rolling publication date")
+    return day in indexed_gaps(result) or any(value < day for value in stamps)
+
+
+def indexed_gaps(result):
+    gaps = result.get("missing_dates")
+    if not isinstance(gaps, list) or any(calendar_day(d) is None for d in gaps):
+        raise ValueError("invalid index gap list")
+    return set(gaps)
+
+
+def due_needs_recovery(day, controls):
+    behind = rolling_behind(day, controls)
+    head = controls.get("revision_heads", {}).get(day)
+    if behind and head is None:
+        return True
+    complete = dated_release_complete(day, readback=True, expected_head=head)
+    return behind or controls.get("rolling_alias_stale") is True or not complete
+
+
+def scan_controls(day):
+    """Capture exact revision heads in the same authenticated freshness reads."""
+    from app_payload import DEFAULT_REPO
+    from app_payload_revisions_github import GitHubRevisionStore
+    from app_payload_revisions_state import decode_document
+    from pi_payload_freshness import MAX_DOCUMENT_BYTES, check_publication, configured_publication_urls
+    store = GitHubRevisionStore(DEFAULT_REPO)
+    manifest_url, index_url = configured_publication_urls()
+    documents = {}
+
+    def fetch(url):
+        raw = store.read_url(url, MAX_DOCUMENT_BYTES, require_encrypted=True)
+        if raw is None:
+            raise ValueError("publication control missing")
+        document = decode_document(raw)
+        documents[url] = (raw, document)
+        return document
+
+    controls = check_publication(day, manifest_url=manifest_url, index_url=index_url, fetch=fetch)
+    rolling_behind(day, controls)  # Never act on unavailable, invalid or future controls.
+    heads = documents[index_url][1].get("revision_heads", {})
+    controls["revision_heads"] = heads
+    if controls["manifest_run_date"] == day and day in heads:
+        controls["rolling_alias_stale"] = not alias_matches_selection(*documents[manifest_url], heads[day])
+    return controls
+
+
+def scan_window(since, due, phase):
+    start = date.fromisoformat(since)
+    stop = due - timedelta(days=int(phase == "history"))
+    if phase == "current":
+        start = max(start, due)
+    return start, stop
+
+
+def calendar_day(value):
+    if isinstance(value, str) and DATE.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    return None
+
+
+def scan_dates(daily, retry, repo, since, due, phase):
+    """The due date gets its own bounded report before the historical scan."""
+    start, stop = scan_window(since, due, phase)
+    controls = scan_controls(due.isoformat())
+    gaps = indexed_gaps(controls)
+    first = calendar_day(controls.get("dates_index_first_date"))
+    if first is None:
+        raise ValueError("missing index start date")
+    pending = daily.read_payload_publication_pending(repo)
+    selected = set()
+    for candidate in retry.publication_retry_candidates(pending):
+        pointer = candidate.get("pointer")
+        day = pointer.get("observation_date") if isinstance(pointer, dict) else None
+        parsed = calendar_day(day)
+        if parsed is not None and start <= parsed <= stop:
+            selected.add(day)
+    day = start
+    while day <= stop:
+        key = day.isoformat()
+        if key not in selected:
+            missing = day < first or key in gaps
+            if not missing and day == due:
+                missing = due_needs_recovery(key, controls)
+            elif not missing:
+                missing = not dated_release_complete(key, expected_head=controls["revision_heads"].get(key))
+            if missing:
+                selected.add(key)
+        day += timedelta(days=1)
+    return sorted(selected, key=lambda key: (key != due.isoformat(), key))
 
 
 def completeness(contract):
@@ -153,7 +333,8 @@ def candidates_by_date(daily, retry, repo, dates):
     found = {}
     for candidate in retry.publication_retry_candidates(pending):
         pointer = candidate.get("pointer")
-        if isinstance(pointer, dict) and pointer.get("observation_date") in dates:
+        day = pointer.get("observation_date") if isinstance(pointer, dict) else None
+        if calendar_day(day) is not None and day in dates:
             found.setdefault(pointer["observation_date"], []).append(pointer)
     return found
 
@@ -195,12 +376,166 @@ def inventory(state, gate, day, pending_ids, load_contract, verify_event):
     return rows
 
 
+def verify_delivery_asset(kind, path, entry, deadline):
+    """Stream exactly the authenticated descriptor bytes, without credentials or redirects."""
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise ValueError("app delivery deadline exceeded")
+    # Direct HTTPS has no implicit proxy, netrc, cookie jar or redirect handler.
+    # Allow the service's 20-second upstream fetch before timing out locally.
+    connection = HTTPSConnection(APP_DATA_HOST, timeout=min(25, remaining))
+    size, digest = entry["bytes"], hashlib.sha256()
+    try:
+        connection.request("GET", path, headers={"Accept-Encoding": "identity"})
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise ValueError(f"app delivery {kind} HTTP {response.status}")
+            declared = response.getheader("Content-Length")
+            if ((declared is not None and declared != str(size))
+                    or response.getheader("Content-Encoding", "identity").lower() != "identity"):
+                raise ValueError(f"app delivery {kind} unexpected size or encoding")
+            count = 0
+            while count <= size:
+                if monotonic() >= deadline:
+                    raise ValueError("app delivery deadline exceeded")
+                chunk = response.read1(min(65536, size + 1 - count))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                count += len(chunk)
+            if monotonic() >= deadline:
+                raise ValueError("app delivery deadline exceeded")
+            if count != size or digest.hexdigest() != entry["sha256"]:
+                raise ValueError(f"app delivery {kind} failed size or SHA-256 verification")
+    except (HTTPException, OSError) as exc:
+        raise ValueError(f"app delivery {kind} unavailable ({type(exc).__name__})") from None
+    finally:
+        connection.close()
+
+
+def verify_app_delivery(manifest, day, revision, deadline):
+    """Match AR-app automaticDataUrl for the selected immutable core and details."""
+    from app_payload_network_budget import CORE_MAX_BYTES, DETAILS_MAX_BYTES
+    from app_payload_revisions_state import revision_tag
+    tag = revision_tag(day, revision)
+    if manifest.get("repo") != APP_REPO or manifest.get("tag") != tag:
+        raise ValueError("selected manifest is outside the app release")
+    targets = []
+    for kind, limit in (("core", CORE_MAX_BYTES), ("details", DETAILS_MAX_BYTES)):
+        entry = manifest["files"][kind]
+        sha, size = entry.get("sha256"), entry.get("bytes")
+        if (not isinstance(sha, str) or not DIGEST.fullmatch(sha)
+                or type(size) is not int or not 0 < size <= limit):
+            raise ValueError(f"invalid app delivery {kind} descriptor")
+        name = f"{kind}-{day}-{sha[:12]}.json.gz" + (".enc" if "enc" in entry else "")
+        if (entry.get("name") != name
+                or entry.get("url") != f"https://github.com/{APP_REPO}/releases/download/{tag}/{name}"):
+            raise ValueError(f"invalid app delivery {kind} identity")
+        targets.append((kind, f"/v1/release/{tag}/{name}", entry))
+    for kind, path, entry in targets:
+        verify_delivery_asset(kind, path, entry, deadline)
+
+
+def verify_current(day, since):
+    """Bind rolling, selected and dated manifests before verifying immutable app delivery."""
+    import publication_status as status
+    from app_payload_bundle_identity import consumer_numbers_compatible
+    from app_payload_common import DEFAULT_REPO
+    from app_payload_revisions_github import GitHubRevisionStore
+    from app_payload_revisions_state import validate_index, validate_manifest
+    from app_payload_secure_upload import decode_public_bytes
+    from pi_payload_freshness import missing_calendar_dates
+    if DEFAULT_REPO != APP_REPO:
+        raise ValueError("publication repository differs from the app release source")
+    # Stay inside the workflow's 180-second unit, including the last socket timeout.
+    deadline = monotonic() + 150
+    store = GitHubRevisionStore(DEFAULT_REPO)
+    receipt = status.validate(store.read_wire_url(store.url(status.TAG, status.NAME), 4096))
+    if receipt["run_date"] != day:
+        raise ValueError("public receipt stale")
+    urls = status.urls(store, receipt)
+    documents = {}
+    for key, url in urls.items():
+        wire = store.read_wire_url(url, status.LIMIT)
+        expected = receipt["assets"][key]
+        if (wire is None or len(wire) != expected["bytes"]
+                or hashlib.sha256(wire).hexdigest() != expected["sha256"]):
+            raise ValueError("public document differs from receipt")
+        documents[key] = decode_public_bytes(wire, status.LIMIT, require_encrypted=True)
+    manifest = json.loads(documents["manifest"])
+    index = json.loads(documents["index"])
+    validate_manifest(manifest)
+    validate_index(index, repo=DEFAULT_REPO)
+    head = index["revision_heads"].get(day, {})
+    if (manifest["run_date"] != day or index["latest_date"] != day
+            or documents["selected"] != documents["manifest"]
+            or manifest["payload_revision"]["revision"] != receipt["revision"]
+            or head.get("revision") != receipt["revision"]
+            or head.get("manifest_url") != urls["selected"]
+            or head.get("manifest_sha256") != hashlib.sha256(documents["selected"]).hexdigest()):
+        raise ValueError("rolling manifest, selected revision and dates index disagree")
+    if index["dates"][0] > since or any(d >= since for d in missing_calendar_dates(index["dates"], day)):
+        raise ValueError("authorised publication dates missing from the index")
+    if not consumer_numbers_compatible(manifest):
+        raise ValueError("selected manifest contains numbers unsupported by the app")
+    if not dated_release_complete(day, readback=True, expected_head=head):
+        raise ValueError("incomplete due dated release")
+    # Delivery outages need operator attention, never a new publication intent.
+    verify_app_delivery(manifest, day, receipt["revision"], min(deadline, monotonic() + 55))
+    emit(date=day, result="VERIFIED", revision=receipt["revision"])
+
+
+def publish_one(daily, retry, repo, state, policy, item):
+    from cdr_atomic import atomic_write_json
+    day, pointer, digest, decision, detail, source_kind, others = item
+    admission = retry.retry_admission(repo, {"pointer": pointer}, reserve=True)
+    if admission["status"] != "ready":
+        emit(date=day, result="DEFERRED", reason=admission.get("reason", "retry_not_ready"))
+        return False
+    succeeded, reason = False, "publication_interrupted"
+    try:
+        outcome = daily.maybe_publish_app_payload(repo, pointer)
+        emit(date=day, result=outcome, contract_digest=digest, decision=decision)
+        if outcome != daily.PUBLISH_PUBLISHED:
+            reason = "publication_not_confirmed"
+            return False
+        if not dated_release_complete(day, readback=True):
+            reason = "dated_release_incomplete"
+            emit(date=day, result="DATED_RELEASE_INCOMPLETE", detail="pointer kept pending")
+            return False
+        if decision == "waivable":
+            # Record the waiver before releasing any original intent.
+            receipt = {
+                "schema_version": 1, "reason": "operator_waived_" + policy,
+                "authority": AUTHORITY[policy],
+                "observation_date": day, "contract_digest": digest,
+                "generation_id": pointer.get("generation_id"),
+                "waived_verdict": detail, "pointer": pointer, "source": source_kind,
+                "published_at": datetime.now(timezone.utc).isoformat(),
+            }
+            receipt_path = state / "population-waiver-publications-v1" / f"{digest}.json"
+            if not receipt_path.exists():
+                atomic_write_json(receipt_path, receipt, create_once=True)
+        if source_kind == "pending":
+            daily.clear_payload_publication_pending(repo, pointer)
+        for queued in others:
+            if retry.retry_admission(repo, {"pointer": queued}, reserve=False)["status"] == "ready":
+                daily.clear_payload_publication_pending(repo, queued)
+        succeeded, reason = True, ""
+        return True
+    finally:
+        retry.finish_retry(repo, admission, succeeded=succeeded, reason=reason)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--date", action="append", default=[])
     parser.add_argument("--pending-since", metavar="DATE",
-                        help="also select every date on or after DATE that has a withheld pending pointer")
+                        help="scan pending and missing releases through the latest due Hobart day")
+    parser.add_argument("--daily-pass", choices=("current", "history"),
+                        help="split the scheduled report so historical work cannot delay today")
+    parser.add_argument("--expected-digest", help="bind a single publication to its report digest")
     parser.add_argument("--policy", choices=sorted(AUTHORITY), default="population")
     parser.add_argument("--ledger-fallback", action="store_true",
                         help="serve a date with no pending pointer from its best verified ledger generation"
@@ -211,16 +546,25 @@ def main(argv=None):
     mode.add_argument("--inventory", action="store_true")
     mode.add_argument("--report", action="store_true")
     mode.add_argument("--publish", action="store_true")
+    mode.add_argument("--verify-current", action="store_true")
     args = parser.parse_args(argv)
+    if args.verify_current and (not args.pending_since or args.date):
+        parser.error("--verify-current requires --pending-since without explicit dates")
+    if args.daily_pass and (not args.report or not args.pending_since or args.date):
+        parser.error("--daily-pass requires --report --pending-since without explicit dates")
+    if args.expected_digest is not None and (not args.publish or len(args.date) != 1
+            or args.pending_since or not DIGEST.fullmatch(args.expected_digest)):
+        parser.error("--expected-digest requires --publish with a single date and a SHA256")
     dates = sorted(set(args.date))
-    if not all(DATE.fullmatch(d) for d in dates + [args.pending_since or "0000-00-00"]):
+    if (not all(calendar_day(d) for d in dates)
+            or (args.pending_since is not None and calendar_day(args.pending_since) is None)):
         parser.error("dates must be YYYY-MM-DD")
     if not dates and not args.pending_since:
         parser.error("give --date and/or --pending-since")
     allowed_digests = {}
     for item in args.allow_digest:
         day, _, digest = item.partition("=")
-        if not DATE.fullmatch(day) or not DIGEST.fullmatch(digest) or (
+        if not calendar_day(day) or not DIGEST.fullmatch(digest) or (
                 day not in dates and not (args.pending_since and day >= args.pending_since)):
             parser.error("--allow-digest must be DATE=SHA256 for a requested date")
         allowed_digests[day] = digest
@@ -231,31 +575,20 @@ def main(argv=None):
     import pi_daily_sync as daily
     import pi_payload_retry_policy as retry
     from ar_local_pi_runtime import data_state_root
-    from cdr_atomic import atomic_write_json
     from cdr_observation_selection import load_pointer_observation
 
     state = data_state_root(repo)
+    if args.verify_current:
+        verify_current(due_date(datetime.now(timezone.utc)).isoformat(), args.pending_since)
+        return 0
     if args.pending_since:
-        pending = daily.read_payload_publication_pending(repo)
-        for candidate in retry.publication_retry_candidates(pending):
-            pointer = candidate.get("pointer")
-            day = pointer.get("observation_date") if isinstance(pointer, dict) else None
-            if isinstance(day, str) and DATE.fullmatch(day) and day >= args.pending_since:
-                dates.append(day)
-        # A finalized capture whose pending pointer was lost must not be stranded:
-        # every date up to yesterday without a usable dated release is selected
-        # too, and served from its best verified ledger generation.
-        from datetime import date, timedelta
-        from zoneinfo import ZoneInfo
-        day = date.fromisoformat(args.pending_since)
-        yesterday = datetime.now(ZoneInfo("Australia/Hobart")).date() - timedelta(days=1)
-        while day <= yesterday:
-            if day.isoformat() not in dates and not dated_release_complete(day.isoformat()):
-                dates.append(day.isoformat())
-            day += timedelta(days=1)
-        dates = sorted(set(dates))
+        due = due_date(datetime.now(timezone.utc))
+        scanned = scan_dates(daily, retry, repo, args.pending_since, due, args.daily_pass)
+        dates = sorted(set(dates).union(scanned), key=lambda d: (d != due.isoformat(), d))
         emit(selected=dates)
         if not dates:
+            if args.report:
+                print("REPORT_COMPLETE", flush=True)
             return 0
     if args.inventory:
         from cdr_export_contract import load_contract
@@ -295,6 +628,10 @@ def main(argv=None):
             others = [p for p, _ in pending if p is not pointer]
             decision, detail = classify(gate, contract, args.policy)
             digest = str(contract.get("contract_digest") or "")
+            if args.expected_digest is not None and digest != args.expected_digest:
+                emit(date=day, decision="refused", detail="capture_changed_since_report")
+                failures += 1
+                continue
             emit(date=day, decision=decision, detail=detail, contract_digest=digest,
                  generation_id=contract.get("generation_id"), source=source_kind,
                  alternatives=len(options) - 1,
@@ -305,6 +642,7 @@ def main(argv=None):
             else:
                 plan.append((day, pointer, digest, decision, detail, source_kind, others))
         if args.report:
+            print("REPORT_COMPLETE", flush=True)
             return 1 if failures else 0
 
         authorised = {day: digest for day, digest in allowed_digests.items()}
@@ -344,38 +682,14 @@ def main(argv=None):
         gate.publication_allowed = scoped
         source.reconciled_failure_statuses = scoped_statuses
         try:
-            for day, pointer, digest, decision, detail, source_kind, others in plan:
+            for item in plan:
+                day, _, digest, decision, *_ = item
                 if decision == "waivable" and authorised.get(day) != digest:
                     emit(date=day, result="SKIPPED", reason="digest_not_authorised")
                     failures += 1
                     continue
-                outcome = daily.maybe_publish_app_payload(repo, pointer)
-                emit(date=day, result=outcome, contract_digest=digest, decision=decision)
-                if outcome != daily.PUBLISH_PUBLISHED:
+                if not publish_one(daily, retry, repo, state, args.policy, item):
                     failures += 1
-                    continue
-                if not dated_release_complete(day):
-                    emit(date=day, result="DATED_RELEASE_INCOMPLETE", detail="pointer kept pending")
-                    failures += 1
-                    continue
-                if decision == "waivable":
-                    # Receipt first: if the run stops before the pointer clears,
-                    # the date is retried and the audit record already exists.
-                    receipt = {
-                        "schema_version": 1, "reason": "operator_waived_" + args.policy,
-                        "authority": AUTHORITY[args.policy],
-                        "observation_date": day, "contract_digest": digest,
-                        "generation_id": pointer.get("generation_id"),
-                        "waived_verdict": detail, "pointer": pointer, "source": source_kind,
-                        "published_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    receipt_path = state / "population-waiver-publications-v1" / f"{digest}.json"
-                    if not receipt_path.exists():
-                        atomic_write_json(receipt_path, receipt, create_once=True)
-                # The published capture and any less complete alternatives for the
-                # same date leave the queue; a ledger-recovered capture was never in it.
-                for queued in ([pointer] if source_kind == "pending" else []) + others:
-                    daily.clear_payload_publication_pending(repo, queued)
         finally:
             gate.publication_allowed = original
             source.reconciled_failure_statuses = original_statuses
