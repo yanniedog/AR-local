@@ -312,6 +312,14 @@ def canary(args) -> dict:
     closing = deadline(datetime.now(TZ), extension)
     if clean_commit(args.source) != args.expected_commit or main_commit(args.source) != args.expected_commit:
         raise ValueError("canary must use exact clean authoritative main")
+    result = _run_canary_unit(args, authorization, extension, closing)
+    write(args.operation / "canary.json", result)
+    return result
+
+
+def _run_canary_unit(args, authorization, extension, closing) -> dict:
+    """Run the protected full suite. Only the admitting caller can issue its receipt."""
+    from pi_cdr_quality_window import deadline
     cache_options = verified_cache_options(args)
     if cache_options:
         from cdr_quality_cache import VerifiedAuditCache
@@ -404,7 +412,6 @@ def canary(args) -> dict:
     result["resources"] = record(args.operation / "resources.json")
     if authorization is not None:
         result["window_authorization"] = authorization
-    write(args.operation / "canary.json", result)
     return result
 
 

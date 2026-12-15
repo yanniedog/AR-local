@@ -1,7 +1,7 @@
 from copy import deepcopy
 import json
 from app_payload_bank_rates import embed_bank_rate_history
-from app_payload_bank_rates import attach_history
+from app_payload_bank_rates import attach_history, rate_percent
 
 
 def row(rate, **extra):
@@ -22,7 +22,17 @@ def test_exact_tiers_rle_zero_missing_dates_and_duplicates():
     attach_history(current, observed, ['2026-09-19', '2026-09-20', '2026-09-21', '2026-09-22'])
     assert current['bank_rate_history']['row_tiers']['Mortgage'] == [0, 0]
     assert all('bank_rate_tier' not in r for r in current['sections']['Mortgage']['rates'])
-    assert current['bank_rate_history']['sections']['Mortgage'] == [[[0, 2, [0.0, 2.0]], [3, 1, [6.0, 7.000000000000001]]]]
+    assert current['bank_rate_history']['sections']['Mortgage'] == [[[0, 2, [0.0, 2.0]], [3, 1, [6.0, 7.0]]]]
+
+
+def test_history_percentage_scales_source_decimals_without_rounding_rates():
+    assert rate_percent('0.0689') == rate_percent(0.0689) == rate_percent('6.89') == 6.89
+    assert rate_percent('0.06890000000000001') == 6.890000000000001
+    assert rate_percent('4.5e-3') == 0.45
+    assert rate_percent('1') == 100
+    assert rate_percent('0') == 0
+    for invalid in (None, False, '', 'NaN', 'Infinity', '-0.01', '1e999'):
+        assert rate_percent(invalid) is None
 
 
 def test_changed_attributes_break_membership_and_sections_stay_separate():
