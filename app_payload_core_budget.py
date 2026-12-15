@@ -253,7 +253,8 @@ def core_budget_manifest_entry(report: Mapping[str, Any]) -> dict[str, Any]:
         "gzip_bytes": int(report.get("gzip_bytes") or report["core_bytes"]),
         "transfer_overhead": int(report.get("transfer_overhead") or 0),
         "core_max_bytes": int(report["core_max_bytes"]),
-        "core_utilization": report["core_utilization"],
-        "utilization_target": CORE_UTILIZATION_TARGET,
+        # The app hashes the entire manifest using safe integer JSON numbers.
+        # Keep ratios in the private report and bind the exact byte threshold.
+        "utilization_target_bytes": int(report["utilization_target_bytes"]),
         "within_utilization_target": bool(report.get("within_utilization_target")),
     }

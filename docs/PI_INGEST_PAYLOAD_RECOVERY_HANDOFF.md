@@ -38429,3 +38429,28 @@ dashboard evidence, pending observations and overnight stop rules carry
 forward as last observed. No catalog operation or Pi change in this step.
 Recheck all live conditions and follow that entry's commands before
 advancing. Preserve all pins and the 01:00 timer on any failure.
+
+## Entry `HANDOFF-20261215T215004+1100` -- Preserve released app bundle identity
+
+2026-12-15 21:50:04 Hobart (2026-12-15 10:50:04 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T213628+1100. Read-only public checks found
+the selected 13 and 14 December r000001 manifests bind fractional
+`core_budget` diagnostics. Both manifest and bundle hashes match the
+dates index but the released AR-app 28723cf814805659ca7c4be4e621c9e84592c46a
+rejects both with `non_json_input`. The 12 December bundle hash passes.
+The historical audit compares its date to the latest 14 December index,
+so its run identity failure alone does not show a broken 12 December core.
+
+On PR #1272 retain ratios privately, bind the target in integer bytes and
+prevent publication or fast reuse of incompatible manifests. Preserve
+historical verification for superseding revisions. Isolated tests passed
+132/132. With retained 13 and 14 December descriptors unchanged and only
+the budget translated for a new identity, local producer hashes matched
+the released reader on both days. This is not a live repair. After green
+gates, squash merges, a fresh full canary and guarded activation, verify
+selected heads again, recover any incompatible dates from exact retained
+observations with predecessor checks, then audit public bytes with the
+released consumer. Never edit immutable releases. No Pi changes. Carry
+forward the runbook identity, safety controls, pending pins, backup
+evidence and stop conditions of HANDOFF-20261215T211927+1100. A full
+150-minute canary and queue reserve no longer fit before quiet time.

@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, ContextManager, Mapping
 
+from app_payload_bundle_identity import consumer_numbers_compatible
 from app_payload_common import DEFAULT_REPO, DEFAULT_TAG, HISTORY_MIN_DATE
 from app_payload_revisions_github import (
     GitHubRevisionStore, download_manifest_assets, write_once,
@@ -209,7 +210,8 @@ def verified_retry_source(
     _consumer_commit(None)
     verified = verified_public_head(run_date, state_dir=state_dir, repo=repo, store=store)
     requested = dict(observation) if observation else None
-    if verified is None or verified.manifest.get("source_observation") != requested:
+    if (verified is None or verified.manifest.get("source_observation") != requested
+            or not consumer_numbers_compatible(verified.manifest)):
         return None
     if requested is not None:
         from app_payload_bank_rate_source import require_selected_current_export
@@ -275,6 +277,8 @@ transaction has already preserved all prior dates and revision heads.
         expected_predecessor = decode_document(canonical(expected_predecessor))
     manifest = decode_document((payload_dir / "manifest.json").read_bytes())
     validate_manifest(manifest, payload_dir)
+    if not consumer_numbers_compatible(manifest):
+        raise RevisionError("manifest numbers must be safe integers for app bundle identity")
     _timestamp(manifest)
     state_dir = state_dir.expanduser().resolve()
     backend = store or GitHubRevisionStore(repo)

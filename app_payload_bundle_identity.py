@@ -10,6 +10,22 @@ import json
 from app_payload_bank_history_asset import NAMESPACE
 
 
+def consumer_numbers_compatible(value):
+    """Check the released app's canonical JSON number domain before promotion.
+
+    Python serializes even integral floats differently from JavaScript. Keep
+    this separate from hashing so incompatible predecessors remain verifiable
+    and can be superseded by a new immutable revision.
+    """
+    if isinstance(value, dict):
+        return all(consumer_numbers_compatible(item) for item in value.values())
+    if isinstance(value, list):
+        return all(consumer_numbers_compatible(item) for item in value)
+    if isinstance(value, int):
+        return abs(value) < 2**53
+    return not isinstance(value, float)
+
+
 def manifest_bundle_sha256(manifest):
     value = {key: val for key, val in manifest.items()
              if key not in {"generated_at", "tag", "payload_revision", "files"}}

@@ -88,6 +88,47 @@ def test_verified_public_head_skips_history_compute(tmp_path, monkeypatch):
     assert published.index_changed is True
 
 
+def test_manifest_identity_uses_only_consumer_safe_numbers():
+    from app_payload_bundle_identity import consumer_numbers_compatible
+    limit = 2**53 - 1
+    assert consumer_numbers_compatible({"a": [True, False, None, -limit, limit, "0.80"]})
+    for value in (0.8, 1.0, -0.0, limit + 1, -limit - 1):
+        assert not consumer_numbers_compatible({"a": [{"nested": value}]})
+
+
+def test_incompatible_budget_cannot_be_published_or_reused_but_can_be_replaced(tmp_path, monkeypatch):
+    from app_payload_revisions_state import RevisionError
+    store = ReadbackStore()
+    root = tmp_path / "payload"
+    build_payload(root)
+    path = root / "manifest.json"
+    manifest = decode_document(path.read_bytes())
+    manifest["core_budget"] = {"core_utilization": 0.7999, "utilization_target": 0.8}
+    path.write_bytes(canonical(manifest))
+    options = dict(state_dir=tmp_path / "persistent" / "revision-history", repo=REPO,
+                   enabled=True, consumer_commit=CONSUMER, store=store)
+    with pytest.raises(RevisionError, match="safe integers"):
+        publish_revision_bundle(root, **options)
+    assert not store.objects and not options["state_dir"].exists()
+
+    # Seed the exact pre-fix wire format, then restore the new guard.
+    with monkeypatch.context() as legacy:
+        legacy.setattr("app_payload_revisions.consumer_numbers_compatible", lambda _: True)
+        first = publish_revision_bundle(root, **options)
+
+    def compute(*args, **kwargs):
+        raise RuntimeError("requires rebuild")
+
+    with pytest.raises(RuntimeError, match="requires rebuild"):
+        _dual(tmp_path, store, monkeypatch, compute)
+    manifest["core_budget"] = {"utilization_target_bytes": 838860}
+    path.write_bytes(canonical(manifest))
+    replacement = publish_revision_bundle(root, **options, expected_predecessor=first.head)
+    assert replacement.head["revision"] == 2
+    assert replacement.manifest["payload_revision"]["parent_revision"] == 1
+    assert first.head["bundle_sha256"] != replacement.head["bundle_sha256"]
+
+
 @pytest.mark.parametrize("extra", ["terms_root", "public_rates_root", "executable_v3_root"])
 def test_existing_head_cannot_swallow_new_publication_inputs(tmp_path, monkeypatch, extra):
     store = ReadbackStore()
