@@ -85,3 +85,39 @@ def test_no_fallback_to_unaudited_rows(selection, problem):
     with pytest.raises(ValueError, match="canary selection|audited provider register"):
         build_canary_payload(*args)
     builder.assert_not_called()
+
+
+@pytest.mark.parametrize("field", [
+    "providers_registered", "providers_attempted", "providers_complete",
+    "providers_partial", "providers_failed", "providers_prd_unavailable",
+])
+def test_register_totals_must_match_the_observed_states(selection, field):
+    _, contract, _, builder, args = selection
+    contract["coverage"][field] += 1
+    with pytest.raises(ValueError, match=field):
+        build_canary_payload(*args)
+    builder.assert_not_called()
+
+
+@pytest.mark.parametrize("change", [
+    {"provider_uid": "2"}, {"state": "unrecognised"}, {"state": "not_attempted"},
+    {"prd_availability": "UNAVAILABLE"},
+])
+def test_register_row_must_be_unique_and_reconcile_with_availability(selection, change):
+    _, contract, _, builder, args = selection
+    contract["provider_states"][0].update(change)
+    with pytest.raises(ValueError, match="invalid audited provider register entry"):
+        build_canary_payload(*args)
+    builder.assert_not_called()
+
+
+def test_empty_and_partial_providers_count_as_attempts_only(selection):
+    _, contract, _, builder, args = selection
+    contract["provider_states"] = [
+        {"provider_uid": "1", "state": "empty"},
+        {"provider_uid": "2", "state": "partial"},
+    ]
+    contract["coverage"].update(providers_registered=2, providers_attempted=2,
+                                providers_complete=0, providers_partial=1, providers_failed=0)
+    del contract["coverage"]["providers_prd_unavailable"]
+    assert build_canary_payload(*args) is builder.return_value

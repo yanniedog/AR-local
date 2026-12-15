@@ -204,6 +204,39 @@ def verified_cache_options(args) -> dict:
     return {"verified_cache": path, "verified_cache_sha256": digest}
 
 
+def require_canary_register(coverage: dict | None) -> None:
+    """Reconcile the exact register projection sent to the shipped reader."""
+    from collections import Counter
+
+    rows = (coverage or {}).get("provider_observations")
+    if not coverage or not isinstance(rows, list) or not rows:
+        raise ValueError("canary requires the full audited provider register")
+    states = Counter()
+    seen = set()
+    for row in rows:
+        uid = row.get("provider_uid")
+        state = row.get("state")
+        if (not isinstance(uid, str) or not uid or uid.strip() != uid or uid in seen
+                or state not in ("complete", "empty", "partial", "failed", "not_attempted")
+                or (state == "not_attempted") != (row.get("prd_availability") == "UNAVAILABLE")):
+            raise ValueError("invalid audited provider register entry")
+        seen.add(uid)
+        states[state] += 1
+    expected = {
+        "providers_registered": len(rows),
+        # Empty responses are attempts but are separate from complete responses.
+        "providers_attempted": len(rows) - states["not_attempted"],
+        "providers_complete": states["complete"],
+        "providers_partial": states["partial"],
+        "providers_failed": states["failed"],
+    }
+    if states["not_attempted"] or "providers_prd_unavailable" in coverage:
+        expected["providers_prd_unavailable"] = states["not_attempted"]
+    for key, count in expected.items():
+        if type(coverage.get(key)) is not int or coverage[key] != count:
+            raise ValueError(f"audited provider register differs from {key}")
+
+
 def build_canary_payload(data: Path, exports: Path, output: Path, audited: dict) -> dict:
     """Use the daily publisher's register, bound to the freshly audited export."""
     from app_payload_build import build_payload
@@ -226,13 +259,7 @@ def build_canary_payload(data: Path, exports: Path, output: Path, audited: dict)
     coverage = contract_coverage(contract)
     # The row-derived fallback loses registered holders without product rows.
     # Never certify a candidate without the selected register evidence.
-    required_counts = ("providers_registered", "providers_attempted", "providers_partial",
-                       "providers_failed", "providers_complete")
-    if (not coverage or any(type(coverage.get(name)) is not int or coverage[name] < 0
-                            for name in required_counts)
-            or not coverage.get("provider_observations")
-            or len(coverage["provider_observations"]) != coverage.get("providers_registered")):
-        raise ValueError("canary requires the full audited provider register")
+    require_canary_register(coverage)
     return build_payload(exports, output, contract_coverage=coverage, source_observation=identity)
 
 

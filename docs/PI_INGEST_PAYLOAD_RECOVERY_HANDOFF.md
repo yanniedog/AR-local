@@ -38606,3 +38606,15 @@ exact equality. The evidence reader belongs to the audit dependency set.
 Preserve the earlier 245-entry seal, start a fresh uncached audit for the
 changed code and require the complete D-027 procedure before activation.
 The preceding source, owner, backup and stop conditions still apply.
+
+## Entry `HANDOFF-20261216T084303+1100` — Reconcile register states
+
+2026-12-16 08:43:03 Hobart. Previous HANDOFF-20261216T083612+1100.
+The isolated Windows evidence suites now passed 266 checks with one
+POSIX-only skip. On #1287 the review identified an inconsistent aggregate
+case. The canary now checks the projected unique IDs, availability and
+state totals, counting empty responses as attempts separately from complete
+responses. All six counts matched the selected 305-holder register on a
+bounded read. Follow-up tests passed 76 checks with the same one skip.
+Keep the preceding activation hold and require fresh gates and a new
+uncached deployment test after squash. No runtime changes in this step.
