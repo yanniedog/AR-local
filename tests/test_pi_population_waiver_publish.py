@@ -78,6 +78,17 @@ FAKE = {
     """,
     "pi_payload_retry_policy.py": """
         import os
+        def retry_admission(repo, pending, *, reserve):
+            day = pending['pointer']['observation_date']
+            if day == os.environ.get('FAKE_COOLDOWN'):
+                return {'status': 'deferred', 'reason': 'publication_retry_cooldown'}
+            if reserve:
+                with (repo / 'state' / 'retry.log').open('a') as log:
+                    print(day, 'reserved', file=log)
+            return {'status': 'ready', 'day': day}
+        def finish_retry(repo, admission, *, succeeded, reason):
+            with (repo / 'state' / 'retry.log').open('a') as log:
+                print(admission['day'], 'published' if succeeded else reason, file=log)
         def payload_retry_window_reason(): return os.environ.get('FAKE_WINDOW', '')
         def publication_retry_candidates(pending):
             if not pending: return []
@@ -98,14 +109,44 @@ FAKE = {
             return stored
     """,
     "app_payload.py": """
-        import os
+        import os, hashlib
         DEFAULT_REPO = 'owner/repo'
         def dated_tag(day): return 'app-payload-' + day
         def _live_manifest_status(repo, tag):
             day = tag[len('app-payload-'):]
             if day in os.environ.get('FAKE_DATED_MISSING', '').split():
                 return 'missing', None
-            return 'present', {'run_date': day}
+            return 'present', {'run_date': day, 'files': {
+                k: {'name': k, 'bytes': len(k), 'sha256': hashlib.sha256(k.encode()).hexdigest()}
+                for k in ('core', 'details')}}
+    """,
+    "pi_payload_freshness.py": """
+        import os
+        def check_publication(day):
+            return {'manifest_run_date': day, 'dates_index_latest_date': day,
+                    'dates_index_first_date': '2026-05-13',
+                    'missing_dates': os.environ.get('FAKE_GAPS', '').split()}
+    """,
+    "release_transport.py": "OVERHEAD = 72",
+    "app_payload_revisions_state.py": "def validate_manifest(m): assert m['files']",
+    "app_payload_revisions_github.py": """
+        import os, json
+        from types import SimpleNamespace
+        class GitHubRevisionStore:
+            def __init__(self, repo):
+                assert repo == 'owner/repo'
+            def _run(self, args):
+                tag = args[-1].split('/')[-1]
+                kinds = ['manifest.json', 'core', 'details']
+                if tag == 'app-payload-' + os.environ.get('FAKE_NO_DETAILS', ''):
+                    kinds.remove('details')
+                assets = [{'name': k, 'state': 'uploaded', 'size': len(k) + 72} for k in kinds]
+                return SimpleNamespace(stdout=json.dumps({'tag_name': tag, 'assets': assets}))
+            def read(self, tag, name, size, *, require_encrypted):
+                assert require_encrypted and size == len(name)
+                if name == os.environ.get('FAKE_TAMPER'):
+                    return b'x' * size
+                return name.encode()
     """,
     "ar_local_pi_runtime.py": """
         from pathlib import Path
@@ -395,3 +436,38 @@ def test_explicit_date_without_ledger_fallback_still_needs_a_pending_pointer(rep
     ledger(repo, contract("2026-10-30", generation="obs-2026-10-30-x"))
     code, rows = run(repo, "--report", "--policy", "all", "--date", "2026-10-30")
     assert code == 1 and rows == [{"date": "2026-10-30", "decision": "refused", "detail": "no_verified_capture"}]
+
+
+def test_history_selects_only_authorised_index_gaps_and_incomplete_aliases(repo, monkeypatch):
+    (repo / "state/pending.json").write_text("{}")
+    for day in ("2026-10-30", "2026-11-01"):
+        ledger(repo, contract(day, generation=f"obs-{day}-x"))
+    monkeypatch.setenv("FAKE_GAPS", "2026-10-10 2026-10-30")
+    monkeypatch.setenv("FAKE_NO_DETAILS", "2026-11-01")
+    code, rows = run(repo, "--report", "--policy", "all", "--daily-pass", "history",
+                     "--pending-since", "2026-10-29")
+    assert code == 0 and rows[0] == {"selected": ["2026-10-30", "2026-11-01"]}
+    assert not (repo / "state/retry.log").exists()
+
+
+def test_cooldown_is_per_source_and_does_not_starve_another_date(repo, monkeypatch):
+    days = ("2026-10-29", "2026-10-30")
+    seed(repo, [contract(day, population=False) for day in days])
+    monkeypatch.setenv("FAKE_COOLDOWN", days[0])
+    code, rows = run(repo, "--publish", "--date", days[0], "--date", days[1])
+    assert code == 1 and published(repo) == ["2026-10-30 ok"]
+    assert {"date": days[0], "result": "DEFERRED", "reason": "publication_retry_cooldown"} in rows
+    assert (repo / "state/retry.log").read_text().splitlines() == [
+        "2026-10-30 reserved", "2026-10-30 published"]
+    assert (repo / "state/cleared.log").read_text().splitlines() == [days[1]]
+
+
+@pytest.mark.parametrize("kind", ["core", "details"])
+def test_mismatched_readback_records_failure_and_preserves_pending(repo, monkeypatch, kind):
+    day = "2026-10-29"
+    seed(repo, [contract(day, population=False)])
+    monkeypatch.setenv("FAKE_TAMPER", kind)
+    code, _ = run(repo, "--publish", "--date", day)
+    assert code == 1 and not (repo / "state/cleared.log").exists()
+    assert (repo / "state/retry.log").read_text().splitlines() == [
+        day + " reserved", day + " dated_release_incomplete"]

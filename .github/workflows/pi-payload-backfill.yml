@@ -180,9 +180,9 @@ jobs:
           set -euo pipefail
           # Inputs travel as positional arguments, never interpolated into the
           # remote script text.
-          ssh ar-local-pi5 bash -s -- "$MODE" "$POLICY" "${SINCE:--}" "$RUNNER_SHA" "$GITHUB_RUN_ID" $DATES <<'REMOTE'
+          ssh ar-local-pi5 bash -s -- "$MODE" "$POLICY" "${SINCE:--}" "$RUNNER_SHA" "$GITHUB_RUN_ID" "$AUTHORISED_FROM" $DATES <<'REMOTE'
           set -euo pipefail
-          MODE="$1"; POLICY="$2"; SINCE="$3"; RSHA="$4"; RUN="$5"; shift 5
+          MODE="$1"; POLICY="$2"; SINCE="$3"; RSHA="$4"; RUN="$5"; FROM="$6"; shift 6
           REPO=/srv/ar-local/AR-local
           CTL=/srv/ar-local/payload-waiver-control
           RUNNER="$CTL/runner-$RSHA.py"
@@ -194,7 +194,7 @@ jobs:
           QS="$CTL/queued-$RUN.sh"
           cat > "$QS" <<'QUEUED'
           set -euo pipefail
-          MODE="$1"; POLICY="$2"; SINCE="$3"; RUNNER="$4"; RUN="$5"; shift 5
+          MODE="$1"; POLICY="$2"; SINCE="$3"; RUNNER="$4"; RUN="$5"; FROM="$6"; BUDGET="$7"; shift 7
           REPO=/srv/ar-local/AR-local
           U="$(systemctl show -p User --value ar-local-daily.service)"
           G="$(systemctl show -p Group --value ar-local-daily.service)"
@@ -226,6 +226,12 @@ jobs:
           }
           trap 'stop_child; exit 143' TERM INT HUP
           unit() {
+            # Keep a full invocation plus stop grace inside the queue claim.
+            # Never burn a source reservation on a worker about to be killed.
+            if (( SECONDS + $1 + 90 > BUDGET )); then
+              echo "Insufficient remaining queue time for $2" >&2
+              return 3
+            fi
             seq=$((seq + 1)); CHILD="ar-local-payload-waiver-$RUN-$seq.service"
             sudo systemd-run --quiet --wait --pipe --collect \
               --unit="$CHILD" "${props[@]}" -p RuntimeMaxSec="$1" \
@@ -272,11 +278,14 @@ jobs:
             while read -r d decision digest; do
               [ -n "$d" ] || continue
               allow=(); [ "$decision" = "waivable" ] && allow=(--allow-digest "$d=$digest")
-              unit 2100 --publish --ledger-fallback --date "$d" --expected-digest "$digest" "${allow[@]}" || {
+              unit 3000 --publish --ledger-fallback --date "$d" --expected-digest "$digest" "${allow[@]}" || {
                 rc=$?; echo "publication for $d failed (rc=$rc)"
               }
             done <<<"$plan"
           done
+          # The Pi can decrypt and reconcile the three public control documents.
+          # The hosted job separately verifies their ciphertext without the key.
+          unit 180 --verify-current --pending-since "$FROM" || rc=$?
           exit "$rc"
           QUEUED
           chmod 0500 "$QS"
@@ -308,7 +317,7 @@ jobs:
           set +e
           /usr/local/bin/pi-shared-task --project ar-local --resource ar-local \
             --cpu-slots 2 --max-runtime "$MAX_RUNTIME" --wait-timeout "$WAIT_TIMEOUT" -- \
-            /bin/bash "$QS" "$MODE" "$POLICY" "$SINCE" "$RUNNER" "$RUN" "$@"
+            /bin/bash "$QS" "$MODE" "$POLICY" "$SINCE" "$RUNNER" "$RUN" "$FROM" "$MAX_RUNTIME" "$@"
           RC=$?
           set -e
           rm -f "$QS"
@@ -328,11 +337,12 @@ jobs:
           d="$AUTHORISED_FROM"; missing=""
           while [[ ! "$d" > "$end" ]]; do
             # The release is created before its assets upload, so a tag alone is not a
-            # payload: require an uploaded manifest.json and core shard, and no asset
-            # left in any other state (the same bar as _published_history_dates).
+            # payload. Require both mandatory kinds and an uploaded manifest.
+            # The Pi checks exact names and sizes against the decrypted manifest.
             ok="$(D="$d" gh api "repos/$GITHUB_REPOSITORY/releases/tags/app-payload-$d" --jq \
               '[.assets[]] as $a | ($a|map(select(.name=="manifest.json" and .state=="uploaded" and .size>0))|length==1)
                and ($a|map(select((.name|startswith("core-"+env.D+"-")) and .state=="uploaded" and .size>0))|length>=1)
+               and ($a|map(select((.name|startswith("details-"+env.D+"-")) and .state=="uploaded" and .size>0))|length>=1)
                and ($a|all(.state=="uploaded"))' 2>/dev/null || echo false)"
             [ "$ok" = true ] || missing="$missing $d"
             d="$(date -d "$d + 1 day" +%F)"
@@ -341,7 +351,7 @@ jobs:
             echo "::error::no complete dated GitHub payload release for:$missing"
             echo "Missing or incomplete dated payload releases:$missing" >> "$GITHUB_STEP_SUMMARY"; exit 1
           fi
-          echo "Every date $AUTHORISED_FROM..$end has a complete dated payload release." >> "$GITHUB_STEP_SUMMARY"
+          echo "Every date $AUTHORISED_FROM..$end has an uploaded manifest, core and details." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify the rolling release and dates index against the encrypted receipt
         if: always() && steps.select.outputs.mode == 'publish' && steps.checkout.outcome == 'success'

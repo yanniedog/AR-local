@@ -26,6 +26,7 @@ service user with the daily service environment (the workflow does this).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -102,18 +103,54 @@ def sealed_status_intact(source, exports, contract):
         return False
 
 
-def dated_release_complete(day):
-    """True only when ``app-payload-<day>`` serves a live manifest for ``day``.
+def uploaded_files(files, assets, overhead):
+    """Match every declared alias file, not just any older core for that day."""
+    if not isinstance(files, dict) or not {"core", "details"} <= files.keys():
+        return False
+    if not isinstance(assets, list) or any(not isinstance(a, dict) for a in assets):
+        raise ValueError("invalid release inventory")
+    sizes = {a["name"]: a["size"] for a in assets if a.get("state") == "uploaded"}
+    if (len(sizes) != len(assets) or type(sizes.get("manifest.json")) is not int
+            or sizes["manifest.json"] <= 0):
+        return False
+    for entry in files.values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            return False
+        size = entry.get("bytes")
+        if (type(size) is not int or size <= 0
+                or sizes.get(entry["name"]) != size + overhead):
+            return False
+    return True
 
-    ``maybe_publish_app_payload`` can report success once the rolling manifest is
-    confirmed even if the dated alias upload failed; the pending pointer must stay
-    queued until the dated release itself is usable. This is the publisher's own
-    check (``_published_history_dates`` uses it): the public manifest URL is
-    fetched, decoded and its ``run_date`` compared.
-    """
+
+def dated_release_complete(day, *, readback=False):
+    """Scan exact uploaded names and sizes. Authenticate bytes on the due day and after repair."""
     from app_payload import DEFAULT_REPO, _live_manifest_status, dated_tag
-    status, live = _live_manifest_status(DEFAULT_REPO, dated_tag(day))
-    return status == "present" and isinstance(live, dict) and str(live.get("run_date") or "") == day
+    from app_payload_revisions_github import GitHubRevisionStore
+    from app_payload_revisions_state import validate_manifest
+    from release_transport import OVERHEAD
+    tag = dated_tag(day)
+    status, live = _live_manifest_status(DEFAULT_REPO, tag)
+    if status == "missing":
+        return False
+    if status != "present" or not isinstance(live, dict) or live.get("run_date") != day:
+        raise ValueError("cannot verify dated release")
+    if not isinstance(live.get("files"), dict) or not {"core", "details"} <= live["files"].keys():
+        return False
+    validate_manifest(live)
+    store = GitHubRevisionStore(DEFAULT_REPO)
+    release = json.loads(store._run(["api", f"repos/{DEFAULT_REPO}/releases/tags/{tag}"]).stdout)
+    if release.get("tag_name") != tag:
+        raise ValueError("dated release identity differs")
+    if not uploaded_files(live["files"], release.get("assets"), OVERHEAD):
+        return False
+    if readback:
+        for kind in ("core", "details"):
+            entry = live["files"][kind]
+            raw = store.read(tag, entry["name"], entry["bytes"], require_encrypted=True)
+            if raw is None or len(raw) != entry["bytes"] or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+                return False
+    return True
 
 
 def due_date(now):
@@ -132,18 +169,18 @@ def rolling_behind(day, result):
     if any(not isinstance(value, str) or date.fromisoformat(value).isoformat() != value
            or value > day for value in stamps):
         raise ValueError("unexpected rolling publication date")
-    return any(value < day for value in stamps)
+    return day in indexed_gaps(result) or any(value < day for value in stamps)
 
 
-def due_needs_recovery(day):
-    from app_payload import DEFAULT_REPO, _live_manifest_status, dated_tag
-    status, live = _live_manifest_status(DEFAULT_REPO, dated_tag(day))
-    if status == "missing":
-        return True
-    if status != "present" or not isinstance(live, dict) or live.get("run_date") != day:
-        raise ValueError("cannot verify dated release")
-    from pi_payload_freshness import check_publication
-    return rolling_behind(day, check_publication(day))
+def indexed_gaps(result):
+    gaps = result.get("missing_dates")
+    if not isinstance(gaps, list) or any(calendar_day(d) is None for d in gaps):
+        raise ValueError("invalid index gap list")
+    return set(gaps)
+
+
+def due_needs_recovery(day, controls):
+    return rolling_behind(day, controls) or not dated_release_complete(day, readback=True)
 
 
 def scan_window(since, due, phase):
@@ -165,7 +202,14 @@ def calendar_day(value):
 
 def scan_dates(daily, retry, repo, since, due, phase):
     """The due date gets its own bounded report before the historical scan."""
+    from pi_payload_freshness import check_publication
     start, stop = scan_window(since, due, phase)
+    controls = check_publication(due.isoformat())
+    rolling_behind(due.isoformat(), controls)  # Reject invalid controls before selecting sources.
+    gaps = indexed_gaps(controls)
+    first = calendar_day(controls.get("dates_index_first_date"))
+    if first is None:
+        raise ValueError("missing index start date")
     pending = daily.read_payload_publication_pending(repo)
     selected = set()
     for candidate in retry.publication_retry_candidates(pending):
@@ -178,7 +222,8 @@ def scan_dates(daily, retry, repo, since, due, phase):
     while day <= stop:
         key = day.isoformat()
         if key not in selected:
-            missing = due_needs_recovery(key) if phase == "current" else not dated_release_complete(key)
+            missing = (day < first or key in gaps
+                       or (due_needs_recovery(key, controls) if day == due else not dated_release_complete(key)))
             if missing:
                 selected.add(key)
         day += timedelta(days=1)
@@ -266,6 +311,88 @@ def inventory(state, gate, day, pending_ids, load_contract, verify_event):
     return rows
 
 
+def verify_current(day, since):
+    """Read the public wire in the publisher environment without exporting keys."""
+    import publication_status as status
+    from app_payload_common import DEFAULT_REPO
+    from app_payload_revisions_github import GitHubRevisionStore
+    from app_payload_revisions_state import validate_index, validate_manifest
+    from app_payload_secure_upload import decode_public_bytes
+    from pi_payload_freshness import missing_calendar_dates
+    store = GitHubRevisionStore(DEFAULT_REPO)
+    receipt = status.validate(store.read_wire_url(store.url(status.TAG, status.NAME), 4096))
+    if receipt["run_date"] != day:
+        raise ValueError("public receipt stale")
+    urls = status.urls(store, receipt)
+    documents = {}
+    for key, url in urls.items():
+        wire = store.read_wire_url(url, status.LIMIT)
+        expected = receipt["assets"][key]
+        if (wire is None or len(wire) != expected["bytes"]
+                or hashlib.sha256(wire).hexdigest() != expected["sha256"]):
+            raise ValueError("public document differs from receipt")
+        documents[key] = decode_public_bytes(wire, status.LIMIT, require_encrypted=True)
+    manifest = json.loads(documents["manifest"])
+    index = json.loads(documents["index"])
+    validate_manifest(manifest)
+    validate_index(index, repo=DEFAULT_REPO)
+    head = index["revision_heads"].get(day, {})
+    if (manifest["run_date"] != day or index["latest_date"] != day
+            or documents["selected"] != documents["manifest"]
+            or manifest["payload_revision"]["revision"] != receipt["revision"]
+            or head.get("revision") != receipt["revision"]
+            or head.get("manifest_url") != urls["selected"]
+            or head.get("manifest_sha256") != hashlib.sha256(documents["selected"]).hexdigest()):
+        raise ValueError("rolling manifest, selected revision and dates index disagree")
+    if index["dates"][0] > since or any(d >= since for d in missing_calendar_dates(index["dates"], day)):
+        raise ValueError("authorised publication dates missing from the index")
+    if not dated_release_complete(day, readback=True):
+        raise ValueError("incomplete due dated release")
+    emit(date=day, result="VERIFIED", revision=receipt["revision"])
+
+
+def publish_one(daily, retry, repo, state, policy, item):
+    from cdr_atomic import atomic_write_json
+    day, pointer, digest, decision, detail, source_kind, others = item
+    admission = retry.retry_admission(repo, {"pointer": pointer}, reserve=True)
+    if admission["status"] != "ready":
+        emit(date=day, result="DEFERRED", reason=admission.get("reason", "retry_not_ready"))
+        return False
+    succeeded, reason = False, "publication_interrupted"
+    try:
+        outcome = daily.maybe_publish_app_payload(repo, pointer)
+        emit(date=day, result=outcome, contract_digest=digest, decision=decision)
+        if outcome != daily.PUBLISH_PUBLISHED:
+            reason = "publication_not_confirmed"
+            return False
+        if not dated_release_complete(day, readback=True):
+            reason = "dated_release_incomplete"
+            emit(date=day, result="DATED_RELEASE_INCOMPLETE", detail="pointer kept pending")
+            return False
+        if decision == "waivable":
+            # Record the waiver before releasing any original intent.
+            receipt = {
+                "schema_version": 1, "reason": "operator_waived_" + policy,
+                "authority": AUTHORITY[policy],
+                "observation_date": day, "contract_digest": digest,
+                "generation_id": pointer.get("generation_id"),
+                "waived_verdict": detail, "pointer": pointer, "source": source_kind,
+                "published_at": datetime.now(timezone.utc).isoformat(),
+            }
+            receipt_path = state / "population-waiver-publications-v1" / f"{digest}.json"
+            if not receipt_path.exists():
+                atomic_write_json(receipt_path, receipt, create_once=True)
+        if source_kind == "pending":
+            daily.clear_payload_publication_pending(repo, pointer)
+        for queued in others:
+            if retry.retry_admission(repo, {"pointer": queued}, reserve=False)["status"] == "ready":
+                daily.clear_payload_publication_pending(repo, queued)
+        succeeded, reason = True, ""
+        return True
+    finally:
+        retry.finish_retry(repo, admission, succeeded=succeeded, reason=reason)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
@@ -285,7 +412,10 @@ def main(argv=None):
     mode.add_argument("--inventory", action="store_true")
     mode.add_argument("--report", action="store_true")
     mode.add_argument("--publish", action="store_true")
+    mode.add_argument("--verify-current", action="store_true")
     args = parser.parse_args(argv)
+    if args.verify_current and (not args.pending_since or args.date):
+        parser.error("--verify-current requires --pending-since without explicit dates")
     if args.daily_pass and (not args.report or not args.pending_since or args.date):
         parser.error("--daily-pass requires --report --pending-since without explicit dates")
     if args.expected_digest is not None and (not args.publish or len(args.date) != 1
@@ -311,10 +441,12 @@ def main(argv=None):
     import pi_daily_sync as daily
     import pi_payload_retry_policy as retry
     from ar_local_pi_runtime import data_state_root
-    from cdr_atomic import atomic_write_json
     from cdr_observation_selection import load_pointer_observation
 
     state = data_state_root(repo)
+    if args.verify_current:
+        verify_current(due_date(datetime.now(timezone.utc)).isoformat(), args.pending_since)
+        return 0
     if args.pending_since:
         due = due_date(datetime.now(timezone.utc))
         scanned = scan_dates(daily, retry, repo, args.pending_since, due, args.daily_pass)
@@ -416,38 +548,14 @@ def main(argv=None):
         gate.publication_allowed = scoped
         source.reconciled_failure_statuses = scoped_statuses
         try:
-            for day, pointer, digest, decision, detail, source_kind, others in plan:
+            for item in plan:
+                day, _, digest, decision, *_ = item
                 if decision == "waivable" and authorised.get(day) != digest:
                     emit(date=day, result="SKIPPED", reason="digest_not_authorised")
                     failures += 1
                     continue
-                outcome = daily.maybe_publish_app_payload(repo, pointer)
-                emit(date=day, result=outcome, contract_digest=digest, decision=decision)
-                if outcome != daily.PUBLISH_PUBLISHED:
+                if not publish_one(daily, retry, repo, state, args.policy, item):
                     failures += 1
-                    continue
-                if not dated_release_complete(day):
-                    emit(date=day, result="DATED_RELEASE_INCOMPLETE", detail="pointer kept pending")
-                    failures += 1
-                    continue
-                if decision == "waivable":
-                    # Receipt first: if the run stops before the pointer clears,
-                    # the date is retried and the audit record already exists.
-                    receipt = {
-                        "schema_version": 1, "reason": "operator_waived_" + args.policy,
-                        "authority": AUTHORITY[args.policy],
-                        "observation_date": day, "contract_digest": digest,
-                        "generation_id": pointer.get("generation_id"),
-                        "waived_verdict": detail, "pointer": pointer, "source": source_kind,
-                        "published_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    receipt_path = state / "population-waiver-publications-v1" / f"{digest}.json"
-                    if not receipt_path.exists():
-                        atomic_write_json(receipt_path, receipt, create_once=True)
-                # The published capture and any less complete alternatives for the
-                # same date leave the queue; a ledger-recovered capture was never in it.
-                for queued in ([pointer] if source_kind == "pending" else []) + others:
-                    daily.clear_payload_publication_pending(repo, queued)
         finally:
             gate.publication_allowed = original
             source.reconciled_failure_statuses = original_statuses

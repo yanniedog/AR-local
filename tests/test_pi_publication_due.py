@@ -5,8 +5,11 @@ from pathlib import Path
 
 import pytest
 
+import publication_status as receipt
+import scripts.pi_population_waiver_publish as runner
 from ar_local_ingest_schedule import expected_run_date_for_due, latest_daily_due_utc
 from scripts.pi_population_waiver_publish import calendar_day, due_date, main, rolling_behind, scan_window
+from tests.test_publication_status import DAY, REPO, publication
 
 EVIDENCE = Path(__file__).parent / "evidence" / "publication-check-2026-12-12.json"
 
@@ -51,3 +54,52 @@ def test_impossible_pending_day_is_ignored_and_cli_refuses_it(tmp_path):
         with pytest.raises(SystemExit) as rejected:
             main(["--repo", str(tmp_path), "--report", flag, "2026-02-31"])
         assert rejected.value.code == 2
+
+
+@pytest.mark.parametrize("missing", ["core", "details"])
+def test_older_uploaded_asset_cannot_satisfy_the_declared_name(missing):
+    files = {key: {"name": key + "-selected", "bytes": 100} for key in ("core", "details")}
+    assets = [{"name": entry["name"], "state": "uploaded", "size": 172} for entry in files.values()]
+    assets.append({"name": "manifest.json", "state": "uploaded", "size": 1024})
+    assert runner.uploaded_files(files, assets, 72)
+    asset = next(a for a in assets if a["name"] == files[missing]["name"])
+    asset["size"] = 171
+    assert not runner.uploaded_files(files, assets, 72)
+    asset.update(size=172, state="starter")
+    assert not runner.uploaded_files(files, assets, 72)
+    asset.update(name=missing + "-older", state="uploaded")
+    assert not runner.uploaded_files(files, assets, 72)
+
+
+@pytest.mark.parametrize("document", ["manifest", "index", "selected"])
+def test_authenticated_control_check_requires_each_public_document(publication, monkeypatch, document):
+    store, manifest = publication
+    value = receipt.publish(store, manifest)
+    monkeypatch.setattr("app_payload_common.DEFAULT_REPO", REPO)
+    monkeypatch.setattr("app_payload_revisions_github.GitHubRevisionStore", lambda repo: store)
+    monkeypatch.setattr(runner, "dated_release_complete", lambda day, **kw: day == DAY and kw["readback"])
+    runner.verify_current(DAY, DAY)
+    url = receipt.urls(store, value)[document]
+    store.objects[url] = store.objects[url][:-1] + bytes([store.objects[url][-1] ^ 1])
+    with pytest.raises(ValueError, match="differs from receipt"):
+        runner.verify_current(DAY, DAY)
+    assert store.writes == [receipt.NAME]
+
+
+def test_due_without_pointer_still_requires_both_encrypted_asset_readbacks(monkeypatch):
+    resolved = []
+    monkeypatch.setattr(runner, "dated_release_complete",
+                        lambda day, *, readback: resolved.append((day, readback)))
+    assert runner.due_needs_recovery(DAY, {"manifest_run_date": DAY,
+                                         "dates_index_latest_date": DAY, "missing_dates": []})
+    assert resolved == [(DAY, True)]
+
+
+def test_backfill_keeps_full_child_and_cleanup_inside_queue():
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/pi-payload-backfill.yml"
+    text = workflow.read_text(encoding="utf-8")
+    assert 'startswith("details-"+env.D+"-")' in text
+    assert 'unit 3000 --publish' in text
+    assert 'SECONDS + $1 + 90 > BUDGET' in text
+    assert 'unit 180 --verify-current --pending-since "$FROM"' in text
+    assert 'scripts/pi_ingest_manifest_check.py --public-receipt' in text
