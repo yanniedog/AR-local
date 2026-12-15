@@ -231,13 +231,13 @@ class GitHubRevisionStore:
 
 
 def download_manifest_assets(
-    store: Any, manifest: dict[str, Any], destination: Path,
+    store: Any, manifest: dict[str, Any], destination: Path, *, require_encrypted: bool = False,
 ) -> None:
     inventory = complete_assets(manifest, store=store)
     for key, entry in inventory:
         from app_payload_common import DEFAULT_REPO
         url = asset_url(manifest, key, entry, repo=getattr(store, 'repo', DEFAULT_REPO), inventory=inventory)
-        kwargs = {'require_encrypted': True} if has_evidence(manifest) else {}
+        kwargs = {'require_encrypted': True} if require_encrypted or has_evidence(manifest) else {}
         raw = store.read_url(url, entry["bytes"], **kwargs)
         if raw is None or len(raw) != entry["bytes"] or digest(raw) != entry["sha256"]:
             raise RevisionError(f"source asset fails hash verification: {entry['name']}")

@@ -70,8 +70,8 @@ def _wire(store, url: str) -> bytes:
     return raw
 
 
-def publish(store, expected_manifest: bytes) -> dict:
-    from app_payload_revisions_state import validate_index, validate_manifest
+def publish(store, expected_manifest: bytes, *, expected_dated: dict | None = None) -> dict:
+    from app_payload_revisions_state import canonical, validate_index, validate_manifest
     from app_payload_secure_upload import decode_public_bytes
     manifest = json.loads(expected_manifest)
     validate_manifest(manifest)
@@ -83,6 +83,14 @@ def publish(store, expected_manifest: bytes) -> dict:
     if decoded['manifest'] != expected_manifest or decoded['selected'] != expected_manifest:
         raise ValueError('publication manifest changed before receipt')
     index = json.loads(decoded['index']);validate_index(index, repo=store.repo)
+    # A backfill leaves the rolling manifest alone. The same authenticated
+    # index must still select the exact historical revision just verified.
+    if expected_dated is not None:
+        validate_manifest(expected_dated)
+        dated = index['revision_heads'].get(expected_dated['run_date'], {})
+        if (dated.get('manifest_sha256') != hashlib.sha256(canonical(expected_dated)).hexdigest()
+                or dated.get('manifest_url') != store.url(expected_dated['tag'], 'manifest.json')):
+            raise ValueError('historical revision changed before receipt')
     head = index['revision_heads'].get(value['run_date'], {})
     if (index['latest_date'] != value['run_date'] or head.get('revision') != value['revision']
             or head.get('manifest_sha256') != hashlib.sha256(expected_manifest).hexdigest()
@@ -91,6 +99,11 @@ def publish(store, expected_manifest: bytes) -> dict:
     value['assets'] = {name: {'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw)}
                        for name, raw in documents.items()}
     raw = json.dumps(value, sort_keys=True, separators=(',', ':')).encode();validate(raw)
+    # An interrupted retry can find all three authenticated documents and
+    # their original receipt intact. Avoid a clobber gap in that case.
+    if store.read_wire_url(store.url(TAG, NAME), 4096) == raw:
+        verify(store, value)
+        return value
     with tempfile.TemporaryDirectory(prefix='ar-publication-status-') as temporary:
         path = Path(temporary) / NAME;path.write_bytes(raw)
         # The ordinary egress guard permits only this exact operational schema.
@@ -108,7 +121,7 @@ def verify(store, value: dict) -> None:
             raise ValueError('publication ciphertext changed after receipt')
 
 
-def refresh_current(repo: str = DEFAULT_REPO) -> dict:
+def refresh_current(repo: str = DEFAULT_REPO, *, expected_dated: dict | None = None) -> dict:
     """Rebind a changed historical index without replacing the rolling manifest.
 
     Caller retains the production lease through historical publication and this
@@ -119,7 +132,7 @@ def refresh_current(repo: str = DEFAULT_REPO) -> dict:
     current = store.read(TAG, 'manifest.json', LIMIT, require_encrypted=True)
     if current is None:
         raise ValueError('current publication manifest unavailable')
-    return publish(store, current)
+    return publish(store, current, expected_dated=expected_dated)
 
 
 def check(expected_date: str, repo: str = DEFAULT_REPO) -> dict:

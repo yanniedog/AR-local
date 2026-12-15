@@ -44,6 +44,7 @@ class Reader:
     def __init__(self, stream, limits):
         self.stream, self.limits = stream, limits
         self.buffer, self.eof, self.count, self.retained = "", False, 0, 0
+        self.pos = 0
         self.hash = hashlib.sha256()
         self.utf8 = codecs.getincrementaldecoder("utf-8")()
         self.json = json.JSONDecoder(object_pairs_hook=pairs)
@@ -55,41 +56,47 @@ class Reader:
             raise ValueError("Streamed banks source exceeds byte budget")
         self.hash.update(raw)
         self.eof = not raw
-        self.buffer += self.utf8.decode(raw, final=self.eof)
+        # Compact only at a chunk boundary. Slicing the entire remaining chunk
+        # for every punctuation mark and row dominates long history scans.
+        self.buffer = self.buffer[self.pos:] + self.utf8.decode(raw, final=self.eof)
+        self.pos = 0
 
     def peek(self):
         while True:
-            self.buffer = self.buffer.lstrip(" \r\n\t")
-            if self.buffer or self.eof:
-                return self.buffer[:1]
+            if self.pos < len(self.buffer) and self.buffer[self.pos] in " \r\n\t":
+                self.pos = json.decoder.WHITESPACE.match(self.buffer, self.pos).end()
+            if self.pos < len(self.buffer):
+                return self.buffer[self.pos]
+            if self.eof:
+                return ""
             self.more()
 
     def token(self, expected):
         if self.peek() != expected:
             raise ValueError("Malformed banks JSON delimiter")
-        self.buffer = self.buffer[1:]
+        self.pos += 1
 
     def value(self):
         self.peek()
         while True:
             try:
-                value, end = self.json.raw_decode(self.buffer)
+                value, end = self.json.raw_decode(self.buffer, self.pos)
             except json.JSONDecodeError:
-                if self.eof or len(self.buffer) > self.limits.value_bytes:
+                if self.eof or len(self.buffer) - self.pos > self.limits.value_bytes:
                     raise ValueError("Malformed or oversized banks JSON value") from None
                 self.more()
                 continue
             # A number may continue in the next chunk (e.g. 1 then 2e-3).
             if end == len(self.buffer) or self.buffer[end] not in " \r\n\t,:]}":
-                if not self.eof and len(self.buffer) <= self.limits.value_bytes:
+                if not self.eof and len(self.buffer) - self.pos <= self.limits.value_bytes:
                     self.more()
                     continue
                 if end != len(self.buffer):
                     raise ValueError("Malformed banks JSON value boundary")
-            size = len(self.buffer[:end].encode("utf-8"))
+            size = len(self.buffer[self.pos:end].encode("utf-8"))
             if size > self.limits.value_bytes:
                 raise ValueError("Banks JSON value exceeds byte budget")
-            self.buffer = self.buffer[end:]
+            self.pos = end
             return value, size
 
     def keep(self, size):

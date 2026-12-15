@@ -1,4 +1,4 @@
-"""Authenticated full pagination for evidence-bearing alias upload planning.
+"""Release capacity checks and authenticated pagination for evidence assets.
 
 No deletions. A failed/ambiguous enumeration is never treated as an empty set.
 """
@@ -6,6 +6,18 @@ import json
 import re
 
 from app_payload_revisions_state import RevisionError
+
+RELEASE_ASSET_LIMIT = 1000
+
+
+def check_release_capacity(tag, existing, required):
+    """Count replacements once and reserve space for the final controls."""
+    additions = set(required) - existing
+    remaining = RELEASE_ASSET_LIMIT - len(existing) - len(additions)
+    print(f"[app_payload] tag={tag} existing_assets={len(existing)} "
+          f"new_assets={len(additions)} remaining_slots={remaining}", flush=True)
+    if remaining < 0:
+        raise RevisionError("release asset capacity exceeded before upload; preserve existing assets")
 
 
 def list_asset_names(gh, repo, tag, *, runner):
