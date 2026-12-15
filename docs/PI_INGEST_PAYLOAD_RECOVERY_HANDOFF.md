@@ -38454,3 +38454,35 @@ released consumer. Never edit immutable releases. No Pi changes. Carry
 forward the runbook identity, safety controls, pending pins, backup
 evidence and stop conditions of HANDOFF-20261215T211927+1100. A full
 150-minute canary and queue reserve no longer fit before quiet time.
+
+## Entry `HANDOFF-20261215T222930+1100` -- Bound Pi dashboard history for guarded activation
+
+2026-12-15 22:29:30 Hobart (2026-12-15 11:29:30 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T215004+1100. After green gates the owner
+requested squash merges. PR #1270 landed at 08129cd5616142f498d9545ebd5ccf34d9b64740
+and #1272 at 7694ac1f0c0d569042e554fff38cdecfbc47a2c3. Recheck gates
+on each updated topic before merging. No Pi or public asset mutations.
+
+The Pi verifier timed out twice on current Mortgage (16,037,137 bytes,
+24,679 rows). Requesting gzip gave 282,809 bytes and retained both size
+bounds. The live 90-day series then failed HTTP 400 at the 20 MiB history
+transport limit. Add lossless adjacent observation groups as a fallback
+and decode both versions. Preserve two million rows, all section, date,
+carry and multiplicity checks and the existing deadlines. Local tests
+passed 234 Python and four JS checks. Forced fallback on retained 19 May
+exports round-tripped all 10,514 real rows. Verify current 90-day data
+and the Pi dashboard with the final candidate before accepting deployment.
+
+The released app audited the 12 December directory and private proposed
+13 and 14 December identity corrections with coverage warnings. Public
+delivery of the selected 13 and 14 December details through the app's
+delivery service still returned HTTP 502. Verify delivery separately
+before declaring success. Do not repeatedly upload to fix a read failure.
+
+Retain the last observed ARL-OPS-001 v1.5 identity, authority, backup,
+selected-source and pending pins and stop rules of HANDOFF-20261215T211927+1100.
+Before the next guarded canary re-read the natural ingest and backup
+receipts, admission, production and protected source identities and all
+publication controls. Preserve the overnight quiet period and sole owner.
+The full canary with cleanup next fits after 03:30 Hobart on 16 December.
+Require fresh evidence, protected activation and separate timer acceptance.
