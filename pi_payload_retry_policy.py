@@ -24,10 +24,13 @@ from cdr_macro_refresh import REFRESH_TIMEOUT_SECONDS
 # only when a later history-plus-upload-plus-readback run exceeds 1800s on purpose.
 PAYLOAD_TIMEOUT_SECONDS = 30 * 60
 CLEANUP_SECONDS = 45
-# Macro refresh keeps its own 180s deadline after the 1800s child. Admission must
-# leave that deadline plus cleanup before the quiet cutoff. The child cap is unchanged.
+# Macro refresh and the v2 product history + outlook have separate deadlines.
+# On 15 Dec the 14 Dec v2 build started at 19:36:55 AEDT and its selector
+# appeared at 19:44:41. The macro-only 180s allowance cannot cover that scan.
 SIDECAR_DEADLINE_SECONDS = REFRESH_TIMEOUT_SECONDS
-OUTLOOK_DEADLINE_SECONDS = REFRESH_TIMEOUT_SECONDS
+OUTLOOK_DEADLINE_SECONDS = 12 * 60
+RETRY_BUDGET_SECONDS = (PAYLOAD_TIMEOUT_SECONDS + SIDECAR_DEADLINE_SECONDS
+                        + OUTLOOK_DEADLINE_SECONDS + CLEANUP_SECONDS)
 ATTEMPT_ID_ENV = "AR_LOCAL_PAYLOAD_ATTEMPT_ID"
 RETRY_BASE_SECONDS = 60 * 60
 RETRY_MAX_SECONDS = 6 * 60 * 60
@@ -42,9 +45,7 @@ def payload_retry_window_reason(now_utc: datetime | None = None) -> str:
         if not early_daily_allowed(now):
             return "protected_natural_ingest_window"
     closing = maintenance_closes_at(local)
-    needed = (PAYLOAD_TIMEOUT_SECONDS + CLEANUP_SECONDS + SIDECAR_DEADLINE_SECONDS
-              + OUTLOOK_DEADLINE_SECONDS)
-    if (closing - local).total_seconds() < needed:
+    if (closing - local).total_seconds() < RETRY_BUDGET_SECONDS:
         return "insufficient_publication_window"
     return ""
 
@@ -196,14 +197,14 @@ def retry_admission(repo_root: Path, pending: dict, *, now_utc: datetime | None 
                   "attempt_id": uuid.uuid4().hex, "status": "running",
                   "started_at": now.isoformat(), "cooldown_seconds": delay,
                   "next_attempt_at": (now + timedelta(
-                      seconds=PAYLOAD_TIMEOUT_SECONDS + CLEANUP_SECONDS + delay)).isoformat()}
+                      seconds=RETRY_BUDGET_SECONDS + delay)).isoformat()}
         if reserve:
             atomic_write_json(path, record)
         return {**record, "status": "ready"}
 
 
 def finish_retry(repo_root: Path, reservation: dict, *, succeeded: bool,
-                 reason: str = "", now_utc: datetime | None = None) -> None:
+                 reason: str = "", now_utc: datetime | None = None, held: bool = False) -> None:
     """Preserve a concurrent newer source reservation and back off from completion."""
     now = now_utc or datetime.now(timezone.utc)
     path = retry_state_path(repo_root, reservation["source_key"])
@@ -211,7 +212,8 @@ def finish_retry(repo_root: Path, reservation: dict, *, succeeded: bool,
         previous = _read_state(path)
         if previous.get("attempt_id") != reservation.get("attempt_id"):
             return
-        previous.update(status="published" if succeeded else "failed", reason=reason,
+        status = "held" if held else "published" if succeeded else "failed"
+        previous.update(status=status, reason=reason,
                         finished_at=now.isoformat(),
                         next_attempt_at=(now + timedelta(
                             seconds=previous["cooldown_seconds"])).isoformat())

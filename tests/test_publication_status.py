@@ -52,6 +52,17 @@ def publication(tmp_path, monkeypatch):
     return store, raw
 
 
+def test_dated_retry_requires_its_exact_index_head_before_receipt(publication):
+    store, manifest = publication
+    expected = json.loads(manifest)
+    altered = {**expected, 'generated_at': '2026-05-19T18:00:00Z'}
+    with pytest.raises(ValueError, match='historical revision changed'):
+        status.publish(store, manifest, expected_dated=altered)
+    assert not store.writes
+    status.publish(store, manifest, expected_dated=expected)
+    assert store.writes == [status.NAME]
+
+
 def test_publisher_authenticates_then_hosted_check_requires_no_key(publication, monkeypatch):
     store, manifest = publication
     receipt = status.publish(store, manifest)
@@ -62,6 +73,75 @@ def test_publisher_authenticates_then_hosted_check_requires_no_key(publication, 
     monkeypatch.setattr('app_payload_revisions_github.GitHubRevisionStore', lambda *a, **kw: store)
     assert status.check(DAY)['publication_current']
     assert not status.check('2026-05-20')['publication_current']
+
+
+def test_identical_verified_retry_does_not_clobber_receipt(publication):
+    store, manifest = publication
+    receipt = status.publish(store, manifest)
+    assert status.publish(store, manifest) == receipt
+    assert store.writes == [status.NAME]
+    del store.objects[store.url(status.TAG, status.NAME)]
+    assert status.publish(store, manifest) == receipt
+    assert store.writes == [status.NAME, status.NAME]
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_matching_alias_is_authenticated_without_replacement(publication, tmp_path, monkeypatch, changed):
+    import app_payload
+    from app_payload_publish import publish_payload
+    store, raw = publication
+    live = json.loads(raw)
+    archive = tmp_path / 'state' / 'revisions' / DAY / 'r000001'
+    names = [entry['name'] for entry in live['files'].values()]
+    for name in names:
+        store.objects[store.url(status.TAG, name)] = store.objects[store.url(live['tag'], name)]
+    status.publish(store, raw)
+    if changed:
+        store.objects[store.url(status.TAG, 'manifest.json')] = encrypt_transport(raw + b' ', KEY)
+    def view(args, **kwargs):
+        assert args[1:3] == ['release', 'view']
+        return SimpleNamespace(returncode=0, stdout='\n'.join(names))
+    monkeypatch.setattr(app_payload, '_gh_available', lambda: 'technical-gh')
+    monkeypatch.setattr(app_payload, '_gh_authed', lambda _: True)
+    monkeypatch.setattr(app_payload, '_live_manifest_status', lambda *_: ('present', live))
+    monkeypatch.setattr(app_payload.subprocess, 'run', view)
+    monkeypatch.setattr('app_payload_revisions_github.GitHubRevisionStore', lambda *args, **kw: store)
+    if changed:
+        with pytest.raises(RevisionError, match='alias changed'):
+            publish_payload(archive, repo=REPO)
+    else:
+        assert publish_payload(archive, repo=REPO)
+    assert store.writes == [status.NAME]
+
+
+@pytest.mark.parametrize('failure', ['unknown', 'exhausted'])
+def test_unsafe_inventory_stops_before_alias_upload(publication, tmp_path, monkeypatch, failure):
+    import app_payload
+    from app_payload_publish import publish_payload
+    store, _ = publication
+    archive = tmp_path / 'state' / 'revisions' / DAY / 'r000001'
+
+    def view(args, **kwargs):
+        assert args[1:3] == ['release', 'view']
+        if '--json' not in args:
+            return SimpleNamespace(returncode=0)
+        return SimpleNamespace(returncode=int(failure == 'unknown'),
+                               stdout='\n'.join(f'asset-{i}' for i in range(1000)))
+
+    monkeypatch.setattr(app_payload, '_gh_available', lambda: 'technical-gh')
+    monkeypatch.setattr(app_payload, '_gh_authed', lambda _: True)
+    monkeypatch.setattr(app_payload.subprocess, 'run', view)
+    with pytest.raises(RevisionError, match='before upload'):
+        publish_payload(archive, repo=REPO)
+    assert store.writes == []
+
+
+def test_replacement_does_not_need_an_extra_asset_slot():
+    from app_payload_publication_listing import check_release_capacity
+    full = {f'asset-{i}' for i in range(999)} | {'manifest.json'}
+    check_release_capacity(status.TAG, full, {'asset-1', 'manifest.json'})
+    with pytest.raises(RevisionError, match='capacity'):
+        check_release_capacity(status.TAG, full, {'publication-status.json', 'manifest.json'})
 
 
 def test_historical_index_refresh_preserves_current_manifest_and_repairs_receipt(publication, monkeypatch):

@@ -138,9 +138,8 @@ def test_real_greater_bank_fees_keep_amounts_and_do_not_call_variable_placeholde
     ]
 
     detail = app_payload.build_details(products)["Greater Bank Limited|3365|Mortgage"]
-    # The compatibility details contract contains only fields consumed by the
-    # mobile app. Canonical normalized facts stay in retained exports and v3;
-    # duplicating them here pushes the on-demand v1 asset over its 4 MiB budget.
+    # This fee-only record supplies no feature evidence. Fees stay in the
+    # compatibility fields instead of becoming top-level feature facts.
     assert "facts" not in detail
     by_name = {item["name"]: item for item in detail["fees"]}
 
@@ -739,10 +738,12 @@ def test_build_payload_end_to_end(tmp_path):
     details = json.loads(gzip.decompress((tmp_path / manifest["files"]["details"]["name"]).read_bytes()))
     assert "normalization_version" not in details
     assert details["products"], "details should be keyed by product_key"
-    sample_key = next(iter(details["products"]))
-    entry = details["products"][sample_key]
-    assert "facts" not in entry
-    assert any(k in entry for k in ("fees", "features", "eligibility", "constraints", "description"))
+    assert details["detail_schema_version"] == 2
+    products = details["products"]
+    assert all(entry["standardized"]["productKey"] == key for key, entry in products.items())
+    facts = [fact for entry in products.values() for fact in entry.get("facts", [])]
+    assert facts and all(fact["kind"] == "feature" and fact["canonicalKey"] for fact in facts)
+    assert any(entry.get("fees") and entry.get("features") for entry in products.values())
 
 
 @pytest.mark.skipif(not HAS_SAMPLE, reason="2026-05-19 sample export not present")
@@ -771,7 +772,7 @@ def test_build_and_publish_dual_computes_payload_once(tmp_path, monkeypatch):
         return real_compute(*args, **kwargs)
 
     monkeypatch.setattr(app_payload, "_compute_payload", counting_compute)
-    monkeypatch.setattr(app_payload, "publish_payload", lambda *a, **k: True)
+    monkeypatch.setattr("app_payload_build.publish_payload", lambda *a, **k: True)
     monkeypatch.setattr(app_payload, "_live_manifest_status", lambda *a, **k: ("absent", None))
 
     manifest, pub_dated, pub_latest = app_payload.build_and_publish_dual(
@@ -805,7 +806,7 @@ def test_build_and_publish_dual_dated_only_skips_rolling(tmp_path, monkeypatch):
         return real_compute(*args, **kwargs)
 
     monkeypatch.setattr(app_payload, "_compute_payload", counting_compute)
-    monkeypatch.setattr(app_payload, "publish_payload", lambda *a, **k: True)
+    monkeypatch.setattr("app_payload_build.publish_payload", lambda *a, **k: True)
 
     manifest, pub_dated, pub_latest = app_payload.build_and_publish_dual(
         exports, out_dir=tmp_path / "dated", update_latest=False

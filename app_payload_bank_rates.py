@@ -10,6 +10,7 @@ import json
 import math
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from time import monotonic
 
 from app_payload_common import CORE_RATE_FIELDS, VALID_SECTIONS, compact, section_filter
@@ -32,7 +33,17 @@ def rate_percent(value):
     if not isinstance(value, (str, int, float, Decimal)) or isinstance(value, bool):
         return None
     try:
-        number = Decimal(str(value))
+        text = str(value)
+    except ValueError:
+        return None
+    # Millions of occurrences share a small vocabulary. Key by the exact
+    # decimal text (including signed zero), never a rounded or binary rate.
+    return _common_percent(text) if len(text) <= 32 else _decimal_percent(text)
+
+
+def _decimal_percent(text):
+    try:
+        number = Decimal(text)
     except (InvalidOperation, ValueError):
         return None
     if not number.is_finite() or number < 0:
@@ -44,6 +55,9 @@ def rate_percent(value):
         number = Decimal((sign, digits, exponent + 2))
     percent = float(number)
     return percent if math.isfinite(percent) else None
+
+
+_common_percent = lru_cache(maxsize=4096)(_decimal_percent)
 
 
 def latest_tier_move(dates, spans, current, last_invalid=-1):

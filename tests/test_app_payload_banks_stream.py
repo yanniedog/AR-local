@@ -59,6 +59,18 @@ def test_number_token_split_and_unicode_are_not_truncated(tmp_path):
     assert read_banks(save(tmp_path, value), limits=replace(Limits(), chunk_bytes=1))[0] == value
 
 
+@pytest.mark.parametrize("chunk", [2, 7, 13, 26, 65536])
+def test_value_limit_applies_to_one_utf8_token_across_refills(tmp_path, chunk):
+    path = tmp_path / "banks.json"
+    raw = '{"a": [1, 2, 3, 4, 5, "é☀", 1.2e-3]}'.encode()
+    path.write_bytes(raw)
+    limits = replace(Limits(), value_bytes=7, chunk_bytes=chunk)
+    value, sha, size = read_banks(path, limits=limits)
+    assert value == json.loads(raw) and size == len(raw) and sha == hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError, match="budget|oversized"):
+        read_banks(path, limits=replace(limits, value_bytes=6))
+
+
 @pytest.mark.parametrize("limit", ["source_bytes", "value_bytes", "retained_bytes", "array_rows"])
 def test_limits_fail_explicitly_without_truncating(tmp_path, banks, limit):
     path = save(tmp_path, banks)

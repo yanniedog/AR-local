@@ -11,6 +11,22 @@ value. Index `-1` means an absent field; a dictionary entry containing `null`
 remains an explicit null. Strings, including exact decimal tokens, remain strings.
 The decoder reconstructs independent row objects before existing normalization.
 
+The dashboard and verifier request `grouped=1` on the series endpoint.
+Older clients keep the v1 contract and its byte limit. The cache separates
+the two requests. Refresh older dashboard tabs to use the new decoder.
+The encoder stores three integer indices per row in a flat buffer. It
+calculates the v1 byte count before writing the observations and streams
+only the chosen representation into a bounded output buffer.
+When v1 exceeds the JSON byte limit and the client opts in, the endpoint
+tries `ar-dashboard-history-grouped-v2`. It replaces `observations` with
+`observation_groups`. Each group stores the date index, carry-forward index
+and ordered list of template indices for consecutive rows with that pair.
+Groups never span a change in either index. Duplicate templates count as
+separate observations. Both the browser and verifier require the expanded
+count and carry-forward count to match. The same byte and row limits apply.
+The HTTP verifier negotiates gzip and enforces the body limit on both the
+wire response and the decoded JSON within its existing request deadline.
+
 Admission limits are 20 MiB JSON, 2,000,000 observations, 100,000 templates,
 300,000 scalar values and 64 template columns. Exceeding a limit fails explicitly;
 there is no truncation or fallback to the oversized legacy response. Invalid

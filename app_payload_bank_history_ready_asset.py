@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 from app_payload_bank_history_asset import canonical, digest, _encode_document, _decode_document
 from app_payload_bank_history_packed_asset import url_free_descriptor
@@ -52,6 +53,9 @@ def _invoke(document, *, validate=False):
         raise ValueError("Ready history semantic compilation/validation failed; publication deferred")
     if validate:
         return identity
+    print(f"[app_payload] ready history decoded_bytes={len(result.stdout)} "
+          f"limit_bytes={INNER_JSON_MAX_BYTES} remaining_bytes={INNER_JSON_MAX_BYTES - len(result.stdout)}",
+          file=sys.stderr, flush=True)
     if not 0 < len(result.stdout) <= INNER_JSON_MAX_BYTES:
         raise ValueError("Ready history decoded bytes exceed the processing budget; publication deferred")
     value = json.loads(result.stdout)

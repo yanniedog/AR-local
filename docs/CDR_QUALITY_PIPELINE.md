@@ -41,8 +41,10 @@ remain quiet; meaningful improvements, failures and required action are reported
 Capture, finalization, publication, consumer verification, and backup each have
 their own result. PASS means the corresponding evidence actually exists.
 
-Publication retries run only from 03:30 to 00:30 Hobart, with their full
-30-minute execution and 45-second cleanup budget fitting before closing. They
+Publication retries run only from 03:30 to 00:30 Hobart. Reserve 30 minutes
+for financial publication, 3 minutes for macro refresh, 12 minutes for v2
+and 45 seconds for cleanup. The separate [retry service](PI_PUBLICATION_RETRY.md)
+also budgets for admission and readback. Its template does not enable a timer. Retries
 never occupy the natural ingest window. A failed source backs off for one,
 two, four, then six hours; the reservation is durable before starting, so an
 interrupted watchdog cannot reset that budget. Other queued observations remain

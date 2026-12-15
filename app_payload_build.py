@@ -864,19 +864,18 @@ def build_and_publish_dual(
             optional_evidence.check()
         pre_promotion_guard = guard
     verified = None
-    if revisions and resumed is None and optional_evidence is None and state_dir is not None:
-        history = state_dir / "revision-history"
-        # First publish of a day has no local revision tree and must scan history.
-        # A settle attempt reuses the public head only when both publish checks pass
-        # and the requested source observation is the one already in that archive.
-        if revision_store is not None or (history / "revisions" / run_date).is_dir():
-            from app_payload_revisions import verified_public_head
-            verified = verified_public_head(
-                run_date, state_dir=history, repo=repo, store=revision_store)
-            requested = dict(source_observation) if source_observation else None
-            archived = verified.manifest.get("source_observation") if verified is not None else None
-            if verified is not None and requested is not None and archived != requested:
-                verified = None
+    # A selected financial observation does not identify separately evolving
+    # terms, pricing, executable snapshots or evidence. Rebuild those revisions.
+    has_additions = any(value is not None for value in (
+        terms_root, executable_root, executable_v2_root, executable_v3_root, executable_v4_root,
+        public_rates_root, public_rates_receipt, optional_evidence,
+    ))
+    if revisions and not has_additions and state_dir is not None:
+        from app_payload_revisions import verified_retry_source
+        verified = verified_retry_source(
+            run_date, exports_dir=exports_dir, state_dir=state_dir / "revision-history",
+            repo=repo, store=revision_store, observation=source_observation,
+        )
     if resumed is None and verified is None:
         data = _app_payload("_compute_payload")(
             exports_dir,
@@ -931,7 +930,7 @@ def build_and_publish_dual(
             # Historical promotion changes index ciphertext. Keep the operational
             # receipt bound to it without regressing the current rolling alias.
             from publication_status import refresh_current
-            refresh_current(repo)
+            refresh_current(repo, expected_dated=revision.manifest)
         if not published_dated:
             raise RuntimeError("dated compatibility alias not verified")
         return revision.manifest, published_dated, published_latest

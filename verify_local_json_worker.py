@@ -9,15 +9,31 @@ import argparse
 import math
 import sys
 import urllib.request
+import zlib
 
 MAX_JSON_BYTES = 20 * 1024 * 1024
 
 
+def decode_gzip(raw: bytes) -> bytes:
+    """The dashboard sends one gzip member. Bound expansion before parsing."""
+    stream = zlib.decompressobj(zlib.MAX_WBITS + 16)
+    body = stream.decompress(raw, MAX_JSON_BYTES + 1)
+    if len(body) > MAX_JSON_BYTES:
+        raise ValueError("JSON response exceeds 20 MiB body limit")
+    if not stream.eof or stream.unused_data:
+        raise ValueError("incomplete or trailing gzip response data")
+    return body
+
+
 def read_body(url: str, timeout: float) -> bytes:
-    request = urllib.request.Request(url, headers={"Accept-Encoding": "identity"})
+    request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip, identity"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         if response.status != 200:
             raise ValueError(f"HTTP {response.status}")
+        encodings = response.headers.get_all("Content-Encoding", ["identity"])
+        encoding = encodings[0].strip().lower()
+        if len(encodings) != 1 or encoding not in {"identity", "gzip"}:
+            raise ValueError("unsupported JSON response encoding")
         expected = response.length
         if expected is not None and expected > MAX_JSON_BYTES:
             raise ValueError("JSON response exceeds 20 MiB body limit")
@@ -26,7 +42,7 @@ def read_body(url: str, timeout: float) -> bytes:
             raise ValueError("JSON response exceeds 20 MiB body limit")
         if expected is not None and len(raw) != expected:
             raise ValueError("incomplete JSON response body")
-    return raw
+    return decode_gzip(raw) if encoding == "gzip" else raw
 
 
 def main() -> int:

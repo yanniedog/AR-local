@@ -13,8 +13,9 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, ContextManager
+from typing import Any, Callable, ContextManager, Mapping
 
+from app_payload_bundle_identity import consumer_numbers_compatible
 from app_payload_common import DEFAULT_REPO, DEFAULT_TAG, HISTORY_MIN_DATE
 from app_payload_revisions_github import (
     GitHubRevisionStore, download_manifest_assets, write_once,
@@ -68,16 +69,21 @@ def _timestamp(manifest: dict[str, Any]) -> datetime:
 
 def _load_selected(
     store: Any, head: dict[str, Any], run_date: str, root: Path,
+    *, require_encrypted: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     tag = revision_tag(run_date, head["revision"])
     if head["manifest_url"] != store.url(tag, "manifest.json"):
         raise RevisionError("selected manifest URL is not the expected immutable revision")
-    raw = store.read_url(head["manifest_url"])
+    options = {"require_encrypted": True} if require_encrypted else {}
+    raw = store.read_url(head["manifest_url"], **options)
     if raw is None or digest(raw) != head["manifest_sha256"]:
         raise RevisionError("selected manifest hash verification failed")
     manifest = decode_document(raw)
     validate_manifest(manifest)
-    if has_evidence(manifest) and store.read_url(head['manifest_url'], len(raw), require_encrypted=True) != raw:
+    if require_encrypted and (manifest.get("tag") != tag or manifest.get("repo") != store.repo):
+        raise RevisionError("selected manifest names a different archive")
+    if not require_encrypted and has_evidence(manifest) and store.read_url(
+            head['manifest_url'], len(raw), require_encrypted=True) != raw:
         raise RevisionError('selected evidence manifest lacks exact encrypted readback')
     identity = manifest.get("payload_revision", {})
     if (manifest["run_date"] != run_date or identity.get("schema_version") != 1
@@ -91,7 +97,7 @@ def _load_selected(
         raise RevisionError("selected asset URL leaves its immutable revision")
     destination = root / "selected" / tag
     write_once(destination / "manifest.json", raw)
-    download_manifest_assets(store, manifest, destination)
+    download_manifest_assets(store, manifest, destination, **options)
     verify_publication_root(destination, manifest)
     return destination, manifest
 
@@ -166,13 +172,13 @@ def verified_public_head(
 ) -> RevisionPublication | None:
     """Return the public archive when both _publish_locked checks still pass.
 
-    A dates-index head alone is not acceptance. bundle_sha256 must match the head
-    and encrypted_selection must read the manifest, assets, and dates index back.
+    Authenticate each asset on the first read and recheck the encrypted index
+    after the complete archive and control files. No second asset download.
     Nothing here rewrites the index, the rolling manifest, or the pending pin.
     """
     try:
         backend = store or GitHubRevisionStore(repo)
-        prior_raw = backend.read(DEFAULT_TAG, "dates-index.json")
+        prior_raw = backend.read(DEFAULT_TAG, "dates-index.json", require_encrypted=True)
         if not prior_raw:
             return None
         index = decode_document(prior_raw)
@@ -181,16 +187,38 @@ def verified_public_head(
         if not isinstance(head, dict) or not isinstance(head.get("revision"), int):
             return None
         root = Path(state_dir).expanduser().resolve()
-        archive, manifest = _load_selected(backend, head, run_date, root)
-        if bundle_sha256(manifest) != head.get("bundle_sha256"):
-            return None
-        from app_payload_revision_transport import encrypted_selection
+        archive, manifest = _load_selected(backend, head, run_date, root, require_encrypted=True)
+        from app_payload_revision_transport import encrypted_controls
         controls = root / "revisions" / run_date / f"r{head['revision']:06d}"
-        if not encrypted_selection(backend, manifest, archive, prior_raw, controls):
+        if not encrypted_controls(backend, manifest, controls):
+            return None
+        if backend.read(DEFAULT_TAG, "dates-index.json", require_encrypted=True) != prior_raw:
             return None
         return RevisionPublication(archive, manifest, head, False)
     except (RevisionError, OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def verified_retry_source(
+    run_date: str, *, exports_dir: Path, state_dir: Path, repo: str, store: Any,
+    observation: Mapping[str, Any] | None,
+) -> RevisionPublication | None:
+    """Reuse an authenticated archive only while its observation remains selected."""
+    # First publication has no local revision tree and must scan history.
+    if store is None and not (state_dir / "revisions" / run_date).is_dir():
+        return None
+    _consumer_commit(None)
+    verified = verified_public_head(run_date, state_dir=state_dir, repo=repo, store=store)
+    requested = dict(observation) if observation else None
+    if (verified is None or verified.manifest.get("source_observation") != requested
+            or not consumer_numbers_compatible(verified.manifest)):
+        return None
+    if requested is not None:
+        from app_payload_bank_rate_source import require_selected_current_export
+        selected = require_selected_current_export(exports_dir, run_date)
+        if selected is not None and any(selected.get(k) != v for k, v in requested.items()):
+            raise ValueError("Retry source differs from selected observation")
+    return verified
 
 
 def publish_verified_aliases(
@@ -217,7 +245,7 @@ def publish_verified_aliases(
               if need_latest else False)
     if update_latest and not need_latest:
         from publication_status import refresh_current
-        refresh_current(repo)
+        refresh_current(repo, expected_dated=publication.manifest)
     if not dated:
         raise RuntimeError("dated compatibility alias not verified")
     return publication.manifest, dated, latest
@@ -249,6 +277,8 @@ transaction has already preserved all prior dates and revision heads.
         expected_predecessor = decode_document(canonical(expected_predecessor))
     manifest = decode_document((payload_dir / "manifest.json").read_bytes())
     validate_manifest(manifest, payload_dir)
+    if not consumer_numbers_compatible(manifest):
+        raise RevisionError("manifest numbers must be safe integers for app bundle identity")
     _timestamp(manifest)
     state_dir = state_dir.expanduser().resolve()
     backend = store or GitHubRevisionStore(repo)
