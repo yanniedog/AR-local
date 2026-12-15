@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for a missing app publication after scheduled ingest
+
+[Timer]
+OnCalendar=*-*-* 03:50:00 Australia/Hobart
+OnCalendar=*-*-* 04..23:20,50:00 Australia/Hobart
+Persistent=false
+AccuracySec=1min
+Unit=ar-local-payload-retry.service
+
+[Install]
+WantedBy=timers.target

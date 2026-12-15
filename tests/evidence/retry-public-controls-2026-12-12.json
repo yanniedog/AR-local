@@ -1,0 +1,70 @@
+{
+  "2026-12-11": {
+    "manifest_run_date": "2026-12-11",
+    "dates_index_latest_date": "2026-12-11",
+    "generated_at": "2026-12-10T14:54:21Z",
+    "manifest_error": null,
+    "dates_index_error": null,
+    "publication_issues": [
+      "dates_index_calendar_gaps"
+    ],
+    "dates_index_first_date": "2026-05-13",
+    "missing_dates": [
+      "2026-05-14",
+      "2026-06-26",
+      "2026-10-07",
+      "2026-10-08",
+      "2026-10-09",
+      "2026-10-10"
+    ],
+    "publication_continuous": false,
+    "publication_current": true,
+    "publication_healthy": false
+  },
+  "2026-12-12": {
+    "manifest_run_date": "2026-12-11",
+    "dates_index_latest_date": "2026-12-11",
+    "generated_at": "2026-12-10T14:54:21Z",
+    "manifest_error": null,
+    "dates_index_error": null,
+    "publication_issues": [
+      "manifest_stale",
+      "dates_index_stale",
+      "expected_date_not_indexed",
+      "dates_index_calendar_gaps"
+    ],
+    "dates_index_first_date": "2026-05-13",
+    "missing_dates": [
+      "2026-05-14",
+      "2026-06-26",
+      "2026-10-07",
+      "2026-10-08",
+      "2026-10-09",
+      "2026-10-10",
+      "2026-12-12"
+    ],
+    "publication_continuous": false,
+    "publication_current": false,
+    "publication_healthy": false
+  },
+  "receipt": {
+    "now_utc": "2026-12-12T12:31:04.587370+00:00",
+    "due_utc": "2026-12-11T14:00:00+00:00",
+    "ready_at_utc": "2026-12-11T15:30:00+00:00",
+    "expected_run_date": "2026-12-12",
+    "schedule": "01:00 Australia/Hobart daily",
+    "schedule_local_hour": 1,
+    "schedule_timezone": "Australia/Hobart",
+    "manifest_run_date": "2026-12-11",
+    "dates_index_latest_date": "2026-12-11",
+    "generated_at": "",
+    "manifest_error": "ValueError",
+    "dates_index_error": null,
+    "publication_issues": [
+      "operational_receipt_unavailable_or_inconsistent"
+    ],
+    "publication_current": false,
+    "verification_scope": "public_ciphertext_receipt",
+    "stale": true
+  }
+}
