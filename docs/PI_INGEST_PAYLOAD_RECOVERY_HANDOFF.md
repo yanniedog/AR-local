@@ -38510,3 +38510,24 @@ backup and rollback, queue and lease, canary and protected state checks.
 No change to any service, checkout, data, timer or release. Carry forward
 ARL-OPS-001, pending pins and stop conditions from the two preceding entries.
 Require live verification after deployment and retain the natural ingest.
+
+## Entry `HANDOFF-20261215T231212+1100` -- Bind negotiated history to the daily verifier
+
+2026-12-15 23:12:12 Hobart (2026-12-15 12:12:12 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T224638+1100. Implemented and resolved
+all three inline findings on #1286. Limit the encoder buffer, negotiate
+grouped responses explicitly and reject a valid 2,000,001-row expansion.
+All 236 dashboard and deployment tests passed. The revised 90-day replay
+matched all rows and the five JavaScript tests passed. CI run 49533934051
+then caught a stale daily repair admission verifier pin. The only change
+to the verifier was the grouped query parameter. The reviewed LF digest
+is `cf1baea79a2b9618013bf00eef0258319d50e9a0439e666a0d4d9dd400537062`.
+Updated the exact binding. All 145 admission and transport tests passed.
+Require fresh CI before squash and the complete controlled Pi procedure.
+
+At 22:58 the daily and backup receipts, pending hashes and 01:00 timer
+agreed with the preceding entries. The 47 dated manifests from 29 October
+through 14 December matched the selected hashes, with one transient fetch
+resolved on retry. The app compatibility and delivery failures remain
+open. Preserve ARL-OPS-001, pending and source pins, backup, independent
+health commissioning and stop conditions. No Pi changes in this step.
