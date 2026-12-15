@@ -31,12 +31,16 @@ import json
 import re
 import sys
 from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 WAIVED = "unverified_provider_population"
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+APP_REPO = "yanniedog/AR-local"
+APP_DATA_HOST = "ar-app-data.jkokavec.workers.dev"
 AUTHORITY = {
     "population": "repository owner, 2026-11-06 (population verdict only)",
     "all": "repository owner, 2026-11-07 (payload for every observed date)",
@@ -123,22 +127,50 @@ def uploaded_files(files, assets, overhead):
     return True
 
 
-def dated_release_complete(day, *, readback=False):
+def alias_matches_selection(raw, manifest, head):
+    """Only a confirmed older revision is repairable. Unknown ordering stops the pass."""
+    from app_payload_revisions_state import bundle_sha256, revision_tag
+    identity = manifest.get("payload_revision")
+    if not isinstance(identity, dict) or identity.get("schema_version") != 1:
+        raise ValueError("indexed publication alias lacks a revision")
+    revision = identity.get("revision")
+    if manifest.get("tag") != revision_tag(manifest["run_date"], revision):
+        raise ValueError("publication alias tag differs from its revision")
+    if revision < head["revision"]:
+        bundle = bundle_sha256(manifest)
+        if identity.get("bundle_sha256") != bundle or identity.get("generation_id") != "sha256-" + bundle:
+            raise ValueError("older publication alias has inconsistent identity")
+        return False
+    if (revision != head["revision"]
+            or identity.get("generation_id") != head["generation_id"]
+            or identity.get("bundle_sha256") != head["bundle_sha256"]
+            or hashlib.sha256(raw).hexdigest() != head["manifest_sha256"]):
+        raise ValueError("publication alias conflicts with selected revision")
+    return True
+
+
+def dated_release_complete(day, *, readback=False, expected_head=None):
     """Scan exact uploaded names and sizes. Authenticate bytes on the due day and after repair."""
-    from app_payload import DEFAULT_REPO, _live_manifest_status, dated_tag
+    from app_payload import DEFAULT_REPO, dated_tag
+    from app_payload_bundle_identity import consumer_numbers_compatible
     from app_payload_revisions_github import GitHubRevisionStore
-    from app_payload_revisions_state import validate_manifest
+    from app_payload_revisions_state import decode_document, validate_manifest
     from release_transport import OVERHEAD
     tag = dated_tag(day)
-    status, live = _live_manifest_status(DEFAULT_REPO, tag)
-    if status == "missing":
+    store = GitHubRevisionStore(DEFAULT_REPO)
+    raw = store.read(tag, "manifest.json", 4 * 1024 * 1024, require_encrypted=True)
+    if raw is None:
         return False
-    if status != "present" or not isinstance(live, dict) or live.get("run_date") != day:
+    live = decode_document(raw)
+    if live.get("run_date") != day:
         raise ValueError("cannot verify dated release")
+    if expected_head is not None and not alias_matches_selection(raw, live, expected_head):
+        return False
     if not isinstance(live.get("files"), dict) or not {"core", "details"} <= live["files"].keys():
         return False
     validate_manifest(live)
-    store = GitHubRevisionStore(DEFAULT_REPO)
+    if not consumer_numbers_compatible(live):
+        return False
     release = json.loads(store._run(["api", f"repos/{DEFAULT_REPO}/releases/tags/{tag}"]).stdout)
     if release.get("tag_name") != tag:
         raise ValueError("dated release identity differs")
@@ -180,7 +212,39 @@ def indexed_gaps(result):
 
 
 def due_needs_recovery(day, controls):
-    return rolling_behind(day, controls) or not dated_release_complete(day, readback=True)
+    behind = rolling_behind(day, controls)
+    head = controls.get("revision_heads", {}).get(day)
+    if behind and head is None:
+        return True
+    complete = dated_release_complete(day, readback=True, expected_head=head)
+    return behind or controls.get("rolling_alias_stale") is True or not complete
+
+
+def scan_controls(day):
+    """Capture exact revision heads in the same authenticated freshness reads."""
+    from app_payload import DEFAULT_REPO
+    from app_payload_revisions_github import GitHubRevisionStore
+    from app_payload_revisions_state import decode_document
+    from pi_payload_freshness import MAX_DOCUMENT_BYTES, check_publication, configured_publication_urls
+    store = GitHubRevisionStore(DEFAULT_REPO)
+    manifest_url, index_url = configured_publication_urls()
+    documents = {}
+
+    def fetch(url):
+        raw = store.read_url(url, MAX_DOCUMENT_BYTES, require_encrypted=True)
+        if raw is None:
+            raise ValueError("publication control missing")
+        document = decode_document(raw)
+        documents[url] = (raw, document)
+        return document
+
+    controls = check_publication(day, manifest_url=manifest_url, index_url=index_url, fetch=fetch)
+    rolling_behind(day, controls)  # Never act on unavailable, invalid or future controls.
+    heads = documents[index_url][1].get("revision_heads", {})
+    controls["revision_heads"] = heads
+    if controls["manifest_run_date"] == day and day in heads:
+        controls["rolling_alias_stale"] = not alias_matches_selection(*documents[manifest_url], heads[day])
+    return controls
 
 
 def scan_window(since, due, phase):
@@ -202,10 +266,8 @@ def calendar_day(value):
 
 def scan_dates(daily, retry, repo, since, due, phase):
     """The due date gets its own bounded report before the historical scan."""
-    from pi_payload_freshness import check_publication
     start, stop = scan_window(since, due, phase)
-    controls = check_publication(due.isoformat())
-    rolling_behind(due.isoformat(), controls)  # Reject invalid controls before selecting sources.
+    controls = scan_controls(due.isoformat())
     gaps = indexed_gaps(controls)
     first = calendar_day(controls.get("dates_index_first_date"))
     if first is None:
@@ -222,8 +284,11 @@ def scan_dates(daily, retry, repo, since, due, phase):
     while day <= stop:
         key = day.isoformat()
         if key not in selected:
-            missing = (day < first or key in gaps
-                       or (due_needs_recovery(key, controls) if day == due else not dated_release_complete(key)))
+            missing = day < first or key in gaps
+            if not missing and day == due:
+                missing = due_needs_recovery(key, controls)
+            elif not missing:
+                missing = not dated_release_complete(key, expected_head=controls["revision_heads"].get(key))
             if missing:
                 selected.add(key)
         day += timedelta(days=1)
@@ -311,14 +376,79 @@ def inventory(state, gate, day, pending_ids, load_contract, verify_event):
     return rows
 
 
+def verify_delivery_asset(kind, path, entry, deadline):
+    """Stream exactly the authenticated descriptor bytes, without credentials or redirects."""
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise ValueError("app delivery deadline exceeded")
+    # Direct HTTPS has no implicit proxy, netrc, cookie jar or redirect handler.
+    # Allow the service's 20-second upstream fetch before timing out locally.
+    connection = HTTPSConnection(APP_DATA_HOST, timeout=min(25, remaining))
+    size, digest = entry["bytes"], hashlib.sha256()
+    try:
+        connection.request("GET", path, headers={"Accept-Encoding": "identity"})
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise ValueError(f"app delivery {kind} HTTP {response.status}")
+            declared = response.getheader("Content-Length")
+            if ((declared is not None and declared != str(size))
+                    or response.getheader("Content-Encoding", "identity").lower() != "identity"):
+                raise ValueError(f"app delivery {kind} unexpected size or encoding")
+            count = 0
+            while count <= size:
+                if monotonic() >= deadline:
+                    raise ValueError("app delivery deadline exceeded")
+                chunk = response.read1(min(65536, size + 1 - count))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                count += len(chunk)
+            if monotonic() >= deadline:
+                raise ValueError("app delivery deadline exceeded")
+            if count != size or digest.hexdigest() != entry["sha256"]:
+                raise ValueError(f"app delivery {kind} failed size or SHA-256 verification")
+    except (HTTPException, OSError) as exc:
+        raise ValueError(f"app delivery {kind} unavailable ({type(exc).__name__})") from None
+    finally:
+        connection.close()
+
+
+def verify_app_delivery(manifest, day, revision, deadline):
+    """Match AR-app automaticDataUrl for the selected immutable core and details."""
+    from app_payload_network_budget import CORE_MAX_BYTES, DETAILS_MAX_BYTES
+    from app_payload_revisions_state import revision_tag
+    tag = revision_tag(day, revision)
+    if manifest.get("repo") != APP_REPO or manifest.get("tag") != tag:
+        raise ValueError("selected manifest is outside the app release")
+    targets = []
+    for kind, limit in (("core", CORE_MAX_BYTES), ("details", DETAILS_MAX_BYTES)):
+        entry = manifest["files"][kind]
+        sha, size = entry.get("sha256"), entry.get("bytes")
+        if (not isinstance(sha, str) or not DIGEST.fullmatch(sha)
+                or type(size) is not int or not 0 < size <= limit):
+            raise ValueError(f"invalid app delivery {kind} descriptor")
+        name = f"{kind}-{day}-{sha[:12]}.json.gz" + (".enc" if "enc" in entry else "")
+        if (entry.get("name") != name
+                or entry.get("url") != f"https://github.com/{APP_REPO}/releases/download/{tag}/{name}"):
+            raise ValueError(f"invalid app delivery {kind} identity")
+        targets.append((kind, f"/v1/release/{tag}/{name}", entry))
+    for kind, path, entry in targets:
+        verify_delivery_asset(kind, path, entry, deadline)
+
+
 def verify_current(day, since):
-    """Read the public wire in the publisher environment without exporting keys."""
+    """Bind rolling, selected and dated manifests before verifying immutable app delivery."""
     import publication_status as status
+    from app_payload_bundle_identity import consumer_numbers_compatible
     from app_payload_common import DEFAULT_REPO
     from app_payload_revisions_github import GitHubRevisionStore
     from app_payload_revisions_state import validate_index, validate_manifest
     from app_payload_secure_upload import decode_public_bytes
     from pi_payload_freshness import missing_calendar_dates
+    if DEFAULT_REPO != APP_REPO:
+        raise ValueError("publication repository differs from the app release source")
+    # Stay inside the workflow's 180-second unit, including the last socket timeout.
+    deadline = monotonic() + 150
     store = GitHubRevisionStore(DEFAULT_REPO)
     receipt = status.validate(store.read_wire_url(store.url(status.TAG, status.NAME), 4096))
     if receipt["run_date"] != day:
@@ -346,8 +476,12 @@ def verify_current(day, since):
         raise ValueError("rolling manifest, selected revision and dates index disagree")
     if index["dates"][0] > since or any(d >= since for d in missing_calendar_dates(index["dates"], day)):
         raise ValueError("authorised publication dates missing from the index")
-    if not dated_release_complete(day, readback=True):
+    if not consumer_numbers_compatible(manifest):
+        raise ValueError("selected manifest contains numbers unsupported by the app")
+    if not dated_release_complete(day, readback=True, expected_head=head):
         raise ValueError("incomplete due dated release")
+    # Delivery outages need operator attention, never a new publication intent.
+    verify_app_delivery(manifest, day, receipt["revision"], min(deadline, monotonic() + 55))
     emit(date=day, result="VERIFIED", revision=receipt["revision"])
 
 

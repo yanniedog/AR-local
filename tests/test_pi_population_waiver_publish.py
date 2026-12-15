@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -116,19 +117,29 @@ FAKE = {
             day = tag[len('app-payload-'):]
             if day in os.environ.get('FAKE_DATED_MISSING', '').split():
                 return 'missing', None
-            return 'present', {'run_date': day, 'files': {
+            budget = {'utilization_target_bytes': 838860}
+            if day == os.environ.get('FAKE_FRACTIONAL_BUDGET'):
+                budget = {'core_utilization': 0.7981, 'utilization_target': 0.8}
+            return 'present', {'run_date': day, 'core_budget': budget, 'files': {
                 k: {'name': k, 'bytes': len(k), 'sha256': hashlib.sha256(k.encode()).hexdigest()}
                 for k in ('core', 'details')}}
     """,
     "pi_payload_freshness.py": """
         import os
-        def check_publication(day):
+        MAX_DOCUMENT_BYTES = 1024 * 1024
+        def configured_publication_urls(): return 'rolling', 'index'
+        def check_publication(day, *, manifest_url, index_url, fetch):
+            fetch(manifest_url)
+            fetch(index_url)
             return {'manifest_run_date': day, 'dates_index_latest_date': day,
                     'dates_index_first_date': '2026-05-13',
                     'missing_dates': os.environ.get('FAKE_GAPS', '').split()}
     """,
     "release_transport.py": "OVERHEAD = 72",
-    "app_payload_revisions_state.py": "def validate_manifest(m): assert m['files']",
+    "app_payload_revisions_state.py": """
+        from json import loads as decode_document
+        def validate_manifest(m): assert m['files']
+    """,
     "app_payload_revisions_github.py": """
         import os, json
         from types import SimpleNamespace
@@ -142,7 +153,15 @@ FAKE = {
                     kinds.remove('details')
                 assets = [{'name': k, 'state': 'uploaded', 'size': len(k) + 72} for k in kinds]
                 return SimpleNamespace(stdout=json.dumps({'tag_name': tag, 'assets': assets}))
+            def read_url(self, url, size, *, require_encrypted):
+                assert require_encrypted and size == 1024 * 1024
+                return b'{}'
             def read(self, tag, name, size, *, require_encrypted):
+                if name == 'manifest.json':
+                    from app_payload import _live_manifest_status
+                    assert require_encrypted
+                    _, doc = _live_manifest_status('owner/repo', tag)
+                    return json.dumps(doc).encode() if doc is not None else None
                 assert require_encrypted and size == len(name)
                 if name == os.environ.get('FAKE_TAMPER'):
                     return b'x' * size
@@ -186,6 +205,8 @@ def contract(day, *, population=True, state="partial", bounded=True, reconciled=
 def repo(tmp_path):
     for name, source in FAKE.items():
         (tmp_path / name).write_text(textwrap.dedent(source))
+    for name in ("app_payload_bundle_identity.py", "app_payload_bank_history_asset.py"):
+        shutil.copyfile(RUNNER.parents[1] / name, tmp_path / name)
     (tmp_path / "state" / "contracts").mkdir(parents=True)
     return tmp_path
 
@@ -448,6 +469,20 @@ def test_history_selects_only_authorised_index_gaps_and_incomplete_aliases(repo,
                      "--pending-since", "2026-10-29")
     assert code == 0 and rows[0] == {"selected": ["2026-10-30", "2026-11-01"]}
     assert not (repo / "state/retry.log").exists()
+
+
+def test_incompatible_dated_manifest_needs_repair_and_cannot_clear_intent(repo, monkeypatch):
+    day = "2026-11-01"
+    ledger(repo, contract(day, generation=f"obs-{day}-x"))
+    monkeypatch.setenv("FAKE_FRACTIONAL_BUDGET", day)
+    code, rows = run(repo, "--report", "--policy", "all", "--daily-pass", "history",
+                     "--pending-since", "2026-10-29")
+    assert code == 0 and rows[0] == {"selected": [day]}
+    assert not (repo / "state/retry.log").exists()
+    seed(repo, [contract(day, population=False)])
+    code, _ = run(repo, "--publish", "--date", day)
+    assert code == 1 and not (repo / "state/cleared.log").exists()
+    assert (repo / "state/retry.log").read_text().splitlines()[-1] == day + " dated_release_incomplete"
 
 
 def test_cooldown_is_per_source_and_does_not_starve_another_date(repo, monkeypatch):
