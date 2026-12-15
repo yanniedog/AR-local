@@ -196,13 +196,18 @@ def test_gzip_expansion_is_bounded_before_json_parsing(transport):
         compact.read_json(transport["base"] + "api/banks/history/section/compact?section=Mortgage", 5)
 
 
+# Gzip headers can include collection time. Keep case identities stable across
+# the monolithic, partitioned and per-module Pi test sessions.
+_EMPTY_GZIP = gzip.compress(b"{}", mtime=0)
+
+
 @pytest.mark.parametrize("encodings,body,reason", [
-    (["gzip"], gzip.compress(b"{}")[:-1], "incomplete"),
-    (["gzip"], gzip.compress(b"{}") + b"junk", "trailing"),
-    (["gzip"], gzip.compress(b"{}") + gzip.compress(b"{}"), "trailing"),
-    (["gzip"], b"{}", "JSON worker failed"),
-    (["gzip", "identity"], b"{}", "unsupported"),
-    (["br"], b"{}", "unsupported"),
+    pytest.param(["gzip"], _EMPTY_GZIP[:-1], "incomplete", id="truncated"),
+    pytest.param(["gzip"], _EMPTY_GZIP + b"junk", "trailing", id="trailing-data"),
+    pytest.param(["gzip"], _EMPTY_GZIP * 2, "trailing", id="concatenated-members"),
+    pytest.param(["gzip"], b"{}", "JSON worker failed", id="uncompressed"),
+    pytest.param(["gzip", "identity"], b"{}", "unsupported", id="multiple-encodings"),
+    pytest.param(["br"], b"{}", "unsupported", id="unsupported-encoding"),
 ])
 def test_reject_invalid_compressed_response(transport, encodings, body, reason):
     transport["encodings"] = encodings

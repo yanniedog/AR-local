@@ -38486,3 +38486,27 @@ receipts, admission, production and protected source identities and all
 publication controls. Preserve the overnight quiet period and sole owner.
 The full canary with cleanup next fits after 03:30 Hobart on 16 December.
 Require fresh evidence, protected activation and separate timer acceptance.
+
+## Entry `HANDOFF-20261215T224638+1100` -- Complete Mortgage replay and standalone health drift
+
+2026-12-15 22:46:38 Hobart (2026-12-15 11:46:38 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T222930+1100. The Pi's legacy 15 December
+Mortgage response (gzip SHA256
+`345a0d924d8606cd3f304e9fa9a860c65d2fce52d99b7b71bf4fb60607b6b921`)
+replayed locally. All 1,241,330 ordered observations across 90 days
+matched, including 14,364 carried rows. The JavaScript decoder accepted
+the grouped 11,781,127 bytes. All 24,679 current rates reconciled.
+PR #1286 CI 49529866031 rejected three differing test IDs among 11,439
+due to collection-time gzip headers. Fix the fixture timestamp and IDs.
+Independent collections agreed on all 57 verifier cases. Require fresh CI.
+
+The installed health worker (SHA256
+`24b8fb2ed46d9f92776e24200c628cdc37dcba05784fa3a3032c27359a7cc681`)
+failed to import retired PI_TAILSCALE_IP from the production module.
+The reviewed #1259 worker loaded with the installed dependencies and
+both read-only probes passed. Treat the standalone installation as a
+separate operation. Bind it to reviewed exact source, current metadata,
+backup and rollback, queue and lease, canary and protected state checks.
+No change to any service, checkout, data, timer or release. Carry forward
+ARL-OPS-001, pending pins and stop conditions from the two preceding entries.
+Require live verification after deployment and retain the natural ingest.
