@@ -146,30 +146,53 @@ def test_executable_evidence_preserves_payload_bytes(tmp_path):
     assert result.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize("name, platform, expected", [
-    ("interpreter.EXE", "nt", True),
-    ("interpreter.exe", "posix", False),
-    ("interpreter.exe.json", "nt", False),
+@pytest.mark.parametrize("name, platform, change", [
+    ("interpreter.EXE", "nt", None),
+    ("interpreter.exe", "posix", None),
+    ("interpreter.exe.json", "nt", None),
+    ("interpreter.exe", "nt", "mode"),
+    ("interpreter.exe", "nt", "inode"),
 ])
-def test_only_windows_extension_execute_bits_may_differ(tmp_path, monkeypatch, name, platform, expected):
+def test_only_windows_extension_execute_bits_may_differ(tmp_path, monkeypatch, name, platform, change):
     from types import SimpleNamespace
 
     path = tmp_path / name
     path.write_bytes(b"control")
-    with path.open("rb") as stream:
-        fd = stream.fileno()
+    file_state = digest._file_state
+    calls = []
+
+    def inferred(path, root):
+        identity, parents = file_state(path, root)
+        return (*identity[:2], identity[2] | 0o111, *identity[3:]), parents
+
+    def handle(fd):
         actual = digest._identity(os.fstat(fd))
-        mode = actual[2] & ~0o111
-        info = SimpleNamespace(st_dev=actual[0], st_ino=actual[1], st_mode=mode, st_nlink=actual[3],
-                               st_size=actual[4], st_mtime_ns=actual[5], st_ctime_ns=actual[6])
-        monkeypatch.setattr(digest, "os", SimpleNamespace(name=platform, fstat=lambda _: info))
-        identity = (*actual[:2], mode | 0o111, *actual[3:])
-        assert digest._descriptor_matches(path, fd, identity) is expected
-        info.st_mode ^= 0o200
-        assert not digest._descriptor_matches(path, fd, identity)
-        info.st_mode = mode
-        info.st_ino += 1
-        assert not digest._descriptor_matches(path, fd, identity)
+        info = SimpleNamespace(st_dev=actual[0], st_ino=actual[1], st_mode=actual[2] & ~0o111,
+                               st_nlink=actual[3], st_size=actual[4],
+                               st_mtime_ns=actual[5], st_ctime_ns=actual[6])
+        calls.append(fd)
+        if len(calls) == 2:
+            if change == "mode":
+                info.st_mode ^= 0o200
+            if change == "inode":
+                info.st_ino += 1
+        return info
+
+    monkeypatch.setattr(digest, "_file_state", inferred)
+    # Keep pathlib and the underlying descriptor operations on the native OS.
+    monkeypatch.setattr(digest, "os", SimpleNamespace(**{**vars(os), "name": platform, "fstat": handle}))
+    if platform != "nt" or path.suffix.lower() != ".exe":
+        with pytest.raises(ValueError, match="differs from its pathname"):
+            digest.read_digest(path)
+        return
+    if change:
+        with pytest.raises(ValueError, match="changed during descriptor read"):
+            digest.read_digest(path)
+    else:
+        result, raw = digest.read_digest(path, capture=True)
+        assert raw == b"control"
+        assert result.sha256 == hashlib.sha256(raw).hexdigest()
+    assert len(calls) == 2
 
 
 def test_identity_includes_ctime_even_when_other_stat_fields_match(tmp_path, monkeypatch):

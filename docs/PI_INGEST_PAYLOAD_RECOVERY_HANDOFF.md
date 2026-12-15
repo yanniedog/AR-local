@@ -38618,3 +38618,15 @@ responses. All six counts matched the selected 305-holder register on a
 bounded read. Follow-up tests passed 76 checks with the same one skip.
 Keep the preceding activation hold and require fresh gates and a new
 uncached deployment test after squash. No runtime changes in this step.
+
+## Entry `HANDOFF-20261216T085438+1100` — Bound selection verification
+
+2026-12-16 08:54:38 Hobart. Previous HANDOFF-20261216T084303+1100.
+The protected reader now bounds the selection pointer at 64 KiB and
+shares the verification deadline and byte limit with marker, contract,
+ledger and status verification. The packaged gzip core carried all 117
+retained September 22 provider identities and matched the five provider
+counts in the retained contract. The isolated focused test run passed
+117 checks with one platform skip. The test isolates unrelated product
+and history inputs. The full private Pi build and shipping app audit
+remain required before activation. Keep the preceding holds in force.

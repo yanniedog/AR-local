@@ -179,8 +179,36 @@ def operation_guard(data, production, reference, target, operation, stage):
     return extension
 
 
+def _selection_budget():
+    deadline = time.monotonic() + 120
+    consumed = 0
+
+    def check(*, size=0, reserve_bytes=0, entries=0):
+        nonlocal consumed
+        if time.monotonic() >= deadline:
+            raise TimeoutError("canary observation verification exceeded its deadline")
+        if consumed + max(size, reserve_bytes) > 64 * 1024**2:
+            raise ValueError("canary observation verification exceeded its read budget")
+        consumed += size
+
+    return check
+
+
+def _selected_pointer(data: Path, budget) -> dict:
+    from pi_cdr_quality_digest import read_digest
+
+    path = data / "state/observation-pointers-v2/latest-observation.json"
+    _, raw = read_digest(path, root=data, capture=True, max_bytes=64 * 1024, budget=budget)
+    budget()
+    pointer = json.loads(raw)
+    budget()
+    if not isinstance(pointer, dict):
+        raise ValueError("selected observation pointer must be an object")
+    return pointer
+
+
 def current_state(data: Path) -> tuple[str, str, Path]:
-    pointer = read(data / "state/observation-pointers-v2/latest-observation.json")
+    pointer = _selected_pointer(data, _selection_budget())
     run_date = str(pointer.get("run_date") or pointer.get("date") or pointer["generation_id"][4:14])
     from ar_local_ingest_schedule import latest_daily_due_utc, expected_run_date_for_due
     expected = expected_run_date_for_due(latest_daily_due_utc(datetime.now(TZ)))
@@ -241,10 +269,13 @@ def build_canary_payload(data: Path, exports: Path, output: Path, audited: dict)
     """Use the daily publisher's register, bound to the freshly audited export."""
     from app_payload_build import build_payload
     from app_payload_observation_gate import contract_coverage
-    from cdr_observation_selection import selected_observation
+    from cdr_observation_selection import load_pointer_observation
 
-    selected = selected_observation(data / "state", audited["run_date"])
-    if not selected or selected["export_root"] != exports:
+    budget = _selection_budget()
+    pointer = _selected_pointer(data, budget)
+    selected = load_pointer_observation(data / "state", pointer, budget=budget)
+    budget()
+    if selected["export_root"] != exports:
         raise ValueError("canary selection differs from audited export")
     contract = selected["contract"]
     identity = {
@@ -648,8 +679,8 @@ def activate(args) -> dict:
                 raise RuntimeError("coordination service still running; retry after it finishes")
         with production_lock(data / "state/daily-ingest.lock", "quality-activation"):
             operation_guard(data, production, authorization, manifest["target_commit"], operation, "quality-activate")
-            current_state(data)
             with require_dropbehind_reads():
+                current_state(data)
                 validate_manifest(args.manifest, args.manifest_sha256)
             require_receipt(read(checked(canary["resources"])), expected_canary_minutes=canary.get("canary_minutes", 90),
                             expected_operation=operation, expected_commit=manifest["target_commit"], record_host_swap_out=True)
