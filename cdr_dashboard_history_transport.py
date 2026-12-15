@@ -12,12 +12,27 @@ from collections import Counter
 from datetime import date
 
 FORMAT = "ar-dashboard-history-dictionary-v1"
+GROUPED_FORMAT = "ar-dashboard-history-grouped-v2"
 MAX_BYTES = 20 * 1024 * 1024
 MAX_ROWS = 2_000_000
 MAX_TEMPLATES = 100_000
 MAX_VALUES = 300_000
 MAX_COLUMNS = 64
 VARIABLES = ("run_date", "carry_forward")
+
+
+def _group_observations(observations):
+    """Share only adjacent equal (day, carry) indices, keeping order and duplicates."""
+    groups = []
+    for template, day, carry in observations:
+        if not groups or groups[-1][0] != day or groups[-1][1] != carry:
+            groups.append([day, carry, []])
+        groups[-1][2].append(template)
+    return groups
+
+
+def _serialize(result):
+    return json.dumps(result, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf8")
 
 
 def encode(payload: dict) -> bytes:
@@ -54,18 +69,52 @@ def encode(payload: dict) -> bytes:
     result = {key: value for key, value in payload.items() if key != "rates"}
     result.update(format=FORMAT, columns=columns, values=values, templates=templates,
                   observations=observations, row_count=len(rows))
-    body = json.dumps(result, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf8")
+    body = _serialize(result)
+    if len(body) > MAX_BYTES:
+        # Keep v1 wherever it fits. Discard the oversized body before packing.
+        del body
+        result["format"] = GROUPED_FORMAT
+        result["observation_groups"] = _group_observations(result.pop("observations"))
+        del observations
+        body = _serialize(result)
     if len(body) > MAX_BYTES:
         raise ValueError("Dashboard history transport exceeds 20 MiB")
     return body
 
 
+def _observations(payload):
+    grouped = payload.get("format") == GROUPED_FORMAT
+    key = "observation_groups" if grouped else "observations"
+    other = "observations" if grouped else "observation_groups"
+    rows, expected = payload.get(key), payload.get("row_count")
+    if (other in payload or not isinstance(rows, list) or type(expected) is not int
+            or not len(rows) <= expected <= MAX_ROWS):
+        raise ValueError("Invalid dashboard history row count")
+    count = 0
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 3:
+            raise ValueError("Invalid dashboard history observation")
+        if not grouped:
+            count += 1
+            yield row
+            continue
+        day, carry, templates = row
+        if not isinstance(templates, list) or not templates or len(templates) > expected - count:
+            raise ValueError("Invalid dashboard history observation group")
+        count += len(templates)
+        for template in templates:
+            yield template, day, carry
+    if count != expected:
+        raise ValueError("Invalid dashboard history row count")
+
+
 def validate(payload: dict, section: str, run_date: str) -> None:
     """Validate the complete response, without constructing a second row array."""
-    if payload.get("format") != FORMAT or "rates" in payload or payload.get("section") != section:
+    if (payload.get("format") not in (FORMAT, GROUPED_FORMAT)
+            or "rates" in payload or payload.get("section") != section):
         raise ValueError("Dashboard history format or section differs")
     columns, values = payload.get("columns"), payload.get("values")
-    templates, observations = payload.get("templates"), payload.get("observations")
+    templates = payload.get("templates")
     if (not isinstance(columns, list) or len(columns) > MAX_COLUMNS
             or any(not isinstance(k, str) or not 0 < len(k) <= 128 or k in VARIABLES for k in columns)
             or len(set(columns)) != len(columns)):
@@ -74,10 +123,8 @@ def validate(payload: dict, section: str, run_date: str) -> None:
             type(v) not in (str, int, float, bool, type(None)) or isinstance(v, float) and not math.isfinite(v)
             for v in values)):
         raise ValueError("Invalid dashboard history values")
-    if (not isinstance(templates, list) or len(templates) > MAX_TEMPLATES
-            or not isinstance(observations, list) or len(observations) > MAX_ROWS
-            or type(payload.get("row_count")) is not int or payload["row_count"] != len(observations)):
-        raise ValueError("Invalid dashboard history row count")
+    if not isinstance(templates, list) or len(templates) > MAX_TEMPLATES:
+        raise ValueError("Invalid dashboard history templates")
     valid_index = lambda value: type(value) is int and -1 <= value < len(values)
     if any(not isinstance(t, list) or len(t) != len(columns) or not all(map(valid_index, t)) for t in templates):
         raise ValueError("Invalid dashboard history template")
@@ -87,12 +134,12 @@ def validate(payload: dict, section: str, run_date: str) -> None:
         raise ValueError("Invalid dashboard history dates")
     known_dates = set(dates)
     carried = 0
-    for row in observations:
-        if (not isinstance(row, list) or len(row) != 3 or type(row[0]) is not int
-                or not 0 <= row[0] < len(templates) or not all(map(valid_index, row[1:]))
-                or row[1] == -1 or values[row[1]] not in known_dates):
+    for template, day, carry in _observations(payload):
+        if (type(template) is not int or not 0 <= template < len(templates)
+                or not valid_index(day) or not valid_index(carry)
+                or day == -1 or values[day] not in known_dates):
             raise ValueError("Invalid dashboard history observation")
-        carried += row[2] != -1 and values[row[2]] == "1"
+        carried += carry != -1 and values[carry] == "1"
     if type(payload.get("carry_forward_count")) is not int or payload["carry_forward_count"] != carried:
         raise ValueError("Invalid dashboard history carry-forward count")
 
@@ -111,7 +158,7 @@ def validate_current(payload: dict, current: dict, section: str, run_date: str) 
     expected = Counter(token({k: v for k, v in row.items() if k != "rate_index"}) for row in rows)
     actual = Counter()
     columns, values, templates = payload["columns"], payload["values"], payload["templates"]
-    for template_id, day_id, carried_id in payload["observations"]:
+    for template_id, day_id, carried_id in _observations(payload):
         if values[day_id] != run_date:
             continue
         if carried_id != -1 and values[carried_id] == "1":

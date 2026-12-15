@@ -100,5 +100,64 @@ def test_browser_decoder_row_limit_matches_server_limit():
     import re
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / "dashboard" / "history-transport.js").read_text(encoding="utf-8")
-    match = re.search(r"observations\.length > (\d+)", source)
+    match = re.search(r"const MAX_ROWS = (\d+)", source)
     assert match and int(match.group(1)) == transport.MAX_ROWS
+
+
+def grouped_history(monkeypatch):
+    original = payload()
+    first, carried, last = original["rates"]
+    # Force the overflow boundary with duplicate rows, separate runs on the
+    # same date, absent fields, explicit nulls, and a carried observation.
+    original["rates"] = [first] * 80 + [last, carried, last] + [dict(last, carry_forward=None)] * 8
+    before = transport.encode(original)
+    assert json.loads(before)["format"] == transport.FORMAT
+    monkeypatch.setattr(transport, "MAX_BYTES", len(before) - 1)
+    body = transport.encode(original)
+    assert len(body) < len(before)
+    packed = json.loads(body)
+    assert packed["format"] == transport.GROUPED_FORMAT and "observations" not in packed
+    return original, packed
+
+
+def test_grouped_history_roundtrip_and_actual_decoder(monkeypatch, tmp_path):
+    original, packed = grouped_history(monkeypatch)
+    transport.validate(packed, "Savings", "2001-01-02")
+    assert [len(row[2]) for row in packed["observation_groups"]] == [80, 1, 1, 1, 8]
+    if shutil.which("node") is None:
+        pytest.skip("Node is required for the browser contract")
+    path = tmp_path / "grouped.json"
+    path.write_text(json.dumps(packed), encoding="utf-8")
+    script = """const decoder = require('./dashboard/history-transport.js');
+const value = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
+process.stdout.write(JSON.stringify(decoder.decode(value, 'Savings')));"""
+    result = subprocess.run(["node", "-e", script, str(path)], capture_output=True, check=True,
+                            timeout=30, cwd=Path(__file__).resolve().parents[1])
+    assert json.loads(result.stdout) == original
+
+
+@pytest.mark.parametrize("change", [
+    lambda p: p.update(observations=[]), lambda p: p.update(row_count=True),
+    lambda p: p.update(row_count=transport.MAX_ROWS + 1), lambda p: p.update(row_count=89),
+    lambda p: p.update(row_count=99), lambda p: p.update(carry_forward_count=0),
+    lambda p: p["observation_groups"][0].__setitem__(0, -1),
+    lambda p: p["observation_groups"][0].__setitem__(1, False),
+    lambda p: p["observation_groups"][0].__setitem__(2, []),
+    lambda p: p["observation_groups"][0][2].__setitem__(0, 999999),
+])
+def test_grouped_history_rejects_invalid_groups(monkeypatch, change):
+    _, packed = grouped_history(monkeypatch)
+    change(packed)
+    with pytest.raises(ValueError):
+        transport.validate(packed, "Savings", "2001-01-02")
+
+
+def test_grouped_history_reconciles_every_duplicate_current_rate(monkeypatch):
+    original, packed = grouped_history(monkeypatch)
+    transport.validate(packed, "Savings", "2001-01-02")
+    rates = [{k: v for k, v in row.items() if k != "run_date"} for row in original["rates"][:80]]
+    current = dict(run_date="2001-01-01", section="Savings", counts={"rates": 80}, rates=rates)
+    transport.validate_current(packed, current, "Savings", "2001-01-01")
+    current["rates"][0]["rate"] = "0.01"
+    with pytest.raises(ValueError, match="differ"):
+        transport.validate_current(packed, current, "Savings", "2001-01-01")

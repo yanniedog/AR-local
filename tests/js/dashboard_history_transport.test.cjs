@@ -12,6 +12,24 @@ test('null, absence, decimals and prototype-named fields remain exact',()=>{
   value.rates[0].rate='changed';assert.equal(value.rates[1].rate,'0.0100');
 });
 test('malformed shape, references, limits and fallback responses fail closed',()=>{
+  function grouped() {
+    const value = fixture();
+    value.format = 'ar-dashboard-history-grouped-v2';
+    value.observation_groups = [[3, -1, [0]], [3, 4, [1]]];
+    delete value.observations;
+    return value;
+  }
+  assert.deepEqual(decode(grouped()), decode(fixture()));
+  for (const mutate of [
+    p => p.observations = [], p => p.row_count = 1, p => p.row_count = 3,
+    p => p.row_count = 2000001, p => p.observation_groups[0][2] = [],
+    p => p.observation_groups[0][2][0] = 8, p => p.observation_groups[0][0] = -1,
+    p => p.observation_groups[0][1] = false, p => p.carry_forward_count = 0,
+  ]) {
+    const value = grouped();
+    mutate(value);
+    assert.throws(() => decode(value), /Invalid or oversized/);
+  }
   for(const mutate of [p=>p.format='future',p=>p.rates=[],p=>p.row_count=3,p=>p.templates[0][1]=99,p=>p.observations[0][0]=-1,p=>p.observations[0][1]=0.5,p=>p.columns.push('rate'),p=>p.values.push({}),p=>p.values.push(NaN),p=>p.columns[0]='run_date',p=>p.observations.length=2000001,p=>p.run_dates=['2001-02-30'],p=>p.carry_forward_count=0,p=>p.section='Other']){
     const value=fixture();mutate(value);assert.throws(()=>decode(value),/Invalid or oversized/);
   }
