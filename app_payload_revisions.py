@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, ContextManager
+from typing import Any, Callable, ContextManager, Mapping
 
 from app_payload_common import DEFAULT_REPO, DEFAULT_TAG, HISTORY_MIN_DATE
 from app_payload_revisions_github import (
@@ -198,6 +198,27 @@ def verified_public_head(
         return None
 
 
+def verified_retry_source(
+    run_date: str, *, exports_dir: Path, state_dir: Path, repo: str, store: Any,
+    observation: Mapping[str, Any] | None,
+) -> RevisionPublication | None:
+    """Reuse an authenticated archive only while its observation remains selected."""
+    # First publication has no local revision tree and must scan history.
+    if store is None and not (state_dir / "revisions" / run_date).is_dir():
+        return None
+    _consumer_commit(None)
+    verified = verified_public_head(run_date, state_dir=state_dir, repo=repo, store=store)
+    requested = dict(observation) if observation else None
+    if verified is None or verified.manifest.get("source_observation") != requested:
+        return None
+    if requested is not None:
+        from app_payload_bank_rate_source import require_selected_current_export
+        selected = require_selected_current_export(exports_dir, run_date)
+        if selected is not None and any(selected.get(k) != v for k, v in requested.items()):
+            raise ValueError("Retry source differs from selected observation")
+    return verified
+
+
 def publish_verified_aliases(
     publication: RevisionPublication, *, repo: str, run_date: str, need_latest: bool,
     update_latest: bool, pre_promotion_guard: Callable[[], None] | None,
@@ -222,7 +243,7 @@ def publish_verified_aliases(
               if need_latest else False)
     if update_latest and not need_latest:
         from publication_status import refresh_current
-        refresh_current(repo)
+        refresh_current(repo, expected_dated=publication.manifest)
     if not dated:
         raise RuntimeError("dated compatibility alias not verified")
     return publication.manifest, dated, latest

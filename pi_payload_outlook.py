@@ -42,7 +42,9 @@ def bound_source(repo: Path, receipt: dict) -> dict:
         observation = manifest.get("source_observation")
         if (not isinstance(observation, dict) or not pointer.get("generation_id")
                 or observation.get("generation_id") != pointer["generation_id"]
-                or observation.get("observation_date") != day):
+                or observation.get("observation_date") != day
+                or observation.get("observation_state") != pointer.get("observation_state")
+                or observation.get("source_path") != pointer["export_path"]):
             raise ValueError("deferred publication generation changed")
     return source
 

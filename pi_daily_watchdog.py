@@ -155,10 +155,13 @@ def _hold_verified_pin(path: Path, receipt: dict, admission: dict, reason: str,
           file=sys.stderr)
     try:
         from cdr_atomic import atomic_write_json
-        atomic_write_json(path, {
-            **receipt, "sidecar_status": sidecar_status, "sidecar_error": message or reason,
-        })
-    except OSError as error:
+        # A competing attempt may already own this source's receipt. Never
+        # write the stale proof back over a changed or unverified record.
+        if reason not in {"settlement_changed", "production_lock_active"} and json.loads(path.read_bytes()) == receipt:
+            atomic_write_json(path, {
+                **receipt, "sidecar_status": sidecar_status, "sidecar_error": message or reason,
+            })
+    except (OSError, ValueError) as error:
         print(f"pi_daily_watchdog: sidecar receipt record failed reason={type(error).__name__}",
               file=sys.stderr)
     finish_retry(REPO_ROOT, admission, succeeded=False, held=True, reason=reason)
@@ -173,7 +176,8 @@ def _current_settlement(admission: dict) -> tuple[Path, dict] | None:
     except (OSError, json.JSONDecodeError, TypeError):
         return None
     attempt = str(admission.get("attempt_id") or "")
-    if (not isinstance(receipt, dict) or receipt.get("dated_verified") is not True
+    if (not isinstance(receipt, dict) or receipt.get("schema_version") != 1
+            or receipt.get("dated_verified") is not True
             or receipt.get("source_key") != admission.get("source_key")
             or not attempt or receipt.get("attempt_id") != attempt):
         return None
@@ -194,7 +198,10 @@ def _deferred_outlook(receipt: dict) -> str:
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"pi_daily_watchdog: outlook isolated error={type(error).__name__}", file=sys.stderr)
         return "sidecar_outlook"
-    return "" if result == {**receipt, "outlook_confirmed": True} else "sidecar_v2_not_confirmed"
+    if (isinstance(result, dict) and result.get("outlook_confirmed") is True
+            and result == {**receipt, "outlook_confirmed": True}):
+        return ""
+    return "sidecar_v2_not_confirmed"
 
 
 def _settle_locked_sidecar(path: Path, receipt: dict, admission: dict) -> dict | None:
@@ -270,7 +277,7 @@ def _sidecar_after_dated_proof(admission: dict) -> dict | None:
     try:
         with sync.DailyIngestLock(lock_path):
             confirmed = _current_settlement(admission)
-            if confirmed is None:
+            if confirmed != loaded:
                 return _hold_verified_pin(
                     path, receipt, admission, "settlement_changed", "error", "settlement_changed")
             return _settle_locked_sidecar(confirmed[0], confirmed[1], admission)

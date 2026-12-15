@@ -5,7 +5,16 @@ import os
 from pathlib import Path
 import sys
 import subprocess
+import time
 from zoneinfo import ZoneInfo
+
+
+def attempt_publication(watchdog, deadline, **kwargs):
+    """Never consume a retry reservation in a service that will kill the publisher."""
+    from pi_payload_retry_policy import RETRY_BUDGET_SECONDS
+    if deadline is not None and deadline - time.monotonic() < RETRY_BUDGET_SECONDS:
+        return {"status": "blocked", "reason": "insufficient_publication_runtime"}
+    return {"status": "publication_attempted", "outcome": watchdog.run_payload_retry(False, **kwargs)}
 
 
 def repair(watchdog, recovery, day, now, read_pending=None, *, execution_deadline=None):
@@ -36,12 +45,11 @@ def repair(watchdog, recovery, day, now, read_pending=None, *, execution_deadlin
             if (scope and scope[0] == observation.get('pointer')
                     and publication_allowed(observation['contract'])[0]):
                 from pi_payload_retry_policy import publication_source_key
-                outcome = watchdog.run_payload_retry(False, source_key=publication_source_key({'pointer': scope[0]}))
-                return {"status": "publication_attempted", "outcome": outcome}
+                return attempt_publication(watchdog, execution_deadline,
+                                           source_key=publication_source_key({'pointer': scope[0]}))
             return {"status": "blocked", "reason": "publication_scope_not_exclusively_today"}
         if not recovery_pending:
-            outcome = watchdog.run_payload_retry(False)
-            return {"status": "publication_attempted", "outcome": outcome}
+            return attempt_publication(watchdog, execution_deadline)
     return recovery.run_same_day_recovery(watchdog.REPO_ROOT, now_utc=now,
                                          dry_run=False, launch=watchdog.run_recovery_ingest,
                                          daily_pass=True, execution_deadline=execution_deadline)

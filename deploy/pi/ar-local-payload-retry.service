@@ -23,10 +23,10 @@ CPUWeight=100
 IOWeight=100
 Nice=10
 TimeoutStartSec=61s
-RuntimeMaxSec=2100s
+RuntimeMaxSec=3000s
 TimeoutStopSec=45s
 KillMode=control-group
 SendSIGKILL=yes
 Restart=no
 # Queue ownership lasts until the entire service cgroup is clear.
-ExecStart=/usr/bin/python3 -B /usr/local/lib/shared-pi-queue/pi_shared_queue.py run --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 1 --max-runtime 2100 -- /usr/bin/python3 -B {{AR_LOCAL_REPO}}/pi_publication_retry.py
+ExecStart=/usr/bin/python3 -B /usr/local/lib/shared-pi-queue/pi_shared_queue.py run --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 1 --max-runtime 3000 -- /usr/bin/python3 -B {{AR_LOCAL_REPO}}/pi_publication_retry.py

@@ -114,6 +114,8 @@ def test_bounded_outlook_requires_exact_receipt(tmp_path, monkeypatch, attempt, 
         assert result["status"] == "held" and sync.payload_publication_pending(tmp_path)
         assert result["reason"] == ("sidecar_timeout" if outcome == "timeout"
                                     else "sidecar_v2_not_confirmed")
+        if outcome == "wrong_receipt":
+            assert json.loads(path.read_bytes())["run_date"] == "2026-05-20"
     assert not (path.parent / "daily-ingest.lock").exists()
 
 

@@ -449,15 +449,23 @@ def publish_payload(
     # byte verification below. Never delete an
     # asset the current manifest still references (an interrupted clobber could lose it).
     # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
+    from app_payload_publication_listing import check_release_capacity, list_asset_names
+    from app_payload_revisions_state import RevisionError
     if has_evidence(manifest):
-        from app_payload_publication_listing import list_asset_names
         existing = list_asset_names(gh, repo, tag, runner=_app_payload("subprocess").run)
     else:
         listed = _app_payload("subprocess").run(
             [gh, "release", "view", tag, "--repo", repo, "--json", "assets", "-q", ".assets[].name"],
             capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC,
         )
-        existing = set(listed.stdout.split()) if listed.returncode == 0 else set()
+        if listed.returncode:
+            raise RevisionError("could not verify existing release inventory before upload")
+        existing = set(listed.stdout.splitlines())
+        existing.discard("")
+    required = {a.name for a in data_assets} | {manifest_path.name}
+    if tag == DEFAULT_TAG and manifest.get("payload_revision"):
+        required.update({DATES_INDEX_FILENAME, "publication-status.json"})
+    check_release_capacity(tag, existing, required)
     to_upload = [a for a in data_assets if a.name not in existing]
     if to_upload:
         batch_size = 16 if has_evidence(manifest) else len(to_upload)
@@ -468,7 +476,6 @@ def publish_payload(
                 runner=_app_payload("subprocess").run, check=True, timeout=SUBPROCESS_UPLOAD_TIMEOUT_SEC,
             )
     from app_payload_revisions_github import GitHubRevisionStore
-    from app_payload_revisions_state import RevisionError
     store = GitHubRevisionStore(repo, gh=gh)
     for asset in data_assets:
         # A content-addressed name does not prove encryption. Legacy plaintext
@@ -581,7 +588,7 @@ def publish_payload(
     )
     _app_payload("_update_release_title")(gh, repo, tag, our_run_date)
     if rolling:
-        # Prune obsolete assets so the rolling release never hits GitHub's 1000-asset cap.
+        # Retention hook only. Ordinary publication must never remove older assets.
         try:
             keep = set(names)
             pruned = _app_payload("_prune_release_assets")(gh, repo, tag, keep)
