@@ -204,9 +204,40 @@ def verified_cache_options(args) -> dict:
     return {"verified_cache": path, "verified_cache_sha256": digest}
 
 
+def build_canary_payload(data: Path, exports: Path, output: Path, audited: dict) -> dict:
+    """Use the daily publisher's register, bound to the freshly audited export."""
+    from app_payload_build import build_payload
+    from app_payload_observation_gate import contract_coverage
+    from cdr_observation_selection import selected_observation
+
+    selected = selected_observation(data / "state", audited["run_date"])
+    if not selected or selected["export_root"] != exports:
+        raise ValueError("canary selection differs from audited export")
+    contract = selected["contract"]
+    identity = {
+        "generation_id": audited["generation_id"],
+        "observation_date": audited["run_date"],
+        "observation_state": audited["observation_state"],
+        "contract_digest": audited["contract_digest"],
+        "source_path": audited["key"],
+    }
+    if any(not value or contract.get(key) != value for key, value in identity.items()):
+        raise ValueError("canary contract differs from audited observation")
+    coverage = contract_coverage(contract)
+    # The row-derived fallback loses registered holders without product rows.
+    # Never certify a candidate without the selected register evidence.
+    required_counts = ("providers_registered", "providers_attempted", "providers_partial",
+                       "providers_failed", "providers_complete")
+    if (not coverage or any(type(coverage.get(name)) is not int or coverage[name] < 0
+                            for name in required_counts)
+            or not coverage.get("provider_observations")
+            or len(coverage["provider_observations"]) != coverage.get("providers_registered")):
+        raise ValueError("canary requires the full audited provider register")
+    return build_payload(exports, output, contract_coverage=coverage, source_observation=identity)
+
+
 @require_dropbehind_reads()
 def canary_worker(args) -> dict:
-    from app_payload_build import build_payload
     from app_payload_revisions_state import validate_manifest as validate_payload
     from app_payload_details import build_details
     from cdr_quality_accounting import SECTIONS, canonical_digest, rate_rows_digest, reconcile_public_core
@@ -236,9 +267,12 @@ def canary_worker(args) -> dict:
         raise ValueError("canary has no verified current source")
     dispositions = read(args.dispositions) if args.dispositions else {}
     source_acceptance(report, generation, dispositions)
+    current = next(row for row in report["sources"] if row.get("generation_id") == generation)
+    if current["run_date"] != run_date:
+        raise ValueError("canary audit date differs from selected observation")
     output = operation / "payload"
     canary_phase(operation, "04-payload-build")
-    manifest = build_payload(exports, output)
+    manifest = build_canary_payload(data, exports, output, current)
     validate_payload(manifest, output)
     canary_phase(operation, "05-reconciliation")
     if manifest.get("enc"):
@@ -246,7 +280,6 @@ def canary_worker(args) -> dict:
     core = json.loads(gzip.decompress((output / manifest["files"]["core"]["name"]).read_bytes()))
     if reconcile_public_core(core, report["capture"]["coverage"]):
         raise ValueError("candidate payload does not reconcile with verified source")
-    current = next(row for row in report["sources"] if row["generation_id"] == generation)
     for section in SECTIONS:
         rows = ((core.get("sections") or {}).get(section) or {}).get("rates") or []
         if rate_rows_digest(rows) != current["published_rate_digests"][section]:

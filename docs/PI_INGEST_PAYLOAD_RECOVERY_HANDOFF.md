@@ -38531,3 +38531,78 @@ through 14 December matched the selected hashes, with one transient fetch
 resolved on retry. The app compatibility and delivery failures remain
 open. Preserve ARL-OPS-001, pending and source pins, backup, independent
 health commissioning and stop conditions. No Pi changes in this step.
+
+## Entry `HANDOFF-20261216T083317+1100` — Bind the private canary to the audited provider register
+
+2026-12-16 08:33:17 Hobart (2026-12-15 21:33:17 UTC), Codex for the operator.
+Previous entry HANDOFF-20261215T231212+1100. Keep the ARL-OPS-001 v1.5
+document, D-027 controls, D-029 supervision and the permanent 00:30–03:30
+quiet period. The operator requested the publication fixes, green gates,
+feedback closure, squash merges and Pi deployment. PRs #1270, #1272, #1286
+and #1271 passed guarded closeout. All 19 threads were resolved. At 03:06
+the latest 20 merged PRs had no feedback gaps. The protected merge was
+`9308887bd02f3828f876f03cdcafaada13dcdf32`. The live checkout remained
+`a08e5e1d43a24840c1c2dd039f9f51e76e3773bb` at the 08:32 check.
+
+The installed health helper was commissioned separately. Its first
+transaction restored the original automatically after a two-second probe
+timed out. Verified the original bytes and definition metadata. Repeated
+with the service's 15-second timeout and zero retries after 37 tests.
+The second protected receipt SHA-256 was
+`e1787449fb7e511dfc887f6d52592ea769192d5453393ae053c8aaa12584212a`.
+The original is preserved. The installed helper SHA-256 is
+`b240b95a9148942727f93ebe972f05e00b0656cde53d77f2057c6b068ea596c9`.
+The protected snapshots matched. All 11 native definitions were unchanged.
+The natural 23:59:12 health invocation passed both HTTP routes and Tailscale.
+
+**NATURAL-20261216.** Read-only checks at 00:25 and 00:58 verified idle
+ownership and the armed timer. One scheduled run from 01:00:01 to 02:06:25
+selected `obs-2026-12-16-adfd6c6b4db55121`. The dashboard returned and
+health passed. The ledger and current SQLite reconciliation passed. The
+partial observation contains 252 complete, four partial and five failed
+attempts plus 44 registered providers without PRD service. The matching
+wire-raw Drive receipt at 03:03:12 records 347,981,131 bytes, SHA-256
+`080d32b6f3f9bf9970a3cc185cc9e262b075a6a40f59f27fa9ec946d0644ff88`.
+
+Public dated and rolling v1 selected 16 December revision 1. All 48
+available aliases from 29 October matched their immutable index heads.
+15 December was missing. Both v2 files matched the rolling manifest and v1
+base. AR-app 1.0.538 rejected the 13, 14 and 16 December fractional budget
+fields. Release 1.0.539 accepted all 48 identities and its 32 reader tests
+passed. At 07:55 the live app delivery path again served verified core and
+details for all three dates after earlier HTTP 502 responses. No Worker
+deployment or login was performed here. Keep the 12 and 15 December
+intentions and cooldowns. Never replace an immutable asset or recapture.
+
+**D-027 hold.** The first 150-minute operation timed out during the source
+audit and cleaned up. Sealed 224 completed audit entries after confirming
+runtime and source. Fresh operation `pub-9308887bd02f-20261216060339`
+rehashed all reused sources, audited 245 entries and passed at 08:25:38
+with 11,488 test cases, 64 skipped and zero errors or failures. Canary SHA-256
+`da478c69a538c20686953c2ed7a592c2d469e01b2f2316fab0c5be2e28bd20f1`.
+The independent 1.0.539 audit of its nine private files failed provider
+reconciliation. The private build used 303 row-derived holders and lacked
+the register evidence for 305. No seal for activation or checkout change.
+The 245-entry source-audit cache was independently verified at 08:32:59,
+manifest SHA-256 `fe8affe5e64d7f7fe1bfae3c92810aeaf31e03f6cf3db0058232c4cf2567a311`.
+
+The corrective change supplies the same public contract coverage as daily
+publication, binds it to the verified export and rejects missing register
+evidence. Twelve focused tests passed. Require fresh CI and guarded squash,
+then a complete new protected canary with current-source validation, private
+app audit, sealed dry run, activation and live Pi checks. Recheck the
+publication index, exact captures, service delivery and retry state before
+single-source repairs. Observe the next natural ingest independently.
+
+## Entry `HANDOFF-20261216T083612+1100` — Windows executable evidence
+
+2026-12-16 08:36:12 Hobart, following HANDOFF-20261216T083317+1100.
+The isolated Windows activation and cache checks found a pathname versus
+handle discrepancy on the Python executable. The mode values differed by
+exactly the Windows filename-derived execute bits. The corrective change
+preserves full path checks and requires the same underlying identity,
+permissions, size and timestamps at each handle comparison. POSIX retains
+exact equality. The evidence reader belongs to the audit dependency set.
+Preserve the earlier 245-entry seal, start a fresh uncached audit for the
+changed code and require the complete D-027 procedure before activation.
+The preceding source, owner, backup and stop conditions still apply.

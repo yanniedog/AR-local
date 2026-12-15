@@ -18,6 +18,20 @@ def _identity(info) -> tuple:
             info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def _descriptor_matches(path: Path, descriptor: int, identity: tuple) -> bool:
+    actual = _identity(os.fstat(descriptor))
+    if actual == identity:
+        return True
+    # Windows stat infers execute bits from these filename extensions.
+    # fstat only sees a handle. Keep the full path mode for all path rechecks.
+    if os.name != "nt" or path.suffix.lower() not in {".exe", ".com", ".bat", ".cmd"}:
+        return False
+    execute = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+    mode = actual[2]
+    return (stat.S_ISREG(mode) and not mode & execute
+            and (*actual[:2], mode | execute, *actual[3:]) == identity)
+
+
 def _linked(info) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
 
@@ -101,12 +115,12 @@ def read_digest(path: Path, *, root: Path | None = None, capture: bool = False,
     flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     descriptor = os.open(path, flags)
     try:
-        if _identity(os.fstat(descriptor)) != identity:
+        if not _descriptor_matches(path, descriptor, identity):
             raise ValueError("evidence descriptor differs from its pathname")
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
             options = {"budget": budget} if budget is not None else {}
             digest, body = _hash_stream(stream, size, capture, **options)
-        if _identity(os.fstat(descriptor)) != identity:
+        if not _descriptor_matches(path, descriptor, identity):
             raise ValueError("evidence changed during descriptor read")
         result = FileDigest(digest, size, identity, ancestors)
         result.recheck(path, root)

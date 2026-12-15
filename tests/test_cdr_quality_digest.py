@@ -139,6 +139,39 @@ def test_restored_mtime_during_read_still_changes_posix_ctime(tmp_path, monkeypa
         digest.read_digest(path)
 
 
+def test_executable_evidence_preserves_payload_bytes(tmp_path):
+    path = tmp_path / "interpreter.EXE"
+    path.write_bytes(b"test file for Windows pathname mode inference")
+    result, _ = digest.read_digest(path)
+    assert result.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("name, platform, expected", [
+    ("interpreter.EXE", "nt", True),
+    ("interpreter.exe", "posix", False),
+    ("interpreter.exe.json", "nt", False),
+])
+def test_only_windows_extension_execute_bits_may_differ(tmp_path, monkeypatch, name, platform, expected):
+    from types import SimpleNamespace
+
+    path = tmp_path / name
+    path.write_bytes(b"control")
+    with path.open("rb") as stream:
+        fd = stream.fileno()
+        actual = digest._identity(os.fstat(fd))
+        mode = actual[2] & ~0o111
+        info = SimpleNamespace(st_dev=actual[0], st_ino=actual[1], st_mode=mode, st_nlink=actual[3],
+                               st_size=actual[4], st_mtime_ns=actual[5], st_ctime_ns=actual[6])
+        monkeypatch.setattr(digest, "os", SimpleNamespace(name=platform, fstat=lambda _: info))
+        identity = (*actual[:2], mode | 0o111, *actual[3:])
+        assert digest._descriptor_matches(path, fd, identity) is expected
+        info.st_mode ^= 0o200
+        assert not digest._descriptor_matches(path, fd, identity)
+        info.st_mode = mode
+        info.st_ino += 1
+        assert not digest._descriptor_matches(path, fd, identity)
+
+
 def test_identity_includes_ctime_even_when_other_stat_fields_match(tmp_path, monkeypatch):
     from types import SimpleNamespace
     path = tmp_path / "evidence"
