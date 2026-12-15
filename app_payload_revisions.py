@@ -68,16 +68,21 @@ def _timestamp(manifest: dict[str, Any]) -> datetime:
 
 def _load_selected(
     store: Any, head: dict[str, Any], run_date: str, root: Path,
+    *, require_encrypted: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     tag = revision_tag(run_date, head["revision"])
     if head["manifest_url"] != store.url(tag, "manifest.json"):
         raise RevisionError("selected manifest URL is not the expected immutable revision")
-    raw = store.read_url(head["manifest_url"])
+    options = {"require_encrypted": True} if require_encrypted else {}
+    raw = store.read_url(head["manifest_url"], **options)
     if raw is None or digest(raw) != head["manifest_sha256"]:
         raise RevisionError("selected manifest hash verification failed")
     manifest = decode_document(raw)
     validate_manifest(manifest)
-    if has_evidence(manifest) and store.read_url(head['manifest_url'], len(raw), require_encrypted=True) != raw:
+    if require_encrypted and (manifest.get("tag") != tag or manifest.get("repo") != store.repo):
+        raise RevisionError("selected manifest names a different archive")
+    if not require_encrypted and has_evidence(manifest) and store.read_url(
+            head['manifest_url'], len(raw), require_encrypted=True) != raw:
         raise RevisionError('selected evidence manifest lacks exact encrypted readback')
     identity = manifest.get("payload_revision", {})
     if (manifest["run_date"] != run_date or identity.get("schema_version") != 1
@@ -91,7 +96,7 @@ def _load_selected(
         raise RevisionError("selected asset URL leaves its immutable revision")
     destination = root / "selected" / tag
     write_once(destination / "manifest.json", raw)
-    download_manifest_assets(store, manifest, destination)
+    download_manifest_assets(store, manifest, destination, **options)
     verify_publication_root(destination, manifest)
     return destination, manifest
 
@@ -166,13 +171,13 @@ def verified_public_head(
 ) -> RevisionPublication | None:
     """Return the public archive when both _publish_locked checks still pass.
 
-    A dates-index head alone is not acceptance. bundle_sha256 must match the head
-    and encrypted_selection must read the manifest, assets, and dates index back.
+    Authenticate each asset on the first read and recheck the encrypted index
+    after the complete archive and control files. No second asset download.
     Nothing here rewrites the index, the rolling manifest, or the pending pin.
     """
     try:
         backend = store or GitHubRevisionStore(repo)
-        prior_raw = backend.read(DEFAULT_TAG, "dates-index.json")
+        prior_raw = backend.read(DEFAULT_TAG, "dates-index.json", require_encrypted=True)
         if not prior_raw:
             return None
         index = decode_document(prior_raw)
@@ -181,12 +186,12 @@ def verified_public_head(
         if not isinstance(head, dict) or not isinstance(head.get("revision"), int):
             return None
         root = Path(state_dir).expanduser().resolve()
-        archive, manifest = _load_selected(backend, head, run_date, root)
-        if bundle_sha256(manifest) != head.get("bundle_sha256"):
-            return None
-        from app_payload_revision_transport import encrypted_selection
+        archive, manifest = _load_selected(backend, head, run_date, root, require_encrypted=True)
+        from app_payload_revision_transport import encrypted_controls
         controls = root / "revisions" / run_date / f"r{head['revision']:06d}"
-        if not encrypted_selection(backend, manifest, archive, prior_raw, controls):
+        if not encrypted_controls(backend, manifest, controls):
+            return None
+        if backend.read(DEFAULT_TAG, "dates-index.json", require_encrypted=True) != prior_raw:
             return None
         return RevisionPublication(archive, manifest, head, False)
     except (RevisionError, OSError, ValueError, KeyError, TypeError):

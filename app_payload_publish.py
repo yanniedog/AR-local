@@ -505,6 +505,22 @@ def publish_payload(
         )
         return False
 
+    # Replaying a verified revision after a timeout must not delete and
+    # re-upload an identical selector. Asset bytes were authenticated above.
+    # Recheck the actual encrypted manifest under the same promotion fence.
+    if status == "present" and manifest.get("payload_revision") and live == manifest:
+        with pre_promotion_fence() if pre_promotion_fence else nullcontext():
+            if pre_promotion_guard:
+                pre_promotion_guard()
+            expected = manifest_path.read_bytes()
+            if store.read(tag, "manifest.json", require_encrypted=True) != expected:
+                raise RevisionError("compatibility alias changed during retry")
+        if tag == DEFAULT_TAG:
+            from publication_status import publish as publish_status
+            publish_status(store, expected)
+        print(f"[app_payload] verified existing revision run_date={our_run_date} tag={tag}")
+        return True
+
     # A v2 selector can still bind the former v1 core/details. Preserve its exact
     # complete bundle before v1 replacement or pruning, including direct callers.
     from app_payload_v2_archive import preserve_current_v2

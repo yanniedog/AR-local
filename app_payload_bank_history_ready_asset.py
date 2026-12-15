@@ -52,6 +52,9 @@ def _invoke(document, *, validate=False):
         raise ValueError("Ready history semantic compilation/validation failed; publication deferred")
     if validate:
         return identity
+    print(f"[app_payload] ready history decoded_bytes={len(result.stdout)} "
+          f"limit_bytes={INNER_JSON_MAX_BYTES} remaining_bytes={INNER_JSON_MAX_BYTES - len(result.stdout)}",
+          flush=True)
     if not 0 < len(result.stdout) <= INNER_JSON_MAX_BYTES:
         raise ValueError("Ready history decoded bytes exceed the processing budget; publication deferred")
     value = json.loads(result.stdout)

@@ -154,13 +154,14 @@ def _hold_verified_pin(path: Path, receipt: dict, admission: dict, reason: str,
     print(f"pi_daily_watchdog: dated publish remains verified; pin held reason={reason}",
           file=sys.stderr)
     try:
-        path.write_text(json.dumps({
+        from cdr_atomic import atomic_write_json
+        atomic_write_json(path, {
             **receipt, "sidecar_status": sidecar_status, "sidecar_error": message or reason,
-        }, sort_keys=True) + "\n", encoding="utf-8")
+        })
     except OSError as error:
         print(f"pi_daily_watchdog: sidecar receipt record failed reason={type(error).__name__}",
               file=sys.stderr)
-    finish_retry(REPO_ROOT, admission, succeeded=True, reason=reason)
+    finish_retry(REPO_ROOT, admission, succeeded=False, held=True, reason=reason)
     return {"status": "held", "reason": reason, "dated_verified": True}
 
 
@@ -180,45 +181,54 @@ def _current_settlement(admission: dict) -> tuple[Path, dict] | None:
 
 
 def _deferred_outlook(receipt: dict) -> str:
-    """Publish v2 outside the history child. '' means the pin may advance."""
-    if receipt.get("v2_eligible") is not True:
-        return ""
-    import app_payload
+    """Require an attempt-bound terminal receipt as well as a clean exit."""
     import pi_daily_sync as sync
-    source_path = sync.data_state_root(REPO_ROOT) / sync.V2_SOURCE_FILENAME
+    key = receipt["source_key"]
     try:
-        source = json.loads(source_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, TypeError):
-        return "sidecar_v2_not_confirmed"
-    if (not isinstance(source, dict) or source.get("attempt_id") != receipt.get("attempt_id")):
-        return "sidecar_v2_not_confirmed"
-    pointer = {"export_path": source.get("exports_relative") or ""}
-    exports = sync._exports_from_pointer(sync.data_state_root(REPO_ROOT), pointer)
-    manifest = source.get("v1_manifest")
-    if exports is None or not isinstance(manifest, dict):
-        return "sidecar_v2_not_confirmed"
-    try:
-        _manifest, published = app_payload.build_and_publish_v2(
-            exports, v1_manifest=manifest, out_dir=sync.data_state_root(REPO_ROOT) / "app-payload" / "v2",
-            economic_store_path=sync.DEFAULT_MACRO_STORE_PATH,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        if isinstance(error, (subprocess.TimeoutExpired, OSError)):
-            return "sidecar_timeout"
-        return "sidecar_oserror"
-    except Exception as error:  # noqa: BLE001 - dated v1 stays verified
+        run_ingest_process_group([
+            sys.executable, "-B", str(REPO_ROOT / "pi_payload_outlook.py"), key, receipt["attempt_id"],
+        ], timeout_seconds=OUTLOOK_DEADLINE_SECONDS)
+        result = json.loads(sync.dated_settlement_path(REPO_ROOT, key).read_bytes())
+    except subprocess.TimeoutExpired:
+        return "sidecar_timeout"
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"pi_daily_watchdog: outlook isolated error={type(error).__name__}", file=sys.stderr)
         return "sidecar_outlook"
-    return "" if published else "sidecar_v2_not_confirmed"
+    return "" if result == {**receipt, "outlook_confirmed": True} else "sidecar_v2_not_confirmed"
 
 
 def _settle_locked_sidecar(path: Path, receipt: dict, admission: dict) -> dict | None:
-    """Macro, outlook, then pin release while daily-ingest.lock is held."""
+    """Validate the exact handoff before any side effects or pin release."""
     import pi_daily_sync as sync
-    outlook_too = receipt.get("v2_eligible") is True
-    needed = SIDECAR_DEADLINE_SECONDS + CLEANUP_SECONDS
-    if outlook_too:
-        needed += OUTLOOK_DEADLINE_SECONDS
+    from pi_payload_outlook import bound_source, pending_source
+    if receipt.get("index_readback") is not True:
+        return _hold_verified_pin(path, receipt, admission, "dates_index_readback_pending", "readback", "")
+    try:
+        source = bound_source(REPO_ROOT, receipt)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        return _hold_verified_pin(path, receipt, admission, "sidecar_source_unverified",
+                                  "error", type(error).__name__)
+    # A historical alias behind a newer rolling head has no outlook to
+    # refresh. Never let today's macro outage strand the older dated proof.
+    if source["v2_eligible"]:
+        held = _run_sidecars(path, receipt, admission)
+        if held is not None:
+            return held
+    match = pending_source(REPO_ROOT, admission["source_key"])
+    if not match:
+        return _hold_verified_pin(path, receipt, admission, "source_missing", "error", "source_missing")
+    settled = match.get("pointer")
+    sync.clear_payload_publication_pending(REPO_ROOT, settled)
+    current = sync.current_publication_pointer(REPO_ROOT)
+    if current and current != settled:
+        sync.mark_payload_publication_pending(REPO_ROOT, "newer_capture", current)
+    sync.queue_drive_backup("repair-publication")
+    return None
+
+
+def _run_sidecars(path: Path, receipt: dict, admission: dict) -> dict | None:
+    import pi_daily_sync as sync
+    needed = SIDECAR_DEADLINE_SECONDS + OUTLOOK_DEADLINE_SECONDS + CLEANUP_SECONDS
     window = sidecar_window_reason(needed_seconds=needed)
     if window:
         return _hold_verified_pin(path, receipt, admission, window, "deferred", window)
@@ -230,31 +240,18 @@ def _settle_locked_sidecar(path: Path, receipt: dict, admission: dict) -> dict |
         caught = error
     sidecar = classify_macro_sidecar(raw, caught)
     status = macro_sidecar_hold(sidecar)
-    index_ok = receipt.get("index_readback") is True
-    if status or not index_ok:
-        reason = "dates_index_readback_pending" if not index_ok else f"sidecar_{status}"
+    if status:
+        reason = f"sidecar_{status}"
         return _hold_verified_pin(
             path, receipt, admission, reason, status or "readback",
             str(sidecar.get("message") or reason))
-    if outlook_too:
-        outlook_window = sidecar_window_reason(needed_seconds=OUTLOOK_DEADLINE_SECONDS + CLEANUP_SECONDS)
-        if outlook_window:
-            return _hold_verified_pin(path, receipt, admission, outlook_window, "deferred", outlook_window)
+    outlook_window = sidecar_window_reason(needed_seconds=OUTLOOK_DEADLINE_SECONDS + CLEANUP_SECONDS)
+    if outlook_window:
+        return _hold_verified_pin(path, receipt, admission, outlook_window, "deferred", outlook_window)
     outlook = _deferred_outlook(receipt)
     if outlook:
         held = "timeout" if outlook == "sidecar_timeout" else "error"
         return _hold_verified_pin(path, receipt, admission, outlook, held, outlook)
-    pending = sync.read_payload_publication_pending(REPO_ROOT)
-    match = next((item for item in publication_retry_candidates(pending)
-                  if publication_source_key(item) == admission.get("source_key")), None)
-    if match is None:
-        return _hold_verified_pin(path, receipt, admission, "source_missing", "error", "source_missing")
-    settled = match.get("pointer")
-    sync.clear_payload_publication_pending(REPO_ROOT, settled)
-    current = sync.current_publication_pointer(REPO_ROOT)
-    if current and current != settled:
-        sync.mark_payload_publication_pending(REPO_ROOT, "newer_capture", current)
-    sync.queue_drive_backup("repair-publication")
     return None
 
 
@@ -437,7 +434,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         try:
             payload_retry = run_payload_retry(args.dry_run)
             payload_retry_attempted = not args.dry_run and payload_retry.get("status") != "deferred"
-            payload_retry_failed = payload_retry.get("status") == "failed"
+            payload_retry_failed = payload_retry.get("status") in {"failed", "held"}
         except (OSError, subprocess.SubprocessError) as exc:
             payload_retry_attempted = not args.dry_run
             payload_retry_failed = True

@@ -32,6 +32,11 @@ def encrypted_selection(store, manifest: dict, root: Path, index_bytes: bytes,
             continue
         if observed != expected:
             raise RevisionError('encrypted selected revision readback differs or is missing')
+    return encrypted_controls(store, manifest, controls_root, encrypted=encrypted)
+
+
+def encrypted_controls(store, manifest: dict, controls_root: Path, *, encrypted: bool = True) -> bool:
+    """Bind the encrypted archive controls to the producer's original copies."""
     # These archive control documents are not listed in the frozen manifest.
     # Deltas can contain product facts and must not escape transport validation.
     trusted_controls = True

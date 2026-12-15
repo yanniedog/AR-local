@@ -64,6 +64,16 @@ def test_publisher_authenticates_then_hosted_check_requires_no_key(publication, 
     assert not status.check('2026-05-20')['publication_current']
 
 
+def test_identical_verified_retry_does_not_clobber_receipt(publication):
+    store, manifest = publication
+    receipt = status.publish(store, manifest)
+    assert status.publish(store, manifest) == receipt
+    assert store.writes == [status.NAME]
+    del store.objects[store.url(status.TAG, status.NAME)]
+    assert status.publish(store, manifest) == receipt
+    assert store.writes == [status.NAME, status.NAME]
+
+
 def test_historical_index_refresh_preserves_current_manifest_and_repairs_receipt(publication, monkeypatch):
     from app_payload_secure_upload import decode_public_bytes
     store, manifest = publication

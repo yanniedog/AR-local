@@ -91,6 +91,11 @@ def publish(store, expected_manifest: bytes) -> dict:
     value['assets'] = {name: {'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw)}
                        for name, raw in documents.items()}
     raw = json.dumps(value, sort_keys=True, separators=(',', ':')).encode();validate(raw)
+    # An interrupted retry can find all three authenticated documents and
+    # their original receipt intact. Avoid a clobber gap in that case.
+    if store.read_wire_url(store.url(TAG, NAME), 4096) == raw:
+        verify(store, value)
+        return value
     with tempfile.TemporaryDirectory(prefix='ar-publication-status-') as temporary:
         path = Path(temporary) / NAME;path.write_bytes(raw)
         # The ordinary egress guard permits only this exact operational schema.
