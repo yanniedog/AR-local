@@ -79,6 +79,18 @@ def test_busy_ingest_prevents_all_repair_work():
     w.run_payload_retry.assert_not_called()
 
 
+def test_short_service_cannot_burn_publication_cooldown(monkeypatch):
+    import pi_daily_repair_work as work
+    import pi_payload_retry_policy as retry
+    worker = Mock()
+    monkeypatch.setattr(work.time, 'monotonic', lambda: 100)
+    assert work.attempt_publication(worker, 100 + 1100) == {
+        'status': 'blocked', 'reason': 'insufficient_publication_runtime'}
+    worker.run_payload_retry.assert_not_called()
+    work.attempt_publication(worker, 100 + retry.RETRY_BUDGET_SECONDS, source_key='a' * 64)
+    worker.run_payload_retry.assert_called_once_with(False, source_key='a' * 64)
+
+
 def test_service_has_no_timer_or_restart_and_kernel_total_is_bounded():
     root = Path(__file__).resolve().parents[1]
     text = (root / "deploy/pi/ar-local-queue-task-daily-repair.service").read_text()

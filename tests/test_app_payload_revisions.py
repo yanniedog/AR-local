@@ -218,7 +218,12 @@ def test_dual_build_promotes_full_revision_before_compatibility_aliases(tmp_path
     monkeypatch.setattr(app_payload, "_compute_payload", compute)
     monkeypatch.setattr(app_payload_revisions, "publish_revision_bundle", revision)
     monkeypatch.setattr(app_payload_build, "publish_payload", alias)
-    monkeypatch.setattr("publication_status.refresh_current", lambda repo: calls.append("receipt:" + repo))
+    def refresh(repo, *, expected_dated):
+        assert expected_dated["run_date"] == DAY
+        assert expected_dated["payload_revision"]["revision"] == 1
+        calls.append("receipt:" + repo)
+
+    monkeypatch.setattr("publication_status.refresh_current", refresh)
     provenance = {"generation_id": "retained-observation", "contract_digest": "d" * 64}
     if not dated_success:
         with pytest.raises(RuntimeError, match="dated compatibility alias not verified"):

@@ -47,7 +47,10 @@ assets.
 
 These active transfer limits match `app_payload_network_budget.py` (details raised
 2026-12-05 for dual-schema packing; rolling total unchanged). Soft utilization
-target: `CORE_UTILIZATION_TARGET = 0.80` in `app_payload_core_budget.py`. Under
+target: `CORE_UTILIZATION_TARGET = 0.80` in `app_payload_core_budget.py`.
+The manifest records `core_bytes`, `core_max_bytes` and `utilization_target_bytes`
+as integers. Keep fractional ratios in private reports because the released
+app requires safe integers when computing the manifest bundle hash. Under
 pressure packaging demotes artwork first. Publish uses
 `require_exact_rate_moves=True` and raises if moves still cannot fit the 1 MiB
 cap. Diagnostic `require_exact_rate_moves=False` may omit with

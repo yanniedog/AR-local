@@ -89,7 +89,11 @@ def historical_banks(exports_dir: Path, day: str, unavailable: dict, sources: di
         if len(records) != 1:
             raise ValueError("Selected bank-rate history source differs from its contract")
         expected = records[0]
-    banks, sha, size = read_banks(path, expected=expected, product_consumer=product_consumer)
+    # With streaming evidence the reducers need only the date and rate rows.
+    # Still decode, bound, validate and hash every field of the original file.
+    fields = {"run_date", "products", "rates"} if product_consumer is not None else None
+    banks, sha, size = read_banks(path, expected=expected, product_consumer=product_consumer,
+                                  retain_fields=fields)
     if not isinstance(banks, dict) or banks.get("run_date", day) != day:
         raise ValueError("Bank-rate history source has a different observation date")
     if not isinstance(banks.get("rates"), list) or any(not isinstance(row, dict) for row in banks["rates"]):

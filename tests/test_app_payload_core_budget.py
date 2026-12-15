@@ -182,7 +182,9 @@ def test_forced_move_omit_is_explicit_never_silent() -> None:
     assert entry["exact_rate_moves"] == "omitted"
     assert entry["artwork_demoted"] == report["artwork_demoted"]
     assert entry["core_bytes"] == len(wire)
-    assert entry["utilization_target"] == CORE_UTILIZATION_TARGET
+    assert entry["utilization_target_bytes"] == int(budget * CORE_UTILIZATION_TARGET)
+    assert "core_utilization" not in entry and "utilization_target" not in entry
+    assert isinstance(report["core_utilization"], float)
     assert len(wire) <= budget
 
 
@@ -249,7 +251,8 @@ def test_package_manifest_exposes_core_budget_and_keeps_moves(tmp_path) -> None:
     assert budget["core_bytes"] == manifest["files"]["core"]["bytes"]
     assert budget["core_max_bytes"] == CORE_MAX_BYTES
     assert budget["within_utilization_target"] is True
-    assert budget["core_utilization"] <= CORE_UTILIZATION_TARGET
+    assert budget["core_bytes"] <= budget["utilization_target_bytes"]
+    assert not any(isinstance(value, float) for value in budget.values())
 
 
 def test_absent_moves_are_not_reported_as_retained() -> None:
