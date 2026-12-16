@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 SOURCES = json.loads(Path(__file__).with_name('disclosure_sources.json').read_bytes())
+BRANDS = json.loads(Path(__file__).with_name("disclosure_provider_pins.json").read_bytes())
 
 
 def current(day):
@@ -29,16 +30,52 @@ def _identity(key, detail):
     return identity.get("dataset")
 
 
+def _matches_brand(key, detail):
+    # A register name and CDR brand can differ. Permit only a reviewed
+    # mapping, never fuzzy matching or a conflicting retained provider.
+    bank = key.partition("|")[0]
+    brand = detail["standardized"]["identity"].get("provider")
+    display = detail.get("displayIdentity", {})
+    return (isinstance(display, dict) and isinstance(brand, str) and brand in (bank, BRANDS.get(bank))
+            and display.get("provider", brand) == brand)
+
+
+_NUMBERS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+_COUNT = r"(?P<count>[0-9]{1,2}|zero|one|two|three|four|five)"
+_WITHDRAWAL = r"withdrawals?\b(?!\s+(?:fees?|charges?|limits?|penalties|restrictions?)\b)"
+_NO_WITHDRAWALS = re.compile(r"\b(?:(?:no|without(?: any)?|zero|0)\s+" + _WITHDRAWAL
+                             + r"|withdrawals? (?:are |is )?(?:prohibited|not (?:allowed|permitted))\b)")
+_ALLOWANCES = (
+    re.compile(r"\b(?:up to|maximum(?: of)?|no more than) " + _COUNT + r" " + _WITHDRAWAL),
+    re.compile(r"\b" + _COUNT + r" " + _WITHDRAWAL
+               + r" (?:or (?:less|fewer)|(?:(?:each|per) month )?(?:(?:are|is) )?(?:allowed|permitted))\b"),
+)
+
+
+def _withdrawal_limits(text):
+    """Ignore general access and fee wording when extracting count clues."""
+    limits = {0} if _NO_WITHDRAWALS.search(text) else set()
+    for pattern in _ALLOWANCES:
+        for match in pattern.finditer(text):
+            count = match["count"]
+            limits.add(_NUMBERS[count] if count in _NUMBERS else int(count))
+    return sorted(limits)
+
+
 def _product_clues(description):
     # Never promote a marketing fragment (some providers cut off in the
     # middle of a clause) to a tier requirement. Preserve its original path.
     from app_payload_decision_facts import _text, disclosure_hints
     text = _text(description)
-    if not re.search(r'\b(?:bonus|reward|interest|deposit\w*)\b', text):
+    limits = _withdrawal_limits(text)
+    if not limits and not re.search(r'\b(?:bonus|reward|interest|deposit\w*)\b', text):
         return None
     amounts, signals = disclosure_hints({text})
     if amounts or signals:
-        return {"source": "description", "signals": signals, "depositCents": amounts}
+        clues = {"source": "description", "signals": signals, "depositCents": amounts}
+        if limits:
+            clues["withdrawalLimits"] = limits
+        return clues
     return None
 
 
@@ -86,7 +123,7 @@ def guide(key, detail, inventory, day, occurrences):
     url = library.get("all") or library.get("Mortgage" if section == "Mortgage" else "deposit")
     gaps = [k for k in ("terms", "pricing", "fees") if inventory["coverage"][k] == "missing"]
     rule = SOURCES["rules"].get(key) if bonus else None
-    if current(day):
+    if current(day) and (url or rule) and _matches_brand(key, detail):
         if url and gaps:
             result["providerReference"] = url
         if rule and (detail.get("links") or {}).get("overview") == rule["overview"]:
@@ -96,7 +133,9 @@ def guide(key, detail, inventory, day, occurrences):
                 amounts.update(clues["depositCents"])
             if "deposit" in rule:
                 amounts.add(rule["deposit"])
-            if len(amounts) > 1 or any(b["state"] == "conflict" for b in bonus):
+            limits = (clues or {}).get("withdrawalLimits", [])
+            if (len(amounts) > 1 or any(b["state"] == "conflict" for b in bonus)
+                    or len(limits) > 1 or ("withdrawals" in rule and any(n != rule["withdrawals"] for n in limits))):
                 result["conflict"] = True
         if "providerReference" in result or "productRule" in result:
             result.update(reviewed=SOURCES["reviewed"], reviewBy=SOURCES["reviewBy"])
@@ -125,7 +164,10 @@ def reconcile_guides(day, products, inventories, sections):
                             "providerReference": bool(value.get("providerReference")),
                             "productRule": covered, "conflict": bool(value.get("conflict"))})
     published = sum("decisionGuide" in p for p in products.values())
-    has_guides = published or any("guideVersion" in (p.get("decisionFacts") or {}) for p in products.values())
+    # The currently deployed legacy format omits both extensions. An
+    # inventoried edition must account for every expected guide, even if
+    # both the version markers and the guides were stripped together.
+    has_guides = published or any("decisionFacts" in p for p in products.values())
     drift = [k for k, p in products.items() if ("decisionGuide" in p) != (k in expected)
              or json.dumps(p.get("decisionGuide"), sort_keys=True) != json.dumps(expected.get(k), sort_keys=True)
              ] if has_guides else []

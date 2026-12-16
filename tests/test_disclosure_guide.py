@@ -1,5 +1,6 @@
 """A provider reference never changes a captured rate, tier or fee."""
 import copy
+import gzip
 import hashlib
 import json
 import sys
@@ -13,33 +14,54 @@ from app_payload_disclosure_guide import SOURCES, reconcile_guides
 from disclosure_source_watch import check, fetch, watched
 
 
-def test_daily_command_retains_bank_drift_alongside_the_verified_inventory(tmp_path, monkeypatch):
-    import app_payload_decision_audit as audit
+DAY = "2026-12-16"
+MANIFEST = "961e6c7992368a65bdfbabee29560f0a0f6ba24ec74fe671fa9bac0f19068010"
+
+
+def edition():
+    # Complete published records and every rate row for the 21 reviewed
+    # accounts, a two-tier IMB account and two bank-reference cases.
+    data = Path(__file__).with_name("fixtures").joinpath("disclosures-20261216-r2.json.gz").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == "caefb540830a23824ec4d2d41bad469d63272c8b04d070e77d81e8aaba4dedab"
+    sample = json.loads(gzip.decompress(data))
+    assert sample["manifestSha256"] == MANIFEST and sample["tag"] == "app-payload-2026-12-16-r000002"
+    return sample["core"], sample["details"]
+
+
+def case(key):
+    core, details = edition()
+    section = details["products"][key]["standardized"]["identity"]["dataset"]
+    rows = [r for r in core["sections"][section]["rates"] if r["product_key"] == key]
+    assert rows
+    return {key: details["products"][key]}, {section: {"rates": rows}}
+
+
+@pytest.mark.parametrize("selection", ["selected", "changed", "unavailable"])
+def test_daily_command_retains_bank_drift_and_rechecks_the_selected_edition(tmp_path, monkeypatch, selection):
+    import app_payload_decision_audit as command
     import disclosure_source_watch as watch
     target = tmp_path / "daily.json"
-    core = {"run_date": DAY, "sections": {k: {"rates": [{"product_key": "key"}]}
-                                          for k in ("Savings", "Mortgage", "TD")}}
+    core, details = edition()
     monkeypatch.setattr(sys, "argv", ["audit", "--output", str(target)])
-    monkeypatch.setattr(audit, "selected_edition", lambda: ("digest", core, {"products": {"key": {}}}))
+    monkeypatch.setattr(command, "selected_edition", lambda: (MANIFEST, core, details))
     monkeypatch.setattr(watch, "reference_report", lambda: {"checks": {"bank": {"status": "review"}}})
-    with pytest.raises(SystemExit, match="markers changed"):
-        audit.main()
+
+    def refresh(path, limit):
+        assert path == "app-payload-latest/dates-index.json"
+        assert json.loads(target.read_bytes())["manifestSha256"] == MANIFEST
+        if selection == "unavailable":
+            raise OSError("offline")
+        selected = MANIFEST if selection == "selected" else "0" * 64
+        return json.dumps({"latest_date": DAY, "revision_heads": {DAY: {"manifest_sha256": selected}}}).encode()
+
+    monkeypatch.setattr(command, "_fetch", refresh)
+    message = "markers changed" if selection == "selected" else "edition changed"
+    with pytest.raises(SystemExit, match=message):
+        command.main()
     value = json.loads(target.read_bytes())
-    assert value["summary"]["products"] == 1 and value["manifestSha256"] == "digest"
+    assert value["summary"]["products"] == 24 and value["manifestSha256"] == MANIFEST
     assert value["bankReferences"]["checks"]["bank"]["status"] == "review"
-
-DAY = "2026-12-16"
-
-
-def case(key, section="Savings", description=None):
-    bank, product, category, name = key.split("|")
-    identity = {"dataset": section, "productId": product, "name": name, "productCategory": category,
-                "isTailored": False}
-    detail = {"description": description,
-              "standardized": {"schemaVersion": 2, "productKey": key, "identity": identity},
-              "links": {"overview": SOURCES["rules"].get(key, {}).get("overview")}}
-    rows = [{"product_key": key, "rate_type": "BONUS", "rate_index": 1}]
-    return {key: detail}, {section: {"rates": rows}}
+    assert value["selectionAfterReferences"] == selection
 
 
 @pytest.mark.parametrize("key", SOURCES["rules"])
@@ -48,23 +70,27 @@ def test_exact_current_overview_and_identity_with_no_invented_tier(key):
     source = copy.deepcopy(products[key])
     for day in ("2026-12-15", "2027-02-15", None, "invalid"):
         attach_decision_facts(products, sections, day)
-        assert "decisionGuide" not in products[key]
+        assert "productRule" not in products[key].get("decisionGuide", {})
     attach_decision_facts(products, sections, DAY)
     entry = products[key]
     assert entry["decisionGuide"]["productRule"] == SOURCES["rules"][key]
-    assert entry["decisionFacts"]["bonus"][0]["state"] == "missing"
-    stats, report = reconcile_guides(DAY, products, {key: entry["decisionFacts"]}, sections)
-    assert not report["guideDrift"] and stats["missingBonusRowsWithProductRule"] == 1
-    assert report["backlog"][0]["unresolvedBonusRows"] == [1]
+    facts = {key: entry["decisionFacts"]}
+    _, report = reconcile_guides(DAY, products, facts, sections)
+    assert not report["guideDrift"]
     entry["decisionGuide"]["reviewed"] = "2026-12-01"
-    assert reconcile_guides(DAY, products, {key: entry["decisionFacts"]}, sections)[1]["guideDrift"] == [key]
+    assert reconcile_guides(DAY, products, facts, sections)[1]["guideDrift"] == [key]
     del entry["decisionGuide"]
-    assert reconcile_guides(DAY, products, {key: entry["decisionFacts"]}, sections)[1]["guideDrift"] == [key]
-    for edit in ({"isTailored": True}, {"productId": "other"}, {"name": "other"}, {"dataset": "TD"}):
+    assert reconcile_guides(DAY, products, facts, sections)[1]["guideDrift"] == [key]
+    for edit in ({"isTailored": True}, {"productId": "other"}, {"name": "other"},
+                 {"dataset": "TD"}, {"provider": "other"}, {"provider": None}):
         products[key] = copy.deepcopy(source)
         products[key]["standardized"]["identity"].update(edit)
         attach_decision_facts(products, sections, DAY)
         assert "productRule" not in products[key].get("decisionGuide", {})
+    products[key] = copy.deepcopy(source)
+    products[key]["displayIdentity"]["provider"] = "other"
+    attach_decision_facts(products, sections, DAY)
+    assert "productRule" not in products[key].get("decisionGuide", {})
     products[key] = copy.deepcopy(source)
     products[key]["links"]["overview"] += "?moved"
     attach_decision_facts(products, sections, DAY)
@@ -72,64 +98,86 @@ def test_exact_current_overview_and_identity_with_no_invented_tier(key):
 
 
 def test_separate_library_cannot_resolve_an_absent_fee_or_terms():
-    key = "Darling Downs Bank|a|RESIDENTIAL_MORTGAGES|Loan"
-    products, sections = case(key, "Mortgage")
-    attach_decision_facts(products, sections, DAY)
-    detail = products[key]
-    assert detail["decisionGuide"]["providerReference"] == SOURCES["libraries"]["Darling Downs Bank"]["Mortgage"]
-    assert detail["decisionFacts"]["coverage"]["fees"] == detail["decisionFacts"]["coverage"]["terms"] == "missing"
-    assert "fees" not in detail and not detail["decisionFacts"]["feeRefs"]
-
-
-def test_published_guide_prevents_discarding_the_entire_inventory_as_legacy():
-    key = next(iter(SOURCES["rules"]))
+    core, _ = edition()
+    key = core["sections"]["Mortgage"]["rates"][0]["product_key"]
     products, sections = case(key)
-    for section in ("Mortgage", "TD"):
-        products[section] = {}
-        sections[section] = {"rates": [{"product_key": section}]}
-    core = {"run_date": DAY, "sections": sections}
+    detail = products[key]
+    original = copy.deepcopy(detail.get("fees"))
     attach_decision_facts(products, sections, DAY)
-    assert "decisionGuide" in products[key]
-    assert audit(core, {"products": products})["inconsistent"] == []
+    assert detail["decisionGuide"]["providerReference"] == SOURCES["libraries"]["Darling Downs Bank"]["Mortgage"]
+    assert detail["decisionFacts"]["coverage"]["terms"] == detail["decisionFacts"]["coverage"]["pricing"] == "missing"
+    assert detail.get("fees") == original
+    detail["standardized"]["identity"]["provider"] = detail["displayIdentity"]["provider"] = "other"
+    attach_decision_facts(products, sections, DAY)
+    assert "providerReference" not in detail.get("decisionGuide", {})
+
+
+@pytest.mark.parametrize("removed", ["inventory", "guides"])
+def test_missing_extensions_cannot_discard_the_entire_inventory_as_legacy(removed):
+    core, details = edition()
+    products = details["products"]
+    legacy = audit(core, details)
+    assert not legacy["guideDrift"] and not legacy["inconsistent"]
+    attach_decision_facts(products, core["sections"], DAY)
+    report = audit(core, details)
+    assert not report["guideDrift"] and not report["inconsistent"]
+    assert report["summary"]["productRules"] == 21
+    assert report["summary"]["missingBonusRowsWithProductRule"] == 30
+    assert report["summary"]["bonusStatus"]["missing"] == 30
+    assert report["summary"]["tierEvidenceGroups"] == 2
     for product in products.values():
-        del product["decisionFacts"]
-    assert set(audit(core, {"products": products})["inconsistent"]) == set(products)
-    del products[key]["decisionGuide"]
-    assert audit(core, {"products": products})["inconsistent"] == []
+        if removed == "inventory":
+            del product["decisionFacts"]
+        else:
+            del product["decisionGuide"]
+            del product["decisionFacts"]["guideVersion"]
+    report = audit(core, details)
+    assert set(report["inconsistent"]) == set(products)
+    if removed == "guides":
+        assert set(report["guideDrift"]) == set(products)
 
 
-def test_clashing_hint_is_retained_as_a_warning_and_not_promoted():
-    key = next(k for k in SOURCES["rules"] if k.endswith("|Reward Saver"))
-    products, sections = case(key, description="Deposit $50 this month. No withdrawals.")
+@pytest.mark.parametrize("ending,description,flag", [
+    ("|Reward Saver", "Deposit $50 this month. No withdrawals.", True),
+    ("|Reward Saver", "Deposit $10 and make up to one withdrawal per month.", True),
+    ("|Reward Saver", "No withdrawal fees.", False),
+    ("|Reward Saver", "No withdrawals.", False),
+    ("|Spring Load", "No withdrawals this month.", True),
+    ("|Spring Load", "Up to five withdrawals.", False),
+])
+def test_conflicting_product_clues_cannot_change_rate_facts(ending, description, flag):
+    key = next(k for k in SOURCES["rules"] if k.endswith(ending))
+    products, sections = case(key)
+    attach_decision_facts(products, sections, DAY)
+    original = products[key]["decisionFacts"]["bonus"]
+    products[key]["description"] = description
     attach_decision_facts(products, sections, DAY)
     guide = products[key]["decisionGuide"]
-    assert guide["conflict"] and guide["context"]["depositCents"] == [5000]
-    assert guide["productRule"]["deposit"] == 1000
-    assert products[key]["decisionFacts"]["bonus"][0]["depositCents"] == []
+    assert bool(guide.get("conflict")) == flag
+    if "fees" not in description:
+        assert "withdrawals" in guide["context"]["signals"] and guide["context"]["withdrawalLimits"]
+    assert products[key]["decisionFacts"]["bonus"] == original
 
 
 @pytest.mark.parametrize("root", ["", "/data"])
 def test_sibling_tier_notes_stay_separate_with_source_indices(root):
-    key = "Any|a|TRANS_AND_SAVINGS_ACCOUNTS|Product"
+    _, details = edition()
+    key = next(k for k in details["products"] if k.endswith("|Reward Saver Kick Start"))
     products, sections = case(key)
-    def entry(n):
-        rate = root + "/depositRates/0"
-        tier = f"{rate}/tiers/{n}"
-        return {"rateFamily": "deposit", "rateIndex": 1, "rateSourcePointer": rate,
-                "tierSourcePointer": tier, "sourcePointer": tier + "/additionalInfo",
-                "text": f"Deposit $1{n}. No withdrawals."}
-    products[key]["rateConditions"] = {"entries": [entry(0), entry(1), dict(entry(0), rateIndex=2),
-                                                   dict(entry(0), tierSourcePointer="/wrong")]}
+    for e in products[key]["rateConditions"]["entries"]:
+        for field in ("rateSourcePointer", "sourcePointer", "tierSourcePointer"):
+            e[field] = root + e[field].removeprefix("/data")
     attach_decision_facts(products, sections, DAY)
     detail = products[key]
     assert detail["decisionFacts"]["bonus"][0]["state"] == "unscoped"
-    assert [(t["depositCents"], t["sources"]) for t in detail["decisionGuide"]["tiers"]] == [
-        ([1000], [0]), ([1100], [1])]
+    assert [(t["rateIndex"], t["depositCents"], t["sources"]) for t in detail["decisionGuide"]["tiers"]] == [
+        (1, [2000], [0, 1]), (2, [2000], [2, 3])]
     assert "productRule" not in detail["decisionGuide"]
-    # Raw indices are ambiguous even when only one of the siblings offers a bonus.
-    sections["Savings"]["rates"].append({"product_key": key, "rate_type": "VARIABLE", "rate_index": 1})
+    # Mutate the captured non-bonus sibling's ordinal to create a duplicate.
+    rows = sections["Savings"]["rates"]
+    next(r for r in rows if r["rate_type"] == "VARIABLE")["rate_index"] = 1
     attach_decision_facts(products, sections, DAY)
-    assert "tiers" not in detail.get("decisionGuide", {})
+    assert [t["rateIndex"] for t in detail["decisionGuide"]["tiers"]] == [2]
 
 
 def test_watcher_uses_only_pinned_references_and_never_accepts_bad_content():

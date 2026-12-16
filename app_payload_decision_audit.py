@@ -9,6 +9,7 @@ import json
 import re
 from collections import Counter
 from datetime import date, datetime
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -111,6 +112,17 @@ def audit(core, details):
             "missingDetails": missing, "unkeyedRows": unkeyed, "inconsistent": drift, "inventory": facts}
 
 
+def selected_status(day, digest):
+    """Check again after the potentially slow bank reads, before any verdict."""
+    try:
+        index = json.loads(_fetch("app-payload-latest/dates-index.json", 8 * MIB))
+        if index["latest_date"] != day or index["revision_heads"][day]["manifest_sha256"] != digest:
+            return "changed"
+        return "selected"
+    except (OSError, HTTPException, KeyError, ValueError, TypeError):
+        return "unavailable"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
@@ -124,7 +136,10 @@ def main():
     if not args.edition_only:
         from disclosure_source_watch import check_report, reference_report
         report["bankReferences"] = reference_report()
+        report["selectionAfterReferences"] = selected_status(core["run_date"], digest)
         atomic_write_json(args.output, report)
+        if report["selectionAfterReferences"] != "selected":
+            raise SystemExit("Published edition changed or could not be rechecked during the audit.")
         check_report(report["bankReferences"])
     if core["run_date"] != datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat():
         raise SystemExit("No current Hobart edition. Audit retained for selected date.")
