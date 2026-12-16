@@ -73,12 +73,15 @@ def audit(core, details):
     missing = Counter(r["product_key"] for s in sections.values() for r in s["rates"]
                       if r.get("product_key") not in products)
     facts = dict(decision_inventory(products, sections))
-    drift = [k for k, v in products.items() if "decisionFacts" in v and v["decisionFacts"] != facts[k]]
+    # Legacy editions omit this extension entirely. Once present, every
+    # product must carry its own inventory, including those with no rates.
+    published = sum("decisionFacts" in p for p in products.values())
+    drift = [k for k, v in products.items() if v.get("decisionFacts") != facts[k]] if published else []
     providers = core["coverage"]["provider_observations"]
     summary = {"date": core["run_date"], **disclosure_counts(facts.values()),
                "providers": Counter(p["state"] for p in providers),
                "missingDetailRows": sum(missing.values()),
-               "publishedInventories": sum("decisionFacts" in p for p in products.values()),
+               "publishedInventories": published,
                "inconsistentInventories": len(drift)}
     return {"summary": summary, "unresolvedProviders": [p for p in providers if p["state"] != "complete"],
             "missingDetails": missing, "inconsistent": drift, "inventory": facts}

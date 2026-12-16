@@ -9,4 +9,6 @@ The normal edition build adds optional `decisionFacts.version = 1` to each produ
 
 The daily build emits the per-product inventory with every new edition. A separate read-only verification command uses the selected revision index, validates the immutable manifest digest, dates, compressed sizes and hashes, and recomputes the inventory even for old editions. Run locally with `python app_payload_decision_audit.py --output decision-facts.json` on Python 3.11+ with Hobart timezone data. The report includes the exact manifest digest, per-product inventory, missing row links, inconsistent producer output and unresolved providers. Stale dates, content drift and missing product mappings fail the check. Missing source fields are visible warnings. The command does not run a second ingest or write to the production store.
 
+Older editions without inventories are reconstructed for inspection. If any product includes an inventory, all products must include one. A missing inventory on a single product then fails reconciliation.
+
 Resolve gaps at source, then rebuild a new immutable revision. A green inventory run establishes accounting only. It cannot supply terms a bank has withheld or turn a linked PDF into a verified rule.

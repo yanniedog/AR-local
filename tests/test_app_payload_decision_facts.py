@@ -53,6 +53,29 @@ def test_amount_boundaries_and_exclusions():
     assert set(row["signals"]) >= {"salary", "withdrawals", "growth", "newFunds"}
 
 
+@pytest.mark.parametrize("text", [
+    "deposit a miniumum of $100, make no withdrawals during the month",
+    "Atleast $100 has to be deposited throughout the month, No Debits/Withdrawals",
+])
+def test_observed_deposit_wording_retains_withdrawal_restrictions(text):
+    row, = case(text)["bonus"]
+    assert row["depositCents"] == [10000]
+    assert "withdrawals" in row["signals"] and row["state"] == "review"
+
+
+def test_missing_inventory_among_published_products_is_drift_but_legacy_remains_readable():
+    core = {"run_date": "2026-12-16", "coverage": {"provider_observations": [{"state": "complete"}]},
+            "sections": {s: {"rates": [{"product_key": s}]} for s in ("Mortgage", "TD", "Savings")}}
+    details = {"products": {s: {} for s in core["sections"]}}
+    assert not audit(core, details)["inconsistent"]
+    attach_decision_facts(details["products"], core["sections"])
+    assert not audit(core, details)["inconsistent"]
+    del details["products"]["TD"]["decisionFacts"]
+    report = audit(core, details)
+    assert report["inconsistent"] == ["TD"]
+    assert report["summary"]["publishedInventories"] == 2
+
+
 def test_fee_coverage_reuses_existing_references_without_mutating_evidence():
     detail = {"fees": [{"name": "Account closing fee", "amountStatus": "variable"},
                        {"name": "Monthly service fee", "amountStatus": "fixed", "currency": "AUD"}],

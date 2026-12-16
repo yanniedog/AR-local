@@ -16,8 +16,10 @@ from urllib.parse import urlsplit
 # interest percentage elsewhere in the clause must not become a deposit.
 _MONEY = r"(?:aud\s*)?\$\s*(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d{1,2}))?(?![\w%]|[.,]\d|\s*(?:k|m|million)\b)"
 _DEPOSIT = [
-    re.compile(r"\bdeposit(?:s|ed|ing)?\s+(?:(?:of|at least|totalling|a minimum of|minimum)\s+){0,3}" + _MONEY),
-    re.compile(_MONEY + r"\s+(?:or more\s+)?(?:is\s+)?deposit(?:s|ed)?\b"),
+    # "miniumum" is published verbatim in MOMENTUM SAVER. Match the
+    # observed phrase only, without fuzzy matching unrelated money values.
+    re.compile(r"\bdeposit(?:s|ed|ing)?\s+(?:(?:of|at least|totalling|a (?:minimum|miniumum) of|minimum)\s+){0,3}" + _MONEY),
+    re.compile(_MONEY + r"\s+(?:or more\s+)?(?:(?:is|has to be|must be)\s+)?deposit(?:s|ed)?\b"),
 ]
 _SIGNALS = {
     "external": r"\b(?:external|another bank|other financial institution|non[- ]\w+.{0,32}\b(?:account|bank))\b",
