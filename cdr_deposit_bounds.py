@@ -30,19 +30,22 @@ def decode_product_detail(source: bytes) -> Any:
     bounds = ("minimumValue", "maximumValue")
     if not any(type(tier.get(field)) is float for tier in _amount_tiers(payload) for field in bounds):
         return payload
-    try:
-        exact = json.loads(source, parse_float=Decimal)
-    except InvalidOperation as exc:
-        raise ValueError("invalid numeric deposit detail") from exc
+    # Only the existing float positions below are replaced. Parsing the
+    # second pass as text also handles exponents outside Decimal's range.
+    exact = json.loads(source, parse_float=str)
     for tier, original in zip(_amount_tiers(payload), _amount_tiers(exact), strict=True):
         for field in bounds:
-            value = original.get(field)
-            if isinstance(value, Decimal):
-                amount = balance_text(value)
-                if not amount:
-                    raise ValueError("deposit amount outside supported precision")
-                if Decimal(str(tier[field])) != value:
-                    tier[field] = amount
+            if type(tier.get(field)) is not float or not isinstance(original.get(field), str):
+                continue
+            token = original[field]
+            try:
+                if Decimal(str(tier[field])) == Decimal(token):
+                    continue
+            except InvalidOperation:
+                pass
+            # Preserve even an unsupported token for the evidence reader.
+            # Never turn a single malformed amount into a population failure.
+            tier[field] = balance_text(token) or token
     return payload
 
 
@@ -61,7 +64,15 @@ def balance_text(value: Any) -> str:
         return "0"
     # Bound both sides of the point before fixed-point formatting. Decimal
     # normalize() and the term formatter would round financial distinctions.
-    if amount.adjusted() > 127 or amount.as_tuple().exponent < -128:
+    parts = amount.as_tuple()
+    trailing = len(parts.digits)
+    while trailing and parts.digits[trailing - 1] == 0:
+        trailing -= 1
+    scale = parts.exponent + len(parts.digits) - trailing
+    if amount.adjusted() > 255 or scale < -256:
         return ""
+    if amount.adjusted() > 127 or scale < -128:
+        # Keep large sparse amounts compact and stable across projections.
+        return str(Decimal((parts.sign, parts.digits[:trailing], scale)))
     result = format(amount, "f")
     return result.rstrip("0").rstrip(".") if "." in result else result

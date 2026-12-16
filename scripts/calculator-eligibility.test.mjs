@@ -112,3 +112,24 @@ test('savings and term principal use the original form token before coercion', (
   input.validity.badInput = true;
   assert.ok(context.window.amounts().every(Number.isNaN));
 });
+
+test('invalid deposit inputs clear the previous charts and eligible results', () => {
+  const element = () => ({ appendChild() {}, value: '', validity: {}, options: [] });
+  const input = { ...element(), value: '1000000.00000000001' };
+  const context = {
+    window: { LocalCdrUtils: {}, AR: { calculatorEligibility: require('../dashboard/calculator-eligibility.js') } },
+    document: { getElementById: id => ['s-balance', 't-principal'].includes(id) ? input : element(),
+      createElement: element },
+  };
+  const source = readFileSync(new URL('../dashboard/calculator.js', import.meta.url), 'utf8');
+  vm.runInNewContext(source.replace('  init();', '  window.subject = { state, renderSavings, renderTd };'), context);
+  const { state, renderSavings, renderTd } = context.window.subject;
+  for (const render of [renderSavings, renderTd]) {
+    const cleared = [];
+    for (const key of Object.keys(state.charts)) state.charts[key] = { clear: () => cleared.push(key) };
+    state.candidatesCache = [Symbol('prior result')];
+    render([]);
+    assert.deepEqual(cleared.sort(), ['benefit', 'projection']);
+    assert.equal(state.candidatesCache.length, 0);
+  }
+});

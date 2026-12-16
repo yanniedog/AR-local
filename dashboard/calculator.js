@@ -373,6 +373,12 @@
     return m % 12 === 0 ? (m / 12) + 'y' : '';
   }
 
+  function clearProjection() {
+    state.candidatesCache = [];
+    Object.values(state.charts).forEach((chart) => { if (chart) chart.clear(); });
+    renderTable([], []);
+  }
+
   function renderTable(columns, rows) {
     const table = $('calc-table');
     clear(table);
@@ -422,7 +428,7 @@
     clear(summary);
     if (!(f.principal > 0) || !(f.ratePct > 0) || !(f.termYears > 0)) {
       card(summary, 'Enter your loan', 'Balance, rate and term are required', '');
-      renderTable([], []);
+      clearProjection();
       return;
     }
 
@@ -501,12 +507,12 @@
     clear(summary);
     if (!Number.isFinite(f.balance)) {
       card(summary, 'Check your balance', 'Enter a non-negative amount in dollars and cents', '');
-      renderTable([], []);
+      clearProjection();
       return;
     }
     if (!(f.balance > 0) && !(f.monthlyDeposit > 0)) {
       card(summary, 'Enter your savings', 'Balance or monthly deposit required', '');
-      renderTable([], []);
+      clearProjection();
       return;
     }
 
@@ -571,7 +577,7 @@
     clear(summary);
     if (!(f.principal > 0)) {
       card(summary, 'Enter your term deposit', 'Enter a positive principal in dollars and cents', '');
-      renderTable([], []);
+      clearProjection();
       return;
     }
 

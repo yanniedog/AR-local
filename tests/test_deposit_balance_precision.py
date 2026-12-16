@@ -61,3 +61,20 @@ def test_exact_decimal_and_unknown_are_distinct(amount, expected):
 def test_smallest_supported_unit_round_trips():
     text = balance_text("1e-128")
     assert text and Decimal(text) == Decimal("1e-128") and balance_text(text) == text
+
+
+@pytest.mark.parametrize("token", ["1000000." + "0" * 129, "1e-129", "1e128", "1e-999999999"])
+def test_extreme_numeric_amount_cannot_abort_other_products(token):
+    item = CASES["numeric"]
+    source = json.dumps({"data": {"depositRates": [item["fields"], CASES["td"]["fields"]]}})
+    raw = source.replace('"maximumValue": 1000000.0', '"maximumValue": ' + token).encode()
+    product = decode_product_detail(raw)["data"]
+    assert product["depositRates"][1] == CASES["td"]["fields"]
+    original = json.loads(capture_pricing_source(raw))["record"]
+    for row in (product, original):
+        high = row["depositRates"][0]["tiers"][0]["maximumValue"]
+        assert Decimal(str(high)) == Decimal(token)
+    if token == "1e-999999999":
+        from cdr_public_rates_cdr import _tier_formula
+        with pytest.raises(ValueError, match="unsupported_balance_precision"):
+            _tier_formula(product["depositRates"][0], "TD", {"componentId": "test"}, "")
