@@ -1,0 +1,16 @@
+# Product disclosure inventory
+
+The normal edition build adds optional `decisionFacts.version = 1` to each product in details. The inputs are that edition’s core rows and the retained structured and legacy fields. The original records, source pointers and evidence remain intact. No account information, remote calls or AI enter the build.
+
+* `coverage` distinguishes observed arrays, direct links, document references, core-row wording and missing evidence. A link does not establish the document's contents. A missing fee list does not mean zero fees. Some fields may be inapplicable.
+* `feeRefs` groups zero-based references into that product’s fees. Only a scoped name can suggest a cost. A transaction category alone cannot establish a transfer fee. Currency conversion, optional overdraft setup and unrelated services stay outside the switching and opening groups. Loan and term-deposit rules require a single matching product family. Every occurrence remains available, including unclassified fees under `other`. A fee may be in several groups. Review the original amount, currency, frequency, discounts, applicability and caps before any calculation. Never sum group totals.
+* `bonus` follows the product's published Savings bonus rows in order. Each entry uses the original rateIndex. `sources` references the row term or a zero-based position in rateConditions.entries. Tier-specific clauses and duplicate indices require resolution. No sibling is substituted.
+* `depositCents` contains distinct deposit mentions in cents, not executable minimums. Each row is missing, unscoped, in conflict, or requires review. Signals are search aids, not evidence of permission. Never infer that recycled money qualifies, that a balance increase occurred, or that an advertised rate is additive.
+
+The daily build emits the per-product inventory with every new edition. A separate read-only verification command uses the selected revision index, validates the immutable manifest digest, dates, compressed sizes and hashes, and recomputes the inventory even for old editions. Run locally with `python app_payload_decision_audit.py --output decision-facts.json` on Python 3.11+ with Hobart timezone data. The report includes the exact manifest digest, per-product inventory, missing row links, inconsistent producer output and unresolved providers. Stale dates, content drift and missing product mappings fail the check. Missing source fields are visible warnings. The command does not run a second ingest or write to the production store.
+
+Older editions without inventories are reconstructed for inspection. If any product includes an inventory, all products must include one. A missing inventory on a single product then fails reconciliation.
+
+Where provider observations are absent, `summary.providers` and `unresolvedProviders` are null. The audit keeps the original failure groups in `providerFailures`. Multiple groups can refer to a single provider.
+
+Resolve gaps at source, then rebuild a new immutable revision. A green inventory run establishes accounting only. It cannot supply terms a bank has withheld or turn a linked PDF into a verified rule.
