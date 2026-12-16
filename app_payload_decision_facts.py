@@ -168,12 +168,13 @@ def decision_inventory(products, sections):
 
 
 def attach_decision_facts(products, sections, day=None):
-    from app_payload_disclosure_guide import guide
+    from app_payload_disclosure_guide import guide, savings_occurrences
 
+    occurrences = savings_occurrences(sections)
     for key, inventory in decision_inventory(products, sections):
         products[key]["decisionFacts"] = inventory
         products[key].pop("decisionGuide", None)
-        if evidence := guide(key, products[key], inventory, day):
+        if evidence := guide(key, products[key], inventory, day, occurrences):
             inventory["guideVersion"] = 1
             products[key]["decisionGuide"] = evidence
 

@@ -87,11 +87,14 @@ def audit(core, details):
     # Legacy editions omit this extension entirely. Once present, every
     # product must carry its own inventory, including those with no rates.
     published = sum("decisionFacts" in p for p in products.values())
-    guide_stats, guides = reconcile_guides(core["run_date"], products, facts)
+    guide_stats, guides = reconcile_guides(core["run_date"], products, facts, mapped)
     if guide_stats["publishedGuides"] or guide_stats["guideDrift"]:
         for key in guides["guides"]:
             facts[key]["guideVersion"] = 1
-    drift = [k for k, v in products.items() if v.get("decisionFacts") != facts[k]] if published else []
+    # A guide is part of the newer format. Losing every decisionFacts field
+    # on such an edition must fail, even though published would be zero.
+    modern = published or guide_stats["publishedGuides"]
+    drift = [k for k, v in products.items() if v.get("decisionFacts") != facts[k]] if modern else []
     coverage = core.get("coverage") or {}
     providers = coverage.get("provider_observations")
     # Older editions only provide failure groups. A single provider can

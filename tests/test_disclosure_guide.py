@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app_payload_decision_facts import attach_decision_facts
+from app_payload_decision_audit import audit
 from app_payload_disclosure_guide import SOURCES, reconcile_guides
 from disclosure_source_watch import check, fetch, watched
 
@@ -52,13 +53,13 @@ def test_exact_current_overview_and_identity_with_no_invented_tier(key):
     entry = products[key]
     assert entry["decisionGuide"]["productRule"] == SOURCES["rules"][key]
     assert entry["decisionFacts"]["bonus"][0]["state"] == "missing"
-    stats, report = reconcile_guides(DAY, products, {key: entry["decisionFacts"]})
+    stats, report = reconcile_guides(DAY, products, {key: entry["decisionFacts"]}, sections)
     assert not report["guideDrift"] and stats["missingBonusRowsWithProductRule"] == 1
     assert report["backlog"][0]["unresolvedBonusRows"] == [1]
     entry["decisionGuide"]["reviewed"] = "2026-12-01"
-    assert reconcile_guides(DAY, products, {key: entry["decisionFacts"]})[1]["guideDrift"] == [key]
+    assert reconcile_guides(DAY, products, {key: entry["decisionFacts"]}, sections)[1]["guideDrift"] == [key]
     del entry["decisionGuide"]
-    assert reconcile_guides(DAY, products, {key: entry["decisionFacts"]})[1]["guideDrift"] == [key]
+    assert reconcile_guides(DAY, products, {key: entry["decisionFacts"]}, sections)[1]["guideDrift"] == [key]
     for edit in ({"isTailored": True}, {"productId": "other"}, {"name": "other"}, {"dataset": "TD"}):
         products[key] = copy.deepcopy(source)
         products[key]["standardized"]["identity"].update(edit)
@@ -80,6 +81,23 @@ def test_separate_library_cannot_resolve_an_absent_fee_or_terms():
     assert "fees" not in detail and not detail["decisionFacts"]["feeRefs"]
 
 
+def test_published_guide_prevents_discarding_the_entire_inventory_as_legacy():
+    key = next(iter(SOURCES["rules"]))
+    products, sections = case(key)
+    for section in ("Mortgage", "TD"):
+        products[section] = {}
+        sections[section] = {"rates": [{"product_key": section}]}
+    core = {"run_date": DAY, "sections": sections}
+    attach_decision_facts(products, sections, DAY)
+    assert "decisionGuide" in products[key]
+    assert audit(core, {"products": products})["inconsistent"] == []
+    for product in products.values():
+        del product["decisionFacts"]
+    assert set(audit(core, {"products": products})["inconsistent"]) == set(products)
+    del products[key]["decisionGuide"]
+    assert audit(core, {"products": products})["inconsistent"] == []
+
+
 def test_clashing_hint_is_retained_as_a_warning_and_not_promoted():
     key = next(k for k in SOURCES["rules"] if k.endswith("|Reward Saver"))
     products, sections = case(key, description="Deposit $50 this month. No withdrawals.")
@@ -90,11 +108,12 @@ def test_clashing_hint_is_retained_as_a_warning_and_not_promoted():
     assert products[key]["decisionFacts"]["bonus"][0]["depositCents"] == []
 
 
-def test_sibling_tier_notes_stay_separate_with_source_indices():
+@pytest.mark.parametrize("root", ["", "/data"])
+def test_sibling_tier_notes_stay_separate_with_source_indices(root):
     key = "Any|a|TRANS_AND_SAVINGS_ACCOUNTS|Product"
     products, sections = case(key)
     def entry(n):
-        rate = "/data/depositRates/0"
+        rate = root + "/depositRates/0"
         tier = f"{rate}/tiers/{n}"
         return {"rateFamily": "deposit", "rateIndex": 1, "rateSourcePointer": rate,
                 "tierSourcePointer": tier, "sourcePointer": tier + "/additionalInfo",
@@ -107,6 +126,10 @@ def test_sibling_tier_notes_stay_separate_with_source_indices():
     assert [(t["depositCents"], t["sources"]) for t in detail["decisionGuide"]["tiers"]] == [
         ([1000], [0]), ([1100], [1])]
     assert "productRule" not in detail["decisionGuide"]
+    # Raw indices are ambiguous even when only one of the siblings offers a bonus.
+    sections["Savings"]["rates"].append({"product_key": key, "rate_type": "VARIABLE", "rate_index": 1})
+    attach_decision_facts(products, sections, DAY)
+    assert "tiers" not in detail.get("decisionGuide", {})
 
 
 def test_watcher_uses_only_pinned_references_and_never_accepts_bad_content():

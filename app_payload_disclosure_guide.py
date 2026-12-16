@@ -42,16 +42,24 @@ def _product_clues(description):
     return None
 
 
-def _tier_clues(detail, bonus):
+def savings_occurrences(sections):
+    # Include every published Savings row. A sibling sharing an index can be
+    # a non-bonus rate and therefore absent from the decision inventory.
+    return Counter((row.get("product_key"), row.get("rate_index"))
+                   for row in sections.get("Savings", {}).get("rates", []))
+
+
+def _tier_clues(key, detail, bonus, occurrences):
     """Keep every tier and source ordinal separate from the rate-level hints."""
     from app_payload_decision_facts import _text, disclosure_hints
-    counts = Counter(b["rateIndex"] for b in bonus)
+    indices = {b["rateIndex"] for b in bonus}
     groups = {}
     for n, entry in enumerate((detail.get("rateConditions") or {}).get("entries", [])):
         rate, pointer = entry.get("rateIndex"), entry.get("tierSourcePointer")
-        if (entry.get("rateFamily") != "deposit" or type(rate) is not int or counts[rate] != 1
+        if (entry.get("rateFamily") != "deposit" or type(rate) is not int or rate < 1
+                or rate not in indices or occurrences[key, rate] != 1
                 or not isinstance(pointer, str) or not _text(entry.get("text"))
-                or not re.fullmatch(r"/data/depositRates/(?:0|[1-9]\d*)/tiers/(?:0|[1-9]\d*)", pointer)
+                or not re.fullmatch(r"(?:/data)?/depositRates/(?:0|[1-9][0-9]*)/tiers/(?:0|[1-9][0-9]*)", pointer)
                 or entry.get("rateSourcePointer") != pointer.partition("/tiers/")[0]
                 or not str(entry.get("sourcePointer")).startswith(pointer + "/")):
             continue
@@ -62,7 +70,7 @@ def _tier_clues(detail, bonus):
                "depositCents": amounts, "signals": signals}
 
 
-def guide(key, detail, inventory, day):
+def guide(key, detail, inventory, day, occurrences):
     """Product-wide facts with independent links and dates. No tier inference."""
     section = _identity(key, detail)
     if section not in {"Mortgage", "TD", "Savings"}:
@@ -72,7 +80,7 @@ def guide(key, detail, inventory, day):
     clues = _product_clues(detail.get("description")) if bonus else None
     if clues:
         result["context"] = clues
-    if bonus and (tiers := list(_tier_clues(detail, bonus))):
+    if bonus and (tiers := list(_tier_clues(key, detail, bonus, occurrences))):
         result["tiers"] = tiers
     library = SOURCES["libraries"].get(key.split("|", 1)[0], {})
     url = library.get("all") or library.get("Mortgage" if section == "Mortgage" else "deposit")
@@ -95,11 +103,12 @@ def guide(key, detail, inventory, day):
     return {"version": 1, **result} if result else None
 
 
-def reconcile_guides(day, products, inventories):
+def reconcile_guides(day, products, inventories, sections):
+    occurrences = savings_occurrences(sections)
     expected, backlog = {}, []
     references = review_rows = missing_rows = conflicts = tier_groups = 0
     for key, facts in inventories.items():
-        value = guide(key, products[key], facts, day) or {}
+        value = guide(key, products[key], facts, day, occurrences) or {}
         if value:
             expected[key] = value
         references += bool(value.get("providerReference"))
