@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from app_payload_bonus_measurements import measurements
-from app_payload_decision_facts import attach_decision_facts, disclosure_hints, _text
+from app_payload_decision_facts import attach_decision_facts, disclosure_counts, disclosure_hints, _text
 from app_payload_disclosure_guide import reconcile_guides
 
 
@@ -43,6 +43,8 @@ def test_replay_every_bonus_rate_and_preserve_scope():
                     assert entry["rateIndex"] == row["rateIndex"] and entry["rateFamily"] == "deposit"
                     assert not entry.get("tierSourcePointer")
     assert measured == 182
+    counts = disclosure_counts(inventory.values())["rowsByMeasurement"]
+    assert counts["singleCents"] == 7 and counts["interestNotDeposit"] == 3 and counts["bonusCapCents"] == 1
     summary, report = reconcile_guides("2026-12-16", products, inventory, sections)
     assert summary["productRules"] == 23
     assert summary["missingBonusRowsWithProductRule"] == 30
@@ -105,6 +107,7 @@ def test_balances_growth_ages_and_withdrawal_units_do_not_collapse():
 
 @pytest.mark.parametrize("phrase", [
     "Grow your savings by $5.123", "Grow your balance by $5 million", "Grow $5%", "Grow your balance by 5%",
+    "Open a single deposit account", "At least one eligible deposit account is required",
     "Make 5 transaction accounts", "No withdrawal fee", "No withdrawals fees", "without withdrawal penalties",
     "Withdrawals are allowed", "Deposit into your transaction account", "Increase your credit limit by $100",
     "Grow $5 rewards", "No account fees for the first 5 months.", "Excluding interest on loans.",
@@ -112,3 +115,29 @@ def test_balances_growth_ages_and_withdrawal_units_do_not_collapse():
 ])
 def test_no_numbers_from_unrelated_fields(phrase):
     assert fields(phrase) == []
+
+
+def test_age_qualifiers_survive_sentence_boundaries():
+    for end in ["", ".", ", and earn bonus interest."]:
+        assert fields("Grow your balance by $1 a month for customers under 21" + end) == [
+            ("growthUnder21Cents", 100)]
+        assert fields("Grow your balance by $5 a month for customers 21 or over" + end) == [
+            ("growthFrom21Cents", 500)]
+
+
+def test_minimum_single_deposit_is_not_a_balance_cap():
+    assert fields("Make at least one deposit of at least $1.00 and no withdrawals each month.") == [
+        ("deposit", 1), ("singleCents", 100), ("withdrawals", 0)]
+    assert fields("Bonus interest paid on portion of account balance up to $250,000.") == [
+        ("bonusCapCents", 25_000_000)]
+    assert fields("Interest paid on portion of account balance up to $250,000.") == []
+
+
+def test_interest_credit_deposit_exclusions_are_distinct_from_growth():
+    assert fields("Interest credits do not constitute a deposit.") == [("interestNotDeposit", 1)]
+    assert fields("Make at least one eligible deposit. Interest paid into the account doesn't count.") == [
+        ("deposit", 1), ("interestNotDeposit", 1)]
+    assert fields("Interest paid into the account doesn't count towards growth.") == []
+    assert fields("Make at least one deposit. Interest paid into the account doesn't count towards growth.") == [
+        ("deposit", 1)]
+    assert fields("Interest credits do not constitute a deposit fee.") == []

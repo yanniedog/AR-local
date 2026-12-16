@@ -39,6 +39,8 @@ The regression fixture `tests/fixtures/disclosures-20261216-r2.json.gz` retains 
 
 ## Monthly bonus evidence
 
+The `interestNotDeposit` flag requires wording that directly excludes interest credits from qualifying deposits. It says nothing about balance growth. A condition about holding a deposit account alone cannot establish a deposit event.
+
 `measurements` is optional on a rate or an exact tier. Each entry contains a kind, an integer value and the source ordinals. The literal `term` names the selected core row's wording. All other ordinals index the original condition entries. Money is in AUD cents. Counts, days and months retain their units. A boundary value of 1 includes that day and 0 excludes it. A flag is 1 only for a recognised statement. A missing entry cannot establish a zero, waiver, permission to transfer or account eligibility.
 
 The daily job records each disagreeing kind once per scope in `measurementDisagreements`. It preserves both observations. Inspect `unparsedScopes` for scoped rate or tier wording without a recognised measurement or deposit amount. Missing or ambiguous rate scope stays in `backlog`. This separates new wording, missing evidence and an actual contradiction. The builder makes no network or model calls.

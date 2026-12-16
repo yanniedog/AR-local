@@ -32,7 +32,7 @@ def withdrawal_limits(text):
 _AMOUNT = r"(?:aud\s*)?\$\s*(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d{1,2}))?(?![\w%]|[.,]\d|\s*(?:k|m|million)\b)"
 _BONUS_CAP = re.compile(
     r"\b(?:bonus interest is only (?:paid up to|applicable for deposit balance up to)|"
-    r"applies only on balances up to) " + _AMOUNT)
+    r"applies only on balances up to|bonus interest paid on portion of account balance up to) " + _AMOUNT)
 _SHARED = re.compile(r"\b(up to|exceeding) a combined balance of " + _AMOUNT)
 _GROWTH = (
     re.compile(r"\bgrow " + _AMOUNT + r" by last business day of month\b"),
@@ -57,7 +57,12 @@ _ANY_GROWTH = re.compile(
     r"grow your savings balance each calendar month|balance [^.]{1,80}higher than the account balance|grow your balance (?:by any amount|every month))\b")
 _NO_INTEREST = re.compile(
     r"\b(?:(?:excluding|not including any|this excludes|excl\.|in addition to|on top of any) interest\b|interest payments don['\u2019]t count\b)")
-_DEPOSIT = re.compile(r"\b(?:a single|at least one|at least 1) (?:eligible )?deposit\b")
+_DEPOSIT = re.compile(r"\b(?:a single|at least one|at least 1) (?:eligible )?deposit\b(?! accounts?\b)")
+_NOT_DEPOSIT = re.compile(
+    r"\b(?:interest credits do not constitute a deposit|"
+    r"make at least one (?:eligible )?deposit\. interest paid into the account doesn['\u2019]t count)(?:\.|$)")
+_UNDER_21 = re.compile(r" a month for customers under 21\b(?![.,]\d)")
+_FROM_21 = re.compile(r" a month for customers 21 or over\b")
 _DURATION = re.compile(
     r"\b(?:(?:bonus |interest )?rate (?:is the total rate payable |[0-9.]+% )?for (?:the )?|"
     r"bonus (?:interest |rate )?for (?:the )?|"
@@ -65,7 +70,7 @@ _DURATION = re.compile(
     r"you['\u2019]ll also get this for the (?=first four months after opening your first nab isaver account))"
     r"first ([1-9]\d?|one|two|three|four|five) months?\b")
 _WITHDRAW_AMOUNT = re.compile(r"\bwithdraw up to " + _AMOUNT + r" per month\b")
-_SINGLE = re.compile(r"\b(?:a single|at least one|at least 1) deposit (?:of |of a minimum of )?" + _AMOUNT)
+_SINGLE = re.compile(r"\b(?:a single|at least one|at least 1) deposit (?:of (?:at least |a minimum of )?)?" + _AMOUNT)
 _NONE = re.compile(r"\b(?:don['\u2019]t|do not) make (?:any |a )?withdrawals?\b(?! fees?\b)")
 _WITHDRAWALS = re.compile(r"\b([1-9]\d?) or (?:less|fewer) withdrawals? per month\b")
 # Deliberately narrow. A monthly external deposit can otherwise be confused
@@ -91,9 +96,8 @@ def measurements(sources):
             continue
         for pattern in _GROWTH:
             for match in pattern.finditer(text):
-                suffix = text[match.end():]
-                age = "growthUnder21Cents" if suffix.startswith(" a month for customers under 21 ") else (
-                    "growthFrom21Cents" if suffix.startswith(" a month for customers 21 or over ") else "growthCents")
+                age = "growthUnder21Cents" if _UNDER_21.match(text, match.end()) else (
+                    "growthFrom21Cents" if _FROM_21.match(text, match.end()) else "growthCents")
                 keep(age, _cents(match), ref)
         if (_ANY_GROWTH.search(text) or "is higher than at the first business day of the month" in text):
             keep("growth", 1, ref)
@@ -113,6 +117,8 @@ def measurements(sources):
                 keep("activity", _WORDS[n] if n in _WORDS else int(n), ref)
         if _DEPOSIT.search(text):
             keep("deposit", 1, ref)
+        if _NOT_DEPOSIT.search(text):
+            keep("interestNotDeposit", 1, ref)
         for match in _SINGLE.finditer(text):
             keep("singleCents", _cents(match), ref)
         if _SPEND.fullmatch(text):
