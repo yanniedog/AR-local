@@ -335,6 +335,7 @@ def test_build_history_assets_includes_behaviour(tmp_path):
     # Ledger starts on the 2026-05-05 RBA hike day; BankX raises its (matched) rate
     # 25 bps by 2026-05-13 -> a measurable hike pass-through of 8 days.
     _write_history_day(runs, "2026-05-05", [loan("BankX", "X|1", "0.0600")])
+    _write_history_day(runs, "2026-05-12", [loan("BankX", "X|1", "0.0600")])
     exports = _write_history_day(runs, "2026-05-13", [loan("BankX", "X|1", "0.0625")])
     _history, bank_history = _history_assets_from(exports, "2026-05-13")
 

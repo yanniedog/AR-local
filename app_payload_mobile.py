@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import bank_behaviour
 import rba_decisions
 from app_payload_contracts import ALL_PRODUCTS_COHORT
+from app_payload_tier_identity import comparable, product_reference, project_history_rate, reused_occurrences, tier_signature
 
 VALID_SECTIONS = ("Mortgage", "Savings", "TD")
 _WS = re.compile(r"\s+")
@@ -167,7 +168,7 @@ def _median(ordered: List[float]) -> float:
     return ordered[mid] if count % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 def _history_point(rows, section, normalized_rate_value):
-    keys = [str(row.get("product_key") or row.get("product_id") or "") for row in rows]
+    keys = [product_reference(row) for row in rows]
     percent_style = {
         key for key, row in zip(keys, rows) if key and float(row.get("rate") or 0) > 1
     }
@@ -188,9 +189,25 @@ def _history_point(rows, section, normalized_rate_value):
     }
 
 
+def _winning_tier(group, section, repeated):
+    """A product-level best can only move if the same unique offer won on both days."""
+    best = min if section == "Mortgage" else max
+    value, winner = best(group, key=lambda pair: pair[0])
+    selected = project_history_rate(winner, section)
+    if not comparable(selected, repeated) or sum(rate == value for rate, _ in group) != 1:
+        return None
+    signature = tier_signature(selected)
+    for _, row in group:
+        if row is not winner and tier_signature(project_history_rate(row, section)) == signature:
+            return None
+    return signature, value
+
+
 def _section_day(rows, section, normalized_rate_value):
-    """Per-provider normalized values + per-product best rate for one day's section rows."""
-    keys = [str(row.get("product_key") or row.get("product_id") or "") for row in rows]
+    """Keep all observed summaries, but compare only uniquely identifiable winners."""
+    repeated = reused_occurrences(rows)
+    products = {}
+    keys = [product_reference(row) for row in rows]
     percent_style = set()
     for key, row in zip(keys, rows):
         if key:
@@ -199,7 +216,6 @@ def _section_day(rows, section, normalized_rate_value):
                     percent_style.add(key)
             except (TypeError, ValueError):
                 pass
-    lower_is_best = section == "Mortgage"
     providers: Dict[str, Dict[str, Any]] = {}
     for key, row in zip(keys, rows):
         value = normalized_rate_value(row.get("rate"), section, key in percent_style)
@@ -209,9 +225,12 @@ def _section_day(rows, section, normalized_rate_value):
         bucket = providers.setdefault(provider, {"values": [], "best_by_product": {}})
         bucket["values"].append(value)
         if key:
-            best = bucket["best_by_product"].get(key)
-            if best is None or (value < best if lower_is_best else value > best):
-                bucket["best_by_product"][key] = value
+            products.setdefault((provider, key), []).append((value, row))
+    for (provider, _), group in products.items():
+        winner = _winning_tier(group, section, repeated)
+        if winner is not None:
+            signature, value = winner
+            providers[provider]["best_by_product"][signature] = value
     return providers
 
 
@@ -288,6 +307,8 @@ def build_history_assets(
     for index, (date, rates) in enumerate(default_observations() if observations is None else observations):
         if index >= len(dates) or date != dates[index]:
             raise ValueError("History observations differ from the declared dates")
+        if index and (_date.fromisoformat(date) - _date.fromisoformat(dates[index - 1])).days != 1:
+            prev_best = {section: {} for section in VALID_SECTIONS}
         stats_for_day: Dict[str, Dict[str, Tuple[float, float, int]]] = {}
         if rates:
             for section in VALID_SECTIONS:
@@ -301,6 +322,7 @@ def build_history_assets(
                     points_by_section[section].append({"date": date, **point})
                 providers = _section_day(rows, section, normalized_rate_value)
                 if not providers:
+                    prev_best[section] = {}
                     continue
                 lower_is_best = section == "Mortgage"
                 section_stats: Dict[str, Tuple[float, float, int]] = {}
