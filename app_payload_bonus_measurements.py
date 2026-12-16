@@ -210,13 +210,119 @@ def _deadlines(text):
         yield "lastBusinessDay", 0
 
 
+_STANDARD_ABOVE = re.compile(
+    r"bonus interest is paid on balances up to " + _AMOUNT +
+    r" with balances in excess of " + _AMOUNT + r" receiving the standard rate\.?")
+_SPEND_SAVE = re.compile(r"on up to " + _AMOUNT + r" spend&save variable bonus rate\.?")
+_INTRO = re.compile(
+    r"introductory bonus margin is only available for a period of ([1-9]\d?) months? "
+    r"to customers who have not held a nab isaver in the last ([1-9]\d?) months? "
+    r"\(on balances up to \$([1-9]\d{0,2}) million\)\.?")
+_FALLBACK = re.compile(
+    r"bonus (?:rate|interest) applies if bonus criteria is met\. otherwise only base rate"
+    r"(?: \((\d{1,2})(?:\.(\d{1,3}))?%\))? will apply\.?")
+_CUSTOMER_AGE = re.compile(
+    r"for customers ([1-9]\d?) years old or (older|younger),? subject to eligibility criteria being met\.?")
+
+# Whole statements only. Never let a heading, billing frequency, numerical
+# rate or month code establish a qualifying deposit or a reward period.
+_STATEMENTS = {
+    "interest is calculated daily and paid monthly on your balance at a tiered interest rate":
+        ("dailyMonthly", "tiered"),
+    "interest rate is variable, calculated daily on whole of balance and credited monthly":
+        ("dailyMonthly", "wholeBalance"),
+    "calculated daily and paid monthly": ("dailyMonthly",),
+    "interest is calculated daily on the closing balance and credited on the last day of each month":
+        ("dailyClosing", "paidLastDay"),
+    "interest is calculated daily on your account balance up to the second last business day of the month. "
+    "interest is paid into the account on the last business day of the month":
+        ("calculatedToPenultimate", "paidLastBusinessDay"),
+    "rate available to existing customers": ("existingCustomers",),
+    "rate available to new customers": ("newCustomers",),
+    "rate available for new accounts": ("newAccounts",),
+    "to be eligible for bonus interest, the account balance must be zero or in credit": ("nonNegative",),
+    "monthly deposit and no-withdrawal bonus": ("deposit", "withdrawals"),
+    "bonus rate payable for a calendar month when the eligibility criteria below are met, "
+    "in addition to the base rate": ("additionalToBase",),
+    "linked mystate bank glide account or basic account": ("glideOrBasic",),
+    "bonus interest paid in any month the account balance grows (not including interest credits)":
+        ("growth", "interestExcluded"),
+}
+
+
+def _qualifiers(text):
+    for kind in _STATEMENTS.get(text.removesuffix("."), ()):
+        yield kind, 0 if kind == "withdrawals" else 1
+    if match := re.fullmatch(r"applicable on balances up to " + _AMOUNT + r"\.?", text):
+        yield "applicableUpToCents", _cents(match)
+    if match := re.fullmatch(r"applicable on the portion of the balance over " + _AMOUNT + r"\.?", text):
+        yield "portionAboveCents", _cents(match)
+    if match := re.fullmatch(r"bonus promotional ([1-9]\d?) month rate on new accounts up to " + _AMOUNT + r"\.?", text):
+        yield "introMonths", int(match[1])
+        yield "newAccounts", 1
+        yield "bonusCapCents", _cents(match, 2)
+    if match := re.fullmatch(r"(\d{1,2})\.(\d{1,3})% interest is applied to the entirety of the balance "
+                             r"regardless of whether or not the bonus criteria is met\.", text):
+        yield "unconditionalMilliPercent", int(match[1]) * 1000 + int(match[2].ljust(3, "0"))
+        yield "wholeBalance", 1
+    if text == ("for reward saver kick start accounts opened prior to 1 september 2021, the fixed bonus "
+                "interest rate continues to apply. can be converted to the kick start bonus interest rate on request. "
+                "the fixed bonus interest rate is payable on balances from $0-$4999 at 1.00% p.a. "
+                "bonus interest criteria applies."):
+        yield "openedBefore", 20210901
+        yield "bonusCapCents", 499900
+        yield "fixedBonusMilliPercent", 1000
+    if match := _STANDARD_ABOVE.fullmatch(text):
+        if _cents(match) == _cents(match, 3):
+            yield "bonusCapCents", _cents(match)
+            yield "standardAbove", 1
+    if match := _SPEND_SAVE.fullmatch(text):
+        yield "bonusCapCents", _cents(match)
+    if match := _INTRO.fullmatch(text):
+        yield "introMonths", int(match[1])
+        yield "priorHoldingMonths", int(match[2])
+        yield "bonusCapCents", int(match[3]) * 100_000_000
+    if match := _FALLBACK.fullmatch(text):
+        if match[1] is None:
+            yield "baseOtherwise", 1
+        else:
+            yield "baseMilliPercent", int(match[1]) * 1000 + int((match[2] or "").ljust(3, "0"))
+    if match := _CUSTOMER_AGE.fullmatch(text):
+        yield "minAge" if match[2] == "older" else "maxAge", int(match[1])
+    if (text.startswith("to earn bonus interest rates, grow your account by at least ") and
+            text.endswith("and keep your balance above $0.")):
+        yield "positiveBalance", 1
+    if (text.startswith("bonus interest earned for each month ") and
+            re.search(r"\band the account has a credit balance at all times during (?:the|that) month\.?$", text)):
+        yield "creditThroughout", 1
+    if text.endswith("if an account is closed, no bonus interest will be payable for the month of closure."):
+        yield "closureForfeit", 1
+    if "if these conditions are met: no withdrawals or transfers are made in the month, account not closed during the month and " in text:
+        yield "closureForfeit", 1
+        yield "noTransfers", 1
+    if re.search(r"if bonus interest criteria are not met for the calendar month, both the standard variable "
+                 r"bonus interest and (?:introductory )?fixed bonus interest rate are forfeited\.?$", text):
+        yield "loseBoth", 1
+    if text.startswith("bonus interest is paid on each portion of your balance within each strata (tier)."):
+        yield "tierPortions", 1
+    if re.fullmatch(r"customer must grow their total save account balances by at least " + _AMOUNT +
+                    r" each month, excluding interest credits\. does not include accounts that are linked "
+                    r"as offsets at the end of the month\.", text):
+        yield "combinedGrowth", 1
+        yield "excludeOffsets", 1
+    if text.startswith("open an account online and earning an extra online bonus rate for the first ") and (
+            ". new maxi saver customers only." in text):
+        yield "onlineOpening", 1
+        yield "newToProduct", 1
+
+
 def measurements(sources):
     """Sources contain the core term or the original deposit condition index."""
     values = defaultdict(dict)
     for ref, text in sources:
         if not text:
             continue
-        for extract in (_growth, _transactions, _account_terms, _deadlines):
+        for extract in (_growth, _transactions, _account_terms, _deadlines, _qualifiers):
             for kind, value in extract(text):
                 refs = values[kind].setdefault(value, [])
                 if ref not in refs:

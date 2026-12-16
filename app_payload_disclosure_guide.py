@@ -126,6 +126,8 @@ def reconcile_guides(day, products, inventories, sections):
     occurrences = savings_occurrences(sections)
     expected, backlog = {}, []
     disagreements, unparsed = [], []
+    residuals = Counter()
+    parent_rates = 0
     references = review_rows = missing_rows = conflicts = tier_groups = 0
     for key, facts in inventories.items():
         value = guide(key, products[key], facts, day, occurrences) or {}
@@ -137,14 +139,20 @@ def reconcile_guides(day, products, inventories, sections):
         gaps = [k for k, state in facts["coverage"].items() if state == "missing"]
         unresolved = [b["rateIndex"] for b in facts["bonus"] if b["state"] != "review"]
         for group in [*facts["bonus"], *value.get("tiers", [])]:
-            kinds = Counter(m["kind"] for m in group.get("measurements", []))
+            layer = group.get("rateOnly", group)
+            kinds = Counter(m["kind"] for m in layer.get("measurements", []))
             scope = {"product": key, "rateIndex": group["rateIndex"]}
+            if "rateOnly" in group:
+                scope["rateOnly"] = True
+                parent_rates += 1
             if "tierSourcePointer" in group:
                 scope["tierSourcePointer"] = group["tierSourcePointer"]
             if different := sorted(k for k, n in kinds.items() if n > 1):
                 disagreements.append({**scope, "kinds": different})
-            if unknown := group.get("unparsedSources"):
-                unparsed.append({**scope, "sources": unknown})
+            if unknown := layer.get("unparsedSources"):
+                reasons = layer.get("unparsedReasons", ["review"] * len(unknown))
+                residuals.update(reasons)
+                unparsed.append({**scope, "sources": unknown, "reasons": reasons})
         missing = sum(b["state"] == "missing" for b in facts["bonus"])
         missing_rows += missing
         covered = bool(value.get("productRule") and not value.get("conflict"))
@@ -166,6 +174,7 @@ def reconcile_guides(day, products, inventories, sections):
              "missingBonusRowsWithoutProductRule": missing_rows - review_rows,
              "publishedGuides": published, "guideConflicts": conflicts, "guideDrift": len(drift),
              "tierEvidenceGroups": tier_groups,
+             "unresolvedParentRates": parent_rates, "unparsedSourceReasons": dict(sorted(residuals.items())),
              "measurementDisagreements": len(disagreements), "unparsedScopes": len(unparsed),
              "reviewCurrent": current(day)}
     gaps = Counter(row["product"].partition("|")[0] for row in backlog)

@@ -42,18 +42,32 @@ def test_replay_every_bonus_rate_and_preserve_scope():
                     entry = products[key]["rateConditions"]["entries"][ref]
                     assert entry["rateIndex"] == row["rateIndex"] and entry["rateFamily"] == "deposit"
                     assert not entry.get("tierSourcePointer")
-    assert measured == 182
+    assert measured == 188
+    parents = [b for _, b in observations if "rateOnly" in b]
+    assert len(parents) == 22
+    for b in parents:
+        assert b["state"] == "unscoped" and not b["measurements"] and b["rateOnly"]["measurements"]
+        for m in b["rateOnly"]["measurements"]:
+            assert set(m["sources"]) <= set(b["sources"])
+    assert sum(any(m["kind"] == "loseBoth" for m in b["rateOnly"]["measurements"]) for b in parents) == 2
     coverage = disclosure_counts(inventory.values())
     counts = coverage["rowsByMeasurement"]
-    assert counts["singleCents"] == 7 and counts["interestNotDeposit"] == 21 and counts["bonusCapCents"] == 1
+    assert counts["singleCents"] == 7 and counts["interestNotDeposit"] == 21 and counts["bonusCapCents"] == 7
+    assert counts["closureForfeit"] == 9 and counts["noTransfers"] == 1
+    assert counts["positiveBalance"] == 18 and counts["creditThroughout"] == 23
+    assert counts["excludeOffsets"] == counts["combinedGrowth"] == 4
     assert counts["interestExcluded"] == 42
     summary, report = reconcile_guides("2026-12-16", products, inventory, sections)
     assert summary["productRules"] == 23
     assert summary["missingBonusRowsWithProductRule"] == 30
     assert summary["tierEvidenceGroups"] == 22
     assert summary["measurementDisagreements"] == 1
-    assert summary["unparsedScopes"] == coverage["unparsedReviewRows"] == 105
-    assert sum(len(scope["sources"]) for scope in report["unparsedScopes"]) == 127
+    assert summary["unparsedScopes"] == coverage["unparsedReviewRows"] == 78
+    assert summary["unparsedSourceReasons"] == {
+        "label": 39, "periodCode": 29, "unspecified": 6, "website": 1, "durationWithoutSubject": 3,
+    }
+    assert sum(len(scope["sources"]) for scope in report["unparsedScopes"]) == 78
+    assert summary["unresolvedParentRates"] == 22
     assert_partial_sources(report, inventory, products)
     conflict, = report["measurementDisagreements"]
     assert conflict["product"].endswith("|NAB Reward Saver")
@@ -78,12 +92,50 @@ def assert_partial_sources(report, inventory, products):
         assert set(scope["sources"]) < set(row["sources"])
         assert not any(set(scope["sources"]) & set(m["sources"]) for m in row["measurements"])
         gaps[key, index] = scope["sources"]
-    # A recognised target and activity must not hide other source wording.
+    # The cap and account availability each keep independent source references.
     boss, = [k for k in products if k.endswith("|Boss Saver")]
-    assert gaps[boss, 1] == [0, 3, 4, 5]
+    assert (boss, 1) not in gaps
+    row, = inventory[boss]["bonus"]
+    by_kind = {m["kind"]: m for m in row["measurements"]}
+    assert by_kind["bonusCapCents"]["value"] == 10_000_000
+    assert 5 in by_kind["bonusCapCents"]["sources"]
+    assert by_kind["existingCustomers"]["sources"] == [0]
     assert products[boss]["rateConditions"]["entries"][0]["text"] == "Rate available to existing customers."
     mystate, = [k for k in products if k.startswith("MyState Bank|") and k.endswith("|Bonus Saver")]
-    assert gaps[mystate, 2] == ["term"]
+    assert (mystate, 2) not in gaps
+    assert gaps[mystate, 1] == [0]
+    assert inventory[mystate]["bonus"][0]["unparsedReasons"] == ["website"]
+    assert any(m == {"kind": "glideOrBasic", "value": 1, "sources": ["term"]}
+               for m in inventory[mystate]["bonus"][1]["measurements"])
+
+
+def test_monthly_credit_target_is_distinct_from_balance_and_rate():
+    text = "Minimum $200 in deposits (credits) to the account during the calendar month."
+    assert disclosure_hints([_text(text)])[0] == [20000]
+    for wrong in ("Deposit fee", "No minimum", "Balance of"):
+        assert disclosure_hints([_text(text.replace("Minimum", wrong))])[0] == []
+    assert fields("Bonus rate applies if Bonus Criteria is met. Otherwise only base rate (0.05%) will apply") == [
+        ("baseMilliPercent", 50)]
+    assert fields("Bonus rate applies if Bonus Criteria is met. Otherwise only base rate (0.0555%) will apply") == []
+    assert not fields("Bonus interest is paid on balances up to $500 with balances in excess of $700 "
+                      "receiving the standard rate.")
+
+
+def test_opening_restriction_does_not_replace_the_reward_period():
+    wording = ("Introductory bonus margin is only available for a period of 4 months to customers who "
+               "have not held a NAB iSaver in the last 12 months (on balances up to $20 million).")
+    assert fields(wording) == [
+        ("bonusCapCents", 2_000_000_000), ("introMonths", 4), ("priorHoldingMonths", 12)]
+    assert not fields(wording.replace("$20 million", "$20 thousand"))
+    assert not fields(wording.replace("have not", "have"))
+
+
+def test_unknown_phrase_stays_in_review_and_duplicated_rate_indices_have_no_parent_facts():
+    from app_payload_decision_facts import _bonus, scoped_measurements
+    observed = scoped_measurements([("term", "bonus"), (2, "p1m"), (4, "a new bank qualifier")])
+    assert observed == {"measurements": [], "unparsedSources": ["term", 2, 4],
+                        "unparsedReasons": ["label", "periodCode", "review"]}
+    assert "rateOnly" not in _bonus({"rate_index": 1, "term": "calculated daily and paid monthly."}, {}, True)
 
 
 def test_repeated_evidence_and_opposite_cutoffs_remain_auditable():

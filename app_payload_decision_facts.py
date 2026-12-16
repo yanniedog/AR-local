@@ -18,6 +18,8 @@ from app_payload_bonus_measurements import measurements, waived
 # interest percentage elsewhere in the clause must not become a deposit.
 _MONEY = r"(?:aud\s*)?\$\s*(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d{1,2}))?(?![\w%]|[.,]\d|\s*(?:k|m|million)\b)"
 _DEPOSIT = [
+    # A credit target is neither a single transfer nor a balance threshold.
+    re.compile(r"^minimum " + _MONEY + r" in deposits \(credits\) to the account during the calendar month\.?$"),
     # "miniumum" is published verbatim in MOMENTUM SAVER. Match the
     # observed phrase only, without fuzzy matching unrelated money values.
     re.compile(r"\bdeposit(?:s|ed|ing)?\s+(?:(?:of|at least|totalling|a (?:minimum|miniumum) of|minimum)\s+){0,3}" + _MONEY),
@@ -133,12 +135,35 @@ def disclosure_hints(texts):
     return amounts, signals
 
 
+def _residual_reason(text):
+    # These references are still unmeasured. A short term or label by
+    # itself is not a missing condition. New wording must stay visible.
+    if re.fullmatch(r"p[1-9]\d{0,2}[dmy]", text):
+        return "periodCode"
+    if text in {"bonus variable rate", "bonus", "bonus interest", "everyday bonus rate",
+                "bonus tiers", "bonus rate", "dnister benefit contribution"}:
+        return "label"
+    if text in {"0.00", "in addition to interest paid by us.",
+                "bonus interest - conditions must be met for bonus interest to be paid."}:
+        return "unspecified"
+    if text == "eligible deposit and visa transactions are described on our web site.":
+        return "website"
+    if re.fullmatch(r"longer than [1-9]\d{0,2} days", text):
+        return "durationWithoutSubject"
+    return "review"
+
+
 def scoped_measurements(sources):
     """An amount or measurement on one source cannot fill a sibling source."""
     clues = measurements(sources)
     known = {ref for clue in clues for ref in clue["sources"]}
-    unknown = [ref for ref, text in sources if text and ref not in known and not _deposit_amounts(text)]
-    return {"measurements": clues, **({"unparsedSources": unknown} if unknown else {})}
+    remaining = [(ref, _residual_reason(text)) for ref, text in sources if text and ref not in known
+                 and not _deposit_amounts(text)]
+    result = {"measurements": clues}
+    if remaining:
+        result["unparsedSources"] = [ref for ref, _ in remaining]
+        result["unparsedReasons"] = [reason for _, reason in remaining]
+    return result
 
 
 def _bonus(row, detail, duplicate):
@@ -155,6 +180,10 @@ def _bonus(row, detail, duplicate):
     texts = {s for _, s in sources if s}
     amounts, signals = disclosure_hints(texts)
     observations = scoped_measurements(sources) if not unresolved else {"measurements": []}
+    # A tier makes effective eligibility uncertain. Preserve the parent
+    # rate separately for comparison. No inference across duplicate indices.
+    if scoped and unresolved and texts:
+        observations["rateOnly"] = scoped_measurements(sources)
     amounts = sorted(set(amounts) | {m["value"] for m in observations["measurements"]
                                     if m["kind"] == "spendMeCents"})
     state = ("unscoped" if unresolved else "conflict" if len(amounts) > 1 else
