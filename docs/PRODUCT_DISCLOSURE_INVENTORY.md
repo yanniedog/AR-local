@@ -20,3 +20,13 @@ Older editions without inventories are reconstructed for inspection. If any prod
 Where provider observations are absent, `summary.providers` and `unresolvedProviders` are null. The audit keeps the original failure groups in `providerFailures`. Multiple groups can refer to a single provider.
 
 Resolve gaps at source, then rebuild a new immutable revision. A green inventory run establishes accounting only. It cannot supply terms a bank has withheld or turn a linked PDF into a verified rule.
+
+## Product rules, tier notes and document gaps
+
+The optional `decisionGuide` keeps four distinct scopes. A dated account rule requires an exact product key, standardised identity and matching CDR overview. Amounts use AUD cents. A tier note retains its original pointer and clause positions. A description can supply review clues only. A provider directory can help locate a missing item but cannot stand in for that product's terms, fee or pricing. None changes a published rate, certifies eligibility or authorises money movement.
+
+`disclosure_sources.json` contains the dated review and first-party URLs. The build uses the edition date. Outside the review interval it omits dated rules and references. Context and tier notes remain. The app pins the same file under `mobile/src/data/disclosureSources.json`. Update the two copies together after a source review. The reconciliation stage regenerates all four scopes from the protected export.
+
+The daily audit writes the edition inventory first, then checks public bank sources and atomically adds `bankReferences` to that same artifact. Run the bank checks alone with `python disclosure_source_watch.py --output bank-reference-checks.json` or use `--edition-only` on the audit for an edition-only investigation. Only reviewed HTTPS targets are requested. Redirects, challenges and timeouts are unresolved. A changed PDF, missing clause marker or changed First Option schedule link requires review. Matching markers only establish their presence. They cannot detect every change elsewhere in a document. The job retains hashes and statuses without republishing bank pages. It runs independently of capture and publication.
+
+Inspect the audit backlog by provider, then by product. Missing rate wording stays missing even where a product rule is available. `missingBonusRowsWithoutProductRule` counts rows without either source. A rule conflict, ambiguous scope or absent evidence must never enable a transfer. The first pass against 16 December 2026 revision 2 paired all 30 missing bonus rows with dated product references, retained 22 tier groups and located 238 bank directory references. These are replay counts for one edition.

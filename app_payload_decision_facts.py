@@ -120,6 +120,13 @@ def _coverage(detail):
     return coverage
 
 
+def disclosure_hints(texts):
+    amounts = sorted({int(m[1].replace(",", "")) * 100 + int((m[2] or "").ljust(2, "0"))
+                      for text in texts for pattern in _DEPOSIT for m in pattern.finditer(text)})
+    signals = [key for key, pattern in _SIGNALS.items() if any(re.search(pattern, t) for t in texts)]
+    return amounts, signals
+
+
 def _bonus(row, detail, duplicate):
     # Even an apparently identical tier must not borrow a sibling's clause.
     index = row.get("rate_index")
@@ -131,9 +138,7 @@ def _bonus(row, detail, duplicate):
     sources = [("term", _text(row.get("term")))]
     sources.extend((n, _text(e.get("text"))) for n, e in related if not e.get("tierSourcePointer"))
     texts = {s for _, s in sources if s}
-    amounts = sorted({int(m[1].replace(",", "")) * 100 + int((m[2] or "").ljust(2, "0"))
-                      for text in texts for pattern in _DEPOSIT for m in pattern.finditer(text)})
-    signals = [key for key, pattern in _SIGNALS.items() if any(re.search(pattern, t) for t in texts)]
+    amounts, signals = disclosure_hints(texts)
     state = ("unscoped" if unresolved else "conflict" if len(amounts) > 1 else
              "missing" if not texts else "review")
     return {"rateIndex": index if type(index) is int else None, "state": state,
@@ -162,9 +167,15 @@ def decision_inventory(products, sections):
         yield key, {"version": 1, "coverage": coverage, "feeRefs": _fee_index(detail, families[key]), "bonus": bonus}
 
 
-def attach_decision_facts(products, sections):
+def attach_decision_facts(products, sections, day=None):
+    from app_payload_disclosure_guide import guide
+
     for key, inventory in decision_inventory(products, sections):
         products[key]["decisionFacts"] = inventory
+        products[key].pop("decisionGuide", None)
+        if evidence := guide(key, products[key], inventory, day):
+            inventory["guideVersion"] = 1
+            products[key]["decisionGuide"] = evidence
 
 
 def disclosure_counts(inventories):

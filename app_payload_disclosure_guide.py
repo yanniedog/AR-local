@@ -1,0 +1,131 @@
+"""Additive, dated provider evidence. Never edit source facts or rate scopes."""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from datetime import date
+from pathlib import Path
+
+SOURCES = json.loads(Path(__file__).with_name('disclosure_sources.json').read_bytes())
+
+
+def current(day):
+    try:
+        return (date.fromisoformat(SOURCES["reviewed"]) <= date.fromisoformat(day)
+                <= date.fromisoformat(SOURCES["reviewBy"]))
+    except (TypeError, ValueError):
+        return False
+
+
+def _identity(key, detail):
+    standard = detail.get("standardized") or {}
+    identity = standard.get("identity") or {}
+    parts = key.split("|", 3)
+    if (len(parts) != 4 or not all(parts) or standard.get("schemaVersion") != 2
+            or standard.get("productKey") != key or identity.get("isTailored") is not False
+            or parts[1:] != [identity.get(f) for f in ("productId", "productCategory", "name")]):
+        return None
+    return identity.get("dataset")
+
+
+def _product_clues(description):
+    # Never promote a marketing fragment (some providers cut off in the
+    # middle of a clause) to a tier requirement. Preserve its original path.
+    from app_payload_decision_facts import _text, disclosure_hints
+    text = _text(description)
+    if not re.search(r'\b(?:bonus|reward|interest|deposit\w*)\b', text):
+        return None
+    amounts, signals = disclosure_hints({text})
+    if amounts or signals:
+        return {"source": "description", "signals": signals, "depositCents": amounts}
+    return None
+
+
+def _tier_clues(detail, bonus):
+    """Keep every tier and source ordinal separate from the rate-level hints."""
+    from app_payload_decision_facts import _text, disclosure_hints
+    counts = Counter(b["rateIndex"] for b in bonus)
+    groups = {}
+    for n, entry in enumerate((detail.get("rateConditions") or {}).get("entries", [])):
+        rate, pointer = entry.get("rateIndex"), entry.get("tierSourcePointer")
+        if (entry.get("rateFamily") != "deposit" or type(rate) is not int or counts[rate] != 1
+                or not isinstance(pointer, str) or not _text(entry.get("text"))
+                or not re.fullmatch(r"/data/depositRates/(?:0|[1-9]\d*)/tiers/(?:0|[1-9]\d*)", pointer)
+                or entry.get("rateSourcePointer") != pointer.partition("/tiers/")[0]
+                or not str(entry.get("sourcePointer")).startswith(pointer + "/")):
+            continue
+        groups.setdefault((rate, pointer), {})[n] = _text(entry["text"])
+    for (rate, pointer), texts in groups.items():
+        amounts, signals = disclosure_hints(set(texts.values()))
+        yield {"rateIndex": rate, "tierSourcePointer": pointer, "sources": list(texts),
+               "depositCents": amounts, "signals": signals}
+
+
+def guide(key, detail, inventory, day):
+    """Product-wide facts with independent links and dates. No tier inference."""
+    section = _identity(key, detail)
+    if section not in {"Mortgage", "TD", "Savings"}:
+        return None
+    result = {}
+    bonus = inventory["bonus"] if section == "Savings" else []
+    clues = _product_clues(detail.get("description")) if bonus else None
+    if clues:
+        result["context"] = clues
+    if bonus and (tiers := list(_tier_clues(detail, bonus))):
+        result["tiers"] = tiers
+    library = SOURCES["libraries"].get(key.split("|", 1)[0], {})
+    url = library.get("all") or library.get("Mortgage" if section == "Mortgage" else "deposit")
+    gaps = [k for k in ("terms", "pricing", "fees") if inventory["coverage"][k] == "missing"]
+    rule = SOURCES["rules"].get(key) if bonus else None
+    if current(day):
+        if url and gaps:
+            result["providerReference"] = url
+        if rule and (detail.get("links") or {}).get("overview") == rule["overview"]:
+            result["productRule"] = rule.copy()
+            amounts = {n for b in bonus for n in b["depositCents"]}
+            if clues:
+                amounts.update(clues["depositCents"])
+            if "deposit" in rule:
+                amounts.add(rule["deposit"])
+            if len(amounts) > 1 or any(b["state"] == "conflict" for b in bonus):
+                result["conflict"] = True
+        if "providerReference" in result or "productRule" in result:
+            result.update(reviewed=SOURCES["reviewed"], reviewBy=SOURCES["reviewBy"])
+    return {"version": 1, **result} if result else None
+
+
+def reconcile_guides(day, products, inventories):
+    expected, backlog = {}, []
+    references = review_rows = missing_rows = conflicts = tier_groups = 0
+    for key, facts in inventories.items():
+        value = guide(key, products[key], facts, day) or {}
+        if value:
+            expected[key] = value
+        references += bool(value.get("providerReference"))
+        conflicts += bool(value.get("conflict"))
+        tier_groups += len(value.get("tiers", []))
+        gaps = [k for k, state in facts["coverage"].items() if state == "missing"]
+        unresolved = [b["rateIndex"] for b in facts["bonus"] if b["state"] != "review"]
+        missing = sum(b["state"] == "missing" for b in facts["bonus"])
+        missing_rows += missing
+        covered = bool(value.get("productRule") and not value.get("conflict"))
+        review_rows += missing if covered else 0
+        if gaps or unresolved or value.get("conflict"):
+            backlog.append({"product": key, "missing": gaps, "unresolvedBonusRows": unresolved,
+                            "providerReference": bool(value.get("providerReference")),
+                            "productRule": covered, "conflict": bool(value.get("conflict"))})
+    published = sum("decisionGuide" in p for p in products.values())
+    has_guides = published or any("guideVersion" in (p.get("decisionFacts") or {}) for p in products.values())
+    drift = [k for k, p in products.items() if ("decisionGuide" in p) != (k in expected)
+             or json.dumps(p.get("decisionGuide"), sort_keys=True) != json.dumps(expected.get(k), sort_keys=True)
+             ] if has_guides else []
+    stats = {"providerReferences": references, "productRules": sum("productRule" in v for v in expected.values()),
+             "missingBonusRowsWithProductRule": review_rows,
+             "missingBonusRowsWithoutProductRule": missing_rows - review_rows,
+             "publishedGuides": published, "guideConflicts": conflicts, "guideDrift": len(drift),
+             "tierEvidenceGroups": tier_groups,
+             "reviewCurrent": current(day)}
+    gaps = Counter(row["product"].partition("|")[0] for row in backlog)
+    return stats, {"guides": expected, "guideDrift": drift, "backlog": backlog,
+                   "productsWithGapsByProvider": dict(gaps.most_common())}

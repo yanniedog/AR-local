@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from app_payload_decision_facts import decision_inventory, disclosure_counts
+from app_payload_disclosure_guide import reconcile_guides
 from cdr_atomic import atomic_write_json
 
 MIB = 1024 * 1024
@@ -86,19 +87,23 @@ def audit(core, details):
     # Legacy editions omit this extension entirely. Once present, every
     # product must carry its own inventory, including those with no rates.
     published = sum("decisionFacts" in p for p in products.values())
+    guide_stats, guides = reconcile_guides(core["run_date"], products, facts)
+    if guide_stats["publishedGuides"] or guide_stats["guideDrift"]:
+        for key in guides["guides"]:
+            facts[key]["guideVersion"] = 1
     drift = [k for k, v in products.items() if v.get("decisionFacts") != facts[k]] if published else []
     coverage = core.get("coverage") or {}
     providers = coverage.get("provider_observations")
     # Older editions only provide failure groups. A single provider can
     # appear in several groups, so they cannot stand in for provider counts.
     failures = coverage.get("provider_failures") or coverage.get("failures") or []
-    summary = {"date": core["run_date"], **disclosure_counts(facts.values()),
+    summary = {"date": core["run_date"], **disclosure_counts(facts.values()), **guide_stats,
                "providers": Counter(p["state"] for p in providers) if providers else None,
                "providerFailureGroups": len(failures),
                "missingDetailRows": sum(missing.values()) + len(unkeyed),
                "publishedInventories": published,
                "inconsistentInventories": len(drift)}
-    return {"summary": summary, "providerFailures": failures,
+    return {"summary": summary, **guides, "providerFailures": failures,
             "unresolvedProviders": [p for p in providers if p["state"] != "complete"] if providers else None,
             "missingDetails": missing, "unkeyedRows": unkeyed, "inconsistent": drift, "inventory": facts}
 
@@ -106,16 +111,24 @@ def audit(core, details):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--edition-only", action="store_true", help="Skip public bank reference checks")
     args = parser.parse_args()
     digest, core, details = selected_edition()
     report = audit(core, details)
     report["manifestSha256"] = digest
     atomic_write_json(args.output, report)
     print(json.dumps(report["summary"], indent=2))
+    if not args.edition_only:
+        from disclosure_source_watch import check_report, reference_report
+        report["bankReferences"] = reference_report()
+        atomic_write_json(args.output, report)
+        check_report(report["bankReferences"])
     if core["run_date"] != datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat():
         raise SystemExit("No current Hobart edition. Audit retained for selected date.")
-    if report["summary"]["missingDetailRows"] or report["inconsistent"]:
+    if report["summary"]["missingDetailRows"] or report["inconsistent"] or report["guideDrift"]:
         raise SystemExit("Incomplete or inconsistent row mapping. Inspect the inventory.")
+    if not report["summary"]["reviewCurrent"] or report["summary"]["guideConflicts"]:
+        print("::warning::Expired or conflicting bank evidence. Review the affected products.")
     if report["unresolvedProviders"] != [] or report["providerFailures"] or report["summary"]["missingFields"]:
         print("::warning::Unresolved disclosures or providers. Inventory is not full financial coverage.")
 

@@ -425,7 +425,7 @@ def _compute_payload(
 
     details_products = build_details(products)
     apply_detail_standardization(products, details_products, sections)
-    attach_decision_facts(details_products, sections)
+    attach_decision_facts(details_products, sections, run_date)
     if not archive_snapshot:
         from app_payload_decision_facts import disclosure_counts
         inventory = disclosure_counts(p["decisionFacts"] for p in details_products.values())
