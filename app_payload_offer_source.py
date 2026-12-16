@@ -22,11 +22,15 @@ def retained_bytes(exports: Path | None, product: dict) -> bytes | bytearray | N
     from cdr_quality_sources import contained, read_source_bytes
 
     parts = str(product["source_file"]).replace("\\", "/").split("/")
-    if (len(parts) < 6 or parts[-6] != "banks" or parts[-1] != "product-detail.json"
-            or parts[-4] != product.get("provider")
-            or any(part in ("", ".", "..") or ":" in part or "\x00" in part for part in parts[-6:])):
+    # Both retained layouts are in use. A provider can have a single
+    # product directory or a product name followed by its identity.
+    candidates = [parts[-n:] for n in (5, 6) if len(parts) >= n and parts[-n] == "banks"
+                  and parts[1-n] in {"Mortgage", "Savings", "TD"}
+                  and parts[2-n] == product.get("provider")]
+    if (len(candidates) != 1 or parts[-1] != "product-detail.json"
+            or any(part in ("", ".", "..") or ":" in part or "\x00" in part for part in candidates[0])):
         raise ValueError("invalid retained offer source path")
-    path = contained(exports.parent, "/".join(parts[-6:]))
+    path = contained(exports.parent, "/".join(candidates[0]))
     try:
         info = path.lstat()
     except FileNotFoundError:

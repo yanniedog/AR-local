@@ -29,11 +29,15 @@ from app_payload_provider_avatar import provider_avatar
 CORE_UTILIZATION_TARGET = 0.80
 
 
-def gzip_core(obj: Any, *, max_decoded: int | None = None, offer_details: bool = False) -> bytes:
+def gzip_core(obj: Any, *, max_decoded: int | None = None) -> bytes:
     raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if max_decoded is not None and len(raw) > max_decoded:
         raise ValueError(f"Decoded mobile payload bytes {len(raw)} exceed {max_decoded}")
-    if offer_details:
+    # Use the same encoder for early and late detail packaging. Legacy
+    # documents and search indexes can have list-shaped products.
+    products = obj.get("products") if isinstance(obj, Mapping) else None
+    if isinstance(products, Mapping) and any(
+            isinstance(item, Mapping) and "offerEvidence" in item for item in products.values()):
         # Short matches across high-entropy hashes and long disclosure text
         # inflated the combined edition. Filter those matches and use smaller
         # deflate blocks, keeping the same single-member gzip contract.

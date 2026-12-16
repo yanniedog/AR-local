@@ -607,8 +607,7 @@ def _package(
         transfer_overhead=ASSET_ENC_OVERHEAD if enc_key else 0,
         max_decoded=MAX_CORE_DECODED,
     )
-    has_evidence = any("offerEvidence" in item for item in details.get("products", {}).values())
-    details_wire = gzip_core(details, max_decoded=MAX_DETAILS_DECODED, offer_details=has_evidence)
+    details_wire = gzip_core(details, max_decoded=MAX_DETAILS_DECODED)
     out_dir.mkdir(parents=True, exist_ok=True)
     files: Dict[str, Any] = {
         "core": _asset(out_dir, "core", run_date, core_wire, release_base, enc_key),

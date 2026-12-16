@@ -296,10 +296,11 @@ def test_structured_terms_share_the_same_ordinal_and_tier_scope(tmp_path, sparse
     assert rate == {key: first[key] for key in ("loanPurpose", "repaymentType", "interestPaymentDue",
                                                 "paymentTiming", "paymentFrequency", "applicabilityConditions")}
     assert bands == first["tiers"]
-    wire = gzip_core(details, offer_details=True)
-    assert json.loads(gzip.decompress(wire)) == details and wire == gzip_core(details, offer_details=True)
+    document = {"products": details}
+    wire = gzip_core(document)
+    assert json.loads(gzip.decompress(wire)) == document and wire == gzip_core(document)
     with pytest.raises(ValueError, match="Decoded mobile"):
-        gzip_core(details, offer_details=True, max_decoded=1)
+        gzip_core(document, max_decoded=1)
 
 
 def test_referenced_terms_cannot_expand_beyond_the_product_limit(tmp_path):
