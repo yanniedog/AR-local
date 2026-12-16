@@ -74,7 +74,9 @@ assets.
 | --- | ---: |
 | Manifest | 64 KiB |
 | Critical core | 1 MiB |
+| Decoded core JSON | 48 MiB |
 | Details (on demand) | 12 MiB |
+| Decoded details JSON | 144 MiB |
 | Search index (on demand) | 2 MiB |
 | Bank rate catalogue envelope (deferred optional asset) | 8 MiB compressed / 24 MiB decoded |
 | Inner bank rate catalogue archive | 16 MiB compressed / 128 MiB decoded |
@@ -82,6 +84,27 @@ assets.
 | All rolling assets | 16 MiB |
 | Product history sidecar (on demand) | 8 MiB |
 | Economic sidecar (on demand) | 1 MiB |
+
+The optional `browse_v1` field in the selected manifest is bounded to 16,384
+products and counts against the existing manifest limit. Two independent bits
+per unique product in Mortgage, Savings, TD first-occurrence order record the
+Android standard-view and lender-page decisions, least-significant bit first.
+Only full page validation can authorize a link. The two file hashes and
+compiler hash are part of the revision identity. It adds no asset or request.
+Older clients ignore it. Incomplete editions, missing compiler support or
+unsupported projections retain full-details loading. No provider wording or
+product identifiers are copied to the manifest.
+
+Run AR-app's `node mobile/scripts/export-browse-compiler.cjs <output>` with
+`contracts/browse-compiler.cjs` as the destination. Keep the generated sibling
+`contracts/browse-pages.cjs` alongside it. The producer concatenates the LF
+bytes in that order, checks the combined SHA-256 and runs a private temporary
+copy of those exact bytes. A missing part disables the optional projection.
+A hash mismatch fails packaging. Review the emitted SHA against both repos
+before changing the pin. Rerun the producer and Android
+parity checks after changing any eligibility rules. The decoded limits are
+enforced during packaging, before writing any release files. A highly
+compressible edition still has to fit the phone's processing budget.
 
 These active transfer limits match `app_payload_network_budget.py` (details raised
 2026-12-05 for dual-schema packing; rolling total unchanged). Soft utilization

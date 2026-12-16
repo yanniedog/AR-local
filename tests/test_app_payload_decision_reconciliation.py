@@ -36,8 +36,8 @@ def test_canary_rebuilds_inventory_from_export_and_rejects_changed_inventory():
                                 if r.get("dataset") == s and section_filter(s, r)]} for s in SECTIONS}
     candidate = build_details(products)
     apply_detail_standardization(products, candidate, sections)
-    attach_decision_facts(candidate, sections)
-    namespace = dict(exported=source, details={"products": candidate}, build_details=build_details,
+    attach_decision_facts(candidate, sections, "2026-09-13")
+    namespace = dict(exported=source, run_date="2026-09-13", details={"products": candidate}, build_details=build_details,
                      SECTIONS=SECTIONS, canonical_digest=canonical_digest)
     exec(reconcile, namespace)
     candidate[products[0]["product_key"]]["decisionFacts"]["version"] = 2
@@ -51,7 +51,7 @@ def run_report(tmp_path, monkeypatch, extra):
     core["sections"]["Savings"]["rates"].extend(extra)
     details = {"products": {k: {} for k in SECTIONS}}
     monkeypatch.setattr(check, "selected_edition", lambda: ("abc", core, details))
-    monkeypatch.setattr(sys, "argv", ["audit", "--output", str(tmp_path / "report.json")])
+    monkeypatch.setattr(sys, "argv", ["audit", "--edition-only", "--output", str(tmp_path / "report.json")])
     check.main()
 
 

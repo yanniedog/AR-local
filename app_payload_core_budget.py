@@ -28,8 +28,10 @@ from app_payload_provider_avatar import provider_avatar
 CORE_UTILIZATION_TARGET = 0.80
 
 
-def gzip_core(obj: Any) -> bytes:
+def gzip_core(obj: Any, *, max_decoded: int | None = None) -> bytes:
     raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if max_decoded is not None and len(raw) > max_decoded:
+        raise ValueError(f"Decoded mobile payload bytes {len(raw)} exceed {max_decoded}")
     return gzip.compress(raw, compresslevel=9, mtime=0)
 
 
@@ -59,30 +61,31 @@ def _demote_artwork(
     core: MutableMapping[str, Any],
     *,
     available_bytes: int,
+    max_decoded: int | None,
 ) -> tuple[dict[str, Any], bytes, int]:
     """Replace artwork with monograms only when the gzip wire shrinks."""
     brands_src = core.get("brands")
     if not isinstance(brands_src, Mapping):
-        wire = gzip_core(core)
+        wire = gzip_core(core, max_decoded=max_decoded)
         return dict(core), wire, 0
 
     artwork = _artwork_names(brands_src)
     if not artwork:
-        wire = gzip_core(core)
+        wire = gzip_core(core, max_decoded=max_decoded)
         return dict(core), wire, 0
 
     brands = dict(brands_src)
     compact_core = {**core, "brands": brands}
     demoted = 0
     start, batch = 0, max(1, len(artwork) // 16)
-    wire = gzip_core(compact_core)
+    wire = gzip_core(compact_core, max_decoded=max_decoded)
     while start < len(artwork) and len(wire) > available_bytes:
         end = min(start + batch, len(artwork))
         names = artwork[start:end]
         snapshot = {name: brands[name] for name in names}
         for name in names:
             brands[name] = _monogram_brand(brands[name])
-        candidate = gzip_core(compact_core)
+        candidate = gzip_core(compact_core, max_decoded=max_decoded)
         if len(candidate) < len(wire):
             wire = candidate
             demoted += len(names)
@@ -95,7 +98,7 @@ def _demote_artwork(
                 break
             previous = brands[name]
             brands[name] = _monogram_brand(previous)
-            candidate = gzip_core(compact_core)
+            candidate = gzip_core(compact_core, max_decoded=max_decoded)
             if len(candidate) < len(wire):
                 wire = candidate
                 demoted += 1
@@ -158,6 +161,7 @@ def fit_core_to_budget(
     *,
     transfer_overhead: int = 0,
     require_exact_rate_moves: bool = True,
+    max_decoded: int | None = None,
 ) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
     """Return ``(core, wire, report)`` that respects transferred ``available_bytes``.
 
@@ -187,16 +191,18 @@ def fit_core_to_budget(
 
     had_moves = "exact_rate_moves" in core
     working = dict(core)
-    wire = gzip_core(working)
+    wire = gzip_core(working, max_decoded=max_decoded)
     demoted = 0
     target_payload = max(1, int(available_bytes * CORE_UTILIZATION_TARGET) - transfer_overhead)
 
     if len(wire) > target_payload:
-        working, wire, demoted = _demote_artwork(working, available_bytes=target_payload)
+        working, wire, demoted = _demote_artwork(
+            working, available_bytes=target_payload, max_decoded=max_decoded
+        )
 
     if len(wire) > payload_budget:
         more_core, more_wire, more_demoted = _demote_artwork(
-            working, available_bytes=payload_budget
+            working, available_bytes=payload_budget, max_decoded=max_decoded
         )
         working, wire = more_core, more_wire
         demoted += more_demoted
@@ -210,7 +216,7 @@ def fit_core_to_budget(
             )
         # Diagnostic / explicit opt-out only — caller must surface core_budget.
         working = {key: value for key, value in working.items() if key != "exact_rate_moves"}
-        wire = gzip_core(working)
+        wire = gzip_core(working, max_decoded=max_decoded)
         omitted = True
         print(
             "[app_payload] core byte budget omitted exact_rate_moves after artwork demotion; "
