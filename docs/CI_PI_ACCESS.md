@@ -88,7 +88,7 @@ in the indicated environment. A missing or mismatched fingerprint stops SSH.
 | Environment | Client key secret | Pi login |
 |---|---|---|
 | `pi-production` | `PI_SSH_PRIVATE_KEY` | `ar-local-ci` |
-| `pi-watchdog` | `PI_WATCHDOG_SSH_PRIVATE_KEY` | `ar-local-ci` (status-only credential) |
+| `pi-watchdog` | `PI_WATCHDOG_SSH_PRIVATE_KEY` | `ar-local-watchdog` (status only) |
 | `pi-coverage` | `PI_COVERAGE_SSH_PRIVATE_KEY` | `ar-local-coverage` |
 | `pi-quality` | `PI_QUALITY_SSH_PRIVATE_KEY` | `ar-local-quality` |
 | `pi-day-archive` | `PI_DAY_ARCHIVE_SSH_PRIVATE_KEY` | `ar-local-day-archive` |
@@ -127,10 +127,10 @@ can be consumed. The approval's schema is:
   "schema_version": 1,
   "result": "PASS",
   "evidence": {
-    "raw_archive": {"path": "/var/lib/ar-local-ci/recovery/raw-archive-receipt.json", "sha256": "ACTUAL_SHA256"},
-    "system_image": {"path": "/var/lib/ar-local-ci/recovery/image-receipt.json", "sha256": "ACTUAL_SHA256"},
-    "restore_proof": {"path": "/var/lib/ar-local-ci/recovery/restore-receipt.json", "sha256": "ACTUAL_SHA256"},
-    "boot_structure_proof": {"path": "/var/lib/ar-local-ci/recovery/boot-structure-receipt.json", "sha256": "ACTUAL_SHA256"}
+    "raw_archive": {"path": "/var/lib/ar-local-ci-recovery/raw-archive-receipt.json", "sha256": "ACTUAL_SHA256"},
+    "system_image": {"path": "/var/lib/ar-local-ci-recovery/image-receipt.json", "sha256": "ACTUAL_SHA256"},
+    "restore_proof": {"path": "/var/lib/ar-local-ci-recovery/restore-receipt.json", "sha256": "ACTUAL_SHA256"},
+    "boot_structure_proof": {"path": "/var/lib/ar-local-ci-recovery/boot-structure-receipt.json", "sha256": "ACTUAL_SHA256"}
   }
 }
 ```
@@ -182,8 +182,8 @@ with a clean environment and bash privileged mode (ignoring user startup files):
 ```sh
 sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -p \
   /usr/local/lib/ar-local-ci-stage-EXACT_COMMIT/install-ci-access.sh \
-  --install /var/lib/ar-local-ci/recovery/approval.json ACTUAL_APPROVAL_SHA256 \
-  /var/lib/ar-local-ci/recovery/ci-staging-approval.json ACTUAL_STAGING_APPROVAL_SHA256
+  --install /var/lib/ar-local-ci-recovery/approval.json ACTUAL_APPROVAL_SHA256 \
+  /var/lib/ar-local-ci-recovery/ci-staging-approval.json ACTUAL_STAGING_APPROVAL_SHA256
 ```
 
 Keep the current owner SSH session open. Inspect `sudo -l -U ar-local-ci`, the
@@ -193,6 +193,36 @@ shell, `id`, `sudo sh`, SCP/SFTP, PTY, forwarding, injected text and unknown pla
 Verify the owner recovery route independently before changing CI secrets/user,
 revoking CI's access to `pi`, or reloading SSH. A partial install failure requires
 inspection; never blindly rerun or delete an account to make it pass.
+
+## Status-only watchdog foundation
+
+Use a second account and approval under the same recovery, independent review,
+exclusive queue, protected staging and cleanup controls. The staging approval
+for this operation has the same fields and reviewed file hashes as above plus
+a top-level `"account": "ar-local-watchdog"`. Record its own hash independently.
+Use `--install-watchdog` in place of `--install` and supply that approval and
+hash in the staging arguments. The modes reject each other's approvals.
+No credentials or access rules have been commissioned by merging this source.
+
+The status-only login accepts exactly `status`. It supplies no caller input to
+the dedicated no-argument watchdog control, which admits only the watchdog
+sudo identity. The control has no plan handling, staging or worker dispatch.
+The existing approval and installation of the immutable deployment runtime
+remain necessary for a verified snapshot. Record the separately installed
+watchdog helper hashes at each runtime upgrade and qualify compatibility again.
+
+Before key cutover, verify the effective OpenSSH policy for both users including
+the global `PermitUserEnvironment no`, root-controlled distinct authorized key
+paths, no additional authentication route, no forwarding and no supplementary
+groups. The installer rejects existing key paths and checks the Match fragment
+before creating the account. Inspect the effective sudo rules and confirm that
+the watchdog can never run the deployment control. Test exact status output,
+failed plan checks, failed activation and the same denied shell, PTY, transfer
+and forwarding cases as above. Verify the Tailscale rules independently.
+Do not enable a path that bypasses the account shell. Keep the tested human
+route and leave the watchdog key unset until both routes pass. If any check
+fails, withhold the dedicated credential, preserve the evidence and inspect
+the partial installation under the existing recovery procedure.
 
 ## Immutable activation commissioning
 

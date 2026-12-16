@@ -10,23 +10,26 @@ one exact no-argument sudo helper, no data/source groups and no SSH forwarding.
 No activation adapter, deployment approval, key, timer or service will be installed.
 Installation requires protected, independently hash-approved read-only staging
 and --install ROOT_RECOVERY_APPROVAL_JSON SHA256 ROOT_STAGING_APPROVAL_JSON SHA256.
+Use --install-watchdog with a separate account-bound approval for status only.
 Proceed only after verified
 offsite raw archive, filesystem image, full restore and boot-configuration structural proof.
 No changes made. Read docs/CI_PI_ACCESS.md before installation and access cutover.
 EOF
   exit 0
 fi
-if [[ $# != 5 || "$1" != --install || ! "$3" =~ ^[0-9a-f]{64}$ || ! "$5" =~ ^[0-9a-f]{64}$ ]]; then
-  echo 'Usage: install-ci-access.sh [--check | --install ROOT_RECOVERY_APPROVAL_JSON SHA256 ROOT_STAGING_APPROVAL_JSON SHA256]' >&2
+if [[ $# != 5 || ( "$1" != --install && "$1" != --install-watchdog ) || ! "$3" =~ ^[0-9a-f]{64}$ || ! "$5" =~ ^[0-9a-f]{64}$ ]]; then
+  echo 'Usage: install-ci-access.sh [--check | (--install | --install-watchdog) ROOT_RECOVERY_APPROVAL_JSON SHA256 ROOT_STAGING_APPROVAL_JSON SHA256]' >&2
   exit 2
 fi
+account=ar-local-ci
+if [[ "$1" == --install-watchdog ]]; then account=ar-local-watchdog; fi
 approval=$2
 approval_sha=$3
 # Never import checkout code to decide whether that same code can be trusted.
 # The operator independently checks the installer hash BEFORE starting bash.
 # This standalone stdlib validator also binds both staged files to that reviewed
 # source identity before this installer imports or installs the payload.
-/usr/bin/python3 -I - "$0" "$4" "$5" <<'TRUST_PY'
+/usr/bin/python3 -I - "$0" "$4" "$5" "$account" <<'TRUST_PY'
 import hashlib, json, os, pathlib, re, stat, sys
 
 def protected_file(path):
@@ -54,7 +57,7 @@ def protected_file(path):
         raise ValueError("staged file too large")
     return body
 
-def validate_staging(installer, approval_path, approval_digest):
+def validate_staging(installer, approval_path, approval_digest, account="ar-local-ci"):
     installer = pathlib.Path(installer)
     if installer.name != "install-ci-access.sh":
         raise ValueError("unexpected staged installer filename")
@@ -62,6 +65,11 @@ def validate_staging(installer, approval_path, approval_digest):
     if not re.fullmatch(r"[0-9a-f]{64}", approval_digest) or hashlib.sha256(approval_body).hexdigest() != approval_digest:
         raise ValueError("independent staging approval hash differs")
     approval = json.loads(approval_body)
+    if account == "ar-local-watchdog":
+        if not isinstance(approval, dict) or approval.pop("account", None) != account:
+            raise ValueError("independent watchdog approval required")
+    elif account != "ar-local-ci":
+        raise ValueError("unknown account")
     if (not isinstance(approval, dict) or set(approval) != {"schema_version", "source_commit", "files"}
             or type(approval["schema_version"]) is not int or approval["schema_version"] != 1
             or not isinstance(approval["source_commit"], str)
@@ -79,9 +87,9 @@ if __name__ == "__main__":
 TRUST_PY
 [[ "$EUID" == 0 ]] || { echo 'Explicit installation requires root.' >&2; exit 2; }
 staging=${0%/*}
-/usr/bin/python3 -I - "$staging/pi_ci_access.py" "$approval" "$approval_sha" <<'PY'
+/usr/bin/python3 -I - "$staging/pi_ci_access.py" "$approval" "$approval_sha" "$account" <<'PY'
 import importlib.util, pathlib, sys
-source, approval, digest = sys.argv[1:]
+source, approval, digest, account = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("ci_install_validation", source)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -90,9 +98,14 @@ module.require_digest(body, digest)
 module.validate_recovery(body)
 for destination in ("/usr/local/sbin", "/usr/local/lib", "/etc/sudoers.d", "/etc/ssh/sshd_config.d", "/var/lib"):
     module.require_root_path(pathlib.Path(destination), directory=True)
-for destination in ("/usr/local/sbin/ar-local-ci-login", "/usr/local/sbin/ar-local-ci-control",
-                    "/etc/sudoers.d/ar-local-ci", "/etc/ssh/sshd_config.d/80-ar-local-ci.conf",
-                    "/etc/ar-local/ci-plans", "/usr/local/lib/ar-local-ci", "/var/lib/ar-local-ci"):
+destinations = [f"/usr/local/sbin/{account}-login", f"/usr/local/sbin/{account}-control",
+                f"/etc/sudoers.d/{account}", f"/etc/ssh/sshd_config.d/80-{account}.conf",
+                f"/etc/ssh/{account}-authorized-keys", f"/var/lib/{account}"]
+if account == "ar-local-ci":
+    destinations += ["/etc/ar-local/ci-plans", "/usr/local/lib/ar-local-ci"]
+elif account != "ar-local-watchdog":
+    raise ValueError("unknown account")
+for destination in destinations:
     path = pathlib.Path(destination)
     if path.exists() or path.is_symlink():
         raise SystemExit("Refusing replacement of existing CI access; review/migrate it separately: " + destination)
@@ -101,8 +114,8 @@ for destination in ("/usr/local/sbin/ar-local-ci-login", "/usr/local/sbin/ar-loc
         ancestor = ancestor.parent
     module.require_root_path(ancestor, directory=True)
 PY
-if getent passwd ar-local-ci >/dev/null || getent group ar-local-ci >/dev/null; then
-  echo 'Existing ar-local-ci account/group requires separate ownership/privilege review; nothing installed.' >&2
+if getent passwd "$account" >/dev/null || getent group "$account" >/dev/null; then
+  echo "Existing $account account/group requires separate ownership/privilege review. Nothing installed." >&2
   exit 2
 fi
 for command in /usr/sbin/visudo /usr/sbin/useradd /usr/sbin/sshd /usr/bin/systemd-run /usr/bin/sudo; do
@@ -112,35 +125,47 @@ done
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -f -- "$tmp/sudoers" "$tmp/sshd"; rmdir -- "$tmp"' EXIT
-cat > "$tmp/sudoers" <<'EOF'
-# Exact no-argument entry. The helper validates its bounded JSON input.
-Defaults:ar-local-ci env_reset,!setenv
-ar-local-ci ALL=(root) NOPASSWD: /usr/local/sbin/ar-local-ci-control ""
+cat > "$tmp/sudoers" <<EOF
+Defaults:$account env_reset,!setenv
+$account ALL=(root) NOPASSWD: /usr/local/sbin/$account-control ""
 EOF
 /usr/sbin/visudo -cf "$tmp/sudoers"
-cat > "$tmp/sshd" <<'EOF'
-Match User ar-local-ci
+cat > "$tmp/sshd" <<EOF
+Match User $account
+    AuthenticationMethods publickey
     PasswordAuthentication no
     KbdInteractiveAuthentication no
     DisableForwarding yes
     PermitTTY no
     PermitUserRC no
-    PermitUserEnvironment no
-    AuthorizedKeysFile /etc/ssh/ar-local-ci-authorized-keys
+    AuthorizedKeysCommand none
+    AuthorizedKeysFile /etc/ssh/$account-authorized-keys
 Match all
 EOF
-install -o root -g root -m 0555 "$staging/pi_ci_access.py" /usr/local/sbin/ar-local-ci-login
-install -o root -g root -m 0555 "$staging/pi_ci_access.py" /usr/local/sbin/ar-local-ci-control
-install -d -o root -g root -m 0755 /usr/local/lib/ar-local-ci /etc/ar-local/ci-plans
-install -d -o root -g root -m 0711 /var/lib/ar-local-ci
-install -d -o root -g root -m 0755 /var/lib/ar-local-ci/home
-/usr/sbin/useradd --system --user-group --home-dir /var/lib/ar-local-ci/home \
-  --no-create-home --shell /usr/local/sbin/ar-local-ci-login ar-local-ci
-install -d -o pi -g pi -m 0700 /var/lib/ar-local-ci/worker
-install -o root -g root -m 0440 "$tmp/sudoers" /etc/sudoers.d/ar-local-ci
-install -o root -g root -m 0644 "$tmp/sshd" /etc/ssh/sshd_config.d/80-ar-local-ci.conf
-/usr/sbin/visudo -cf /etc/sudoers
+# PermitUserEnvironment is global, not legal in Match. Check the system
+# policy before creating anything. Validate the exact fragment in isolation.
+effective=$(/usr/sbin/sshd -T)
+grep -Fxq 'permituserenvironment no' <<<"$effective" || {
+  echo 'Requires an independently verified PermitUserEnvironment no policy.' >&2
+  exit 2
+}
+/usr/sbin/sshd -t -f "$tmp/sshd"
+install -o root -g root -m 0555 "$staging/pi_ci_access.py" "/usr/local/sbin/$account-login"
+install -o root -g root -m 0555 "$staging/pi_ci_access.py" "/usr/local/sbin/$account-control"
+if [[ "$account" == ar-local-ci ]]; then
+  install -d -o root -g root -m 0755 /usr/local/lib/ar-local-ci /etc/ar-local/ci-plans
+fi
+install -d -o root -g root -m 0711 "/var/lib/$account"
+install -d -o root -g root -m 0755 "/var/lib/$account/home"
+install -o root -g root -m 0644 "$tmp/sshd" "/etc/ssh/sshd_config.d/80-$account.conf"
 /usr/sbin/sshd -t
+/usr/sbin/useradd --system --user-group --home-dir "/var/lib/$account/home" \
+  --no-create-home --shell "/usr/local/sbin/$account-login" "$account"
+if [[ "$account" == ar-local-ci ]]; then
+  install -d -o pi -g pi -m 0700 /var/lib/ar-local-ci/worker
+fi
+install -o root -g root -m 0440 "$tmp/sudoers" "/etc/sudoers.d/$account"
+/usr/sbin/visudo -cf /etc/sudoers
 echo 'Installed restricted account/status boundary. No SSH reload, key, tailnet policy, timer or deployment was activated.'
 echo 'Activation remains BLOCKED until a separate reviewed privilege-separated adapter is installed.'
 echo 'Retain the owner SSH session; validate policy, effective sshd settings, negative tests and CI cutover before revoking old CI access.'

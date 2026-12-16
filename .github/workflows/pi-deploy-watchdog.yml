@@ -114,7 +114,7 @@ jobs:
           PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
           PI_SSH_CLIENT_FINGERPRINT: ${{ vars.PI_SSH_CLIENT_FINGERPRINT }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: bash scripts/configure_pi_workflow_ssh.sh ar-local-ci
+        run: bash scripts/configure_pi_workflow_ssh.sh ar-local-watchdog
 
       - name: Verify Pi deploy
         id: verify

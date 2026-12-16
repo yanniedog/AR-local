@@ -342,3 +342,73 @@ def test_recovery_evidence_hidden_from_activation_is_refused(path):
     approval["evidence"]["raw_archive"]["path"] = path
     with pytest.raises(ValueError, match="outside /home"):
         ci.validate_recovery(json.dumps(approval).encode())
+
+
+@pytest.mark.parametrize("args", [[], ["-c"], ["-c", "id"], ["-c", "status\n"], ["-c", "status", "x"],
+                                  ["-c", "activate " + "0" * 64], ["-c", "check " + "1" * 64],
+                                  ["-c", "internal-sftp"], ["-c", "status; id"]])
+def test_watchdog_login_never_accepts_a_plan_or_shell(monkeypatch, args):
+    monkeypatch.setattr(ci.sys, "argv", ["/usr/local/sbin/ar-local-watchdog-login", *args])
+    monkeypatch.setattr(ci.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected subprocess"))
+    monkeypatch.setattr(ci, "parse_command", lambda *a: pytest.fail("deployment parser reached"))
+    assert ci.main() == 2
+
+
+def test_watchdog_only_forwards_a_fixed_status_operation(monkeypatch):
+    monkeypatch.setattr(ci.sys, "argv", ["/usr/local/sbin/ar-local-watchdog-login", "-c", "status"])
+    calls = []
+
+    def invoke(command, **kw):
+        calls.append(command)
+        assert kw["stdin"] == ci.subprocess.DEVNULL and "input" not in kw
+        assert kw["env"] == ci.ENV and kw["cwd"] == "/" and kw["shell"] is False
+        return SimpleNamespace(returncode=7)
+
+    monkeypatch.setattr(ci.subprocess, "run", invoke)
+    assert ci.main() == 7
+    assert calls == [["/usr/bin/sudo", "-n", "--", "/usr/local/sbin/ar-local-watchdog-control"]]
+
+
+@pytest.mark.parametrize("user,euid,args", [
+    ("ar-local-ci", 0, []), ("pi", 0, []), ("ar-local-watchdog", 1000, []),
+    ("ar-local-watchdog", 0, ["--worker", "1" * 64]),
+    ("ar-local-watchdog", 0, ["--stage", "1" * 64, "2" * 64]),
+    ("ar-local-watchdog", 0, ["--finalize", "3" * 64]),
+])
+def test_watchdog_control_refuses_other_callers_and_all_arguments(monkeypatch, user, euid, args):
+    monkeypatch.setattr(ci.sys, "argv", [ci.WATCHDOG_CONTROL, *args])
+    monkeypatch.setattr(ci.os, "geteuid", lambda: euid, raising=False)
+    monkeypatch.setenv("SUDO_USER", user)
+    monkeypatch.setattr(ci, "control_main", lambda: pytest.fail("unexpected deployment dispatch"))
+    monkeypatch.setattr(ci, "status", lambda: pytest.fail("unapproved status"))
+    assert ci.main() == 2
+
+
+def test_watchdog_control_does_not_read_deployment_input(monkeypatch, capsys):
+    monkeypatch.setattr(ci.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setenv("SUDO_USER", "ar-local-watchdog")
+    monkeypatch.setattr(ci.sys, "argv", [ci.WATCHDOG_CONTROL])
+    monkeypatch.setattr(ci.sys, "stdin", None)
+    monkeypatch.setattr(ci, "status", lambda: {"result": "OBSERVED", "deployment_acceptance": "NOT_ASSESSED"})
+    assert ci.main() == 0
+    assert json.loads(capsys.readouterr().out)["deployment_acceptance"] == "NOT_ASSESSED"
+
+
+def test_watchdog_and_deployment_staging_approvals_are_not_interchangeable(staging_validator):
+    validate, installer, _, approval, _ = staging_validator
+    with pytest.raises(ValueError, match="watchdog approval"):
+        validate(str(installer), str(approval), digest(approval.read_bytes()), "ar-local-watchdog")
+    approval.write_bytes(encoded(dict(json.loads(approval.read_bytes()), account="ar-local-watchdog")))
+    validate(str(installer), str(approval), digest(approval.read_bytes()), "ar-local-watchdog")
+    with pytest.raises(ValueError, match="staging approval"):
+        validate(str(installer), str(approval), digest(approval.read_bytes()), "ar-local-ci")
+
+
+def test_installer_checks_ssh_config_before_account_or_sudoers_install():
+    script = (Path(__file__).resolve().parents[1] / "deploy/pi/install-ci-access.sh").read_text()
+    assert 'PermitUserEnvironment no' not in script.split("Match User $account", 1)[1].split("Match all", 1)[0]
+    assert script.index("permituserenvironment no") < script.index('install -o root')
+    assert script.index('sshd -t -f "$tmp/sshd"') < script.index('install -o root')
+    assert script.index('sshd_config.d/80-$account.conf"') < script.index('/usr/sbin/useradd --system')
+    assert '"/etc/ssh/{account}-authorized-keys"' in script
+    assert '$account ALL=(root) NOPASSWD: /usr/local/sbin/$account-control ""' in script
