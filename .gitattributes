@@ -68,6 +68,7 @@ tests/fixtures/activity-v4/blobs/** -diff
 contracts/history_ready/compiler.cjs -text
 contracts/history_ready/compiler-manifest.json -text
 tests/fixtures/history-ready-real.json -text
+tests/fixtures/browse-real-2026-12-16.json -text
 
 # Public original responses and cross-language pricing contracts are hash-bound.
 tests/fixtures/public_rates/** -text whitespace=cr-at-eol

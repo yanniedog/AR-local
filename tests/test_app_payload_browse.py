@@ -1,6 +1,8 @@
 import copy
+import hashlib
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -10,37 +12,68 @@ from app_payload_core_budget import gzip_core
 from app_payload_revisions_state import bundle_sha256
 
 
+def capture():
+    # Exact rows and matching complete product details from the published pair.
+    # Positions refer to the original first-occurrence order, before subsetting.
+    raw = (Path(__file__).parent / "fixtures" / "browse-real-2026-12-16.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == "e7894eab1655adb9f10d4f7194849d32ec35affe9e3abf0f2eab4eac720f884b"
+    return json.loads(raw)
+
+
 def edition(tmp_path, *, missing=False, quarantine=False):
-    day = "2026-12-15"
-    rows = [{"product_key": str(i), "product_name": "Everyday", "provider": "Bank",
-             "broadly_available": True, "account_class": "standard"} for i in range(9)]
-    products = {row["product_key"]: {"eligibility": []} for row in rows}
-    products["1"]["eligibility"] = [{"label": "STAFF"}]
+    fixture = capture()
+    core, details = fixture["core"], fixture["details"]
+    sections = core["sections"]
     if missing:
-        del products["3"]
+        del details["products"][sections["Savings"]["rates"][0]["product_key"]]
     if quarantine:
-        rows[0]["product_name"] = "Fixed Term Deposit"
-    rows[2]["account_class"] = "non_standard"
-    rows.insert(0, dict(rows[0], ribbon_deposit_kind="bonus"))
-    core = {"schema_version": 1, "run_date": day, "sections": {
-        "Mortgage": {"rates": []}, "Savings": {"rates": rows}, "TD": {"rates": []}}}
-    details = {"schema_version": 1, "detail_schema_version": 2, "run_date": day, "products": products}
-    return _package(core, details, day, tmp_path, repo="yanniedog/AR-local", tag="app-payload-latest", counts={})
+        sections["Savings"]["rates"].append(sections["TD"]["rates"].pop())
+    return _package(core, details, core["run_date"], tmp_path, repo="yanniedog/AR-local",
+                    tag="app-payload-latest", counts={})
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for projection compilation")
 def test_compact_gate_uses_android_rules_and_binds_both_assets(tmp_path):
     manifest = edition(tmp_path)
     assert json.loads((tmp_path / "manifest.json").read_bytes()) == manifest
+    # The independent full-details Android comparison admitted positions
+    # 355, 2401, 2425, 2426 and 2956. Duplicate tiers each consume one bit per product.
+    assert capture()["source"]["positions"] == [355, 384, 1902, 2396, 2401, 2425, 2426, 2955, 2956]
     assert manifest["browse_v1"] == {
         "compiler_sha256": browse.COMPILER_SHA,
         "core_sha256": manifest["files"]["core"]["sha256"],
         "details_sha256": manifest["files"]["details"]["sha256"],
-        "count": 9, "bits": "f901",
+        "count": 9, "bits": "7101",
     }
     changed = copy.deepcopy(manifest)
     changed["browse_v1"]["bits"] = "ff01"
     assert bundle_sha256(changed) != bundle_sha256(manifest)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node required for projection compilation")
+def test_bonus_sibling_requires_the_eligible_base_row(tmp_path):
+    fixture = capture()
+    core, details = fixture["core"], fixture["details"]
+    rows = core["sections"]["Savings"]["rates"]
+    bonus, base = rows[2:4]
+    assert bonus["product_key"] == base["product_key"]
+    assert [bonus["ribbon_deposit_kind"], base["ribbon_deposit_kind"]] == ["bonus", "base"]
+    rows.remove(base)
+    manifest = _package(core, details, core["run_date"], tmp_path, repo="yanniedog/AR-local",
+                        tag="app-payload-latest", counts={})
+    assert manifest["browse_v1"]["bits"] == "6101"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node required for projection compilation")
+def test_optional_projection_drops_before_manifest_exceeds_budget(tmp_path, monkeypatch):
+    with_projection = edition(tmp_path)
+    assert "browse_v1" in with_projection
+    limit = (tmp_path / "manifest.json").stat().st_size - 100
+    monkeypatch.setattr("app_payload_network_budget.MANIFEST_MAX_BYTES", limit)
+    reduced = edition(tmp_path)
+    assert "browse_v1" not in reduced
+    assert (tmp_path / "manifest.json").stat().st_size <= limit
+    assert reduced["files"] == with_projection["files"]
 
 
 def test_never_publish_partial_projection(tmp_path, monkeypatch):
@@ -55,10 +88,53 @@ def test_decoded_ceiling_counts_utf8_and_rejects_high_expansion(tmp_path, monkey
     with pytest.raises(ValueError, match="Decoded mobile payload"):
         gzip_core("é", max_decoded=3)
     monkeypatch.setattr(browse, "MAX_CORE_DECODED", 100)
-    with pytest.raises(ValueError, match="Decoded mobile core"):
-        edition(tmp_path)
+    # A wrapped gzip ISIZE can never admit a large core. Reject before compression.
+    with monkeypatch.context() as patch:
+        patch.setattr("gzip.compress", lambda *_a, **_k: pytest.fail("oversized core reached gzip"))
+        with pytest.raises(ValueError, match="Decoded mobile payload"):
+            edition(tmp_path)
     monkeypatch.setattr(browse, "MAX_CORE_DECODED", 100000)
     monkeypatch.setattr(browse, "MAX_DETAILS_DECODED", 100)
     with pytest.raises(ValueError, match="Decoded mobile payload"):
         edition(tmp_path)
-    assert not (tmp_path / "manifest.json").exists()
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node required for projection compilation")
+@pytest.mark.parametrize("kind", ["core", "details"])
+def test_reject_mismatched_pair(tmp_path, kind):
+    files = edition(tmp_path)["files"]
+    wires = {name: (tmp_path / entry["name"]).read_bytes() for name, entry in files.items()}
+    wires[kind] = bytes([wires[kind][0] ^ 1]) + wires[kind][1:]
+    with pytest.raises(ValueError, match=f"Browse {kind} differs"):
+        browse.compile_browse(wires["core"], wires["details"], files)
+
+
+def test_overlap_cannot_publish_a_different_manifest(tmp_path, monkeypatch):
+    import app_payload
+    import secrets
+    from release_transport import TransportError
+    from tests.test_app_payload_v2_archive import Store, TAG, transport
+
+    first = edition(tmp_path)
+    replacement = tmp_path / "next"
+    second = edition(replacement, missing=True)
+    assert first["files"]["details"]["name"] != second["files"]["details"]["name"]
+    key = tmp_path / "test-key"
+    key.write_text(secrets.token_hex(32))
+    monkeypatch.setenv("AR_LOCAL_PAYLOAD_KEY_FILE", str(key))
+    store = Store()
+    transport(monkeypatch, store)
+    monkeypatch.delenv("AR_LOCAL_PAYLOAD_REVISIONS", raising=False)
+    monkeypatch.setattr(app_payload, "_gh_available", lambda: "gh")
+    monkeypatch.setattr(app_payload, "_gh_authed", lambda _: True)
+    monkeypatch.setattr(app_payload, "_live_manifest_status", lambda *_: ("missing", None))
+
+    def finish_second_build():
+        (replacement / "manifest.json").replace(tmp_path / "manifest.json")
+
+    with pytest.raises(TransportError, match="changed after inventory"):
+        app_payload.publish_payload(tmp_path, repo=store.repo, pre_promotion_guard=finish_second_build)
+    assert store.read(TAG, first["files"]["details"]["name"])
+    assert store.read(TAG, second["files"]["details"]["name"]) is None
+    assert store.read(TAG, "manifest.json") is None

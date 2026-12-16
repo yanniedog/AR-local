@@ -15,39 +15,40 @@ MAX_PRODUCTS = 16384
 MAX_CORE_DECODED = 48 * 1024 * 1024
 MAX_DETAILS_DECODED = 144 * 1024 * 1024
 
-# Only the two local files just written by _package are read. Check the digest
-# before expanding and keep the large catalogue out of subprocess arguments,
-# stdout and exception messages.
+# Pass the exact immutable gzip bytes, even if another build is replacing
+# directory entries. Only the local compiler path and numeric bounds are argv.
 _RUN = """
-const [compiler, ...args] = process.argv.slice(1);
-const fs = require('node:fs'), crypto = require('node:crypto'), zlib = require('node:zlib');
-function asset(i) {
-  const data = fs.readFileSync(args[i]);
-  if (crypto.createHash('sha256').update(data).digest('hex') !== args[i+1]) throw Error('asset mismatch');
-  return JSON.parse(zlib.gunzipSync(data, {maxOutputLength: Number(args[i+2])}).toString('utf8'));
+const [compiler, split, coreLimit, detailsLimit] = process.argv.slice(1);
+const fs = require('node:fs'), zlib = require('node:zlib');
+const data = fs.readFileSync(0);
+function asset(bytes, limit) {
+  return JSON.parse(zlib.gunzipSync(bytes, {maxOutputLength: Number(limit)}).toString('utf8'));
 }
-process.stdout.write(JSON.stringify(require(compiler)(asset(0), asset(3))));
+const core = asset(data.subarray(0, Number(split)), coreLimit);
+const details = asset(data.subarray(Number(split)), detailsLimit);
+process.stdout.write(JSON.stringify(require(compiler)(core, details)));
 """
 
 
-def compile_browse(root: Path, files: dict) -> dict | None:
+def compile_browse(core_wire: bytes, details_wire: bytes, files: dict) -> dict | None:
     """No partial gates. Unsupported hosts/editions retain the full-details path."""
     node = shutil.which("node")
     if not node or not COMPILER.is_file():
         return None
     if hashlib.sha256(COMPILER.read_bytes()).hexdigest() != COMPILER_SHA:
         raise ValueError("Browse compiler does not match the reviewed Android rules")
-    args = [node, "-e", _RUN, str(COMPILER.resolve())]
-    for kind, limit in (("core", MAX_CORE_DECODED), ("details", MAX_DETAILS_DECODED)):
+    for kind, wire in (("core", core_wire), ("details", details_wire)):
         entry = files[kind]
         if entry.get("enc"):
             return None
-        name = entry["name"]
-        if not re.fullmatch(r"[A-Za-z0-9_-]+\.json\.gz", name):
-            raise ValueError("Invalid browse input name")
-        args.extend([str(root / name), entry["sha256"], str(limit)])
+        if len(wire) != entry["bytes"] or hashlib.sha256(wire).hexdigest() != entry["sha256"]:
+            raise ValueError(f"Browse {kind} differs from the packaged asset")
     try:
-        output = subprocess.run(args, capture_output=True, check=True, timeout=90).stdout
+        output = subprocess.run(
+            [node, "-e", _RUN, str(COMPILER.resolve()), str(len(core_wire)),
+             str(MAX_CORE_DECODED), str(MAX_DETAILS_DECODED)],
+            input=core_wire + details_wire, capture_output=True, check=True, timeout=90,
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         print("[app_payload] browse index unavailable, using full details", file=sys.stderr)
         return None

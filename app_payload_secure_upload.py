@@ -6,6 +6,7 @@ transport. Unknown asset names have no plaintext or encryption fallback.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import json
 import re
@@ -113,7 +114,7 @@ def validate_publication_contract(name: str, raw: bytes) -> None:
         require_publication_ready()
 
 
-def secure_upload(args: list[str], *, runner, **kwargs):
+def secure_upload(args: list[str], *, runner, expected_sha256: dict[str, str] | None = None, **kwargs):
     """Only this exact CLI upload shape is accepted; caller options are retained."""
     if len(args) < 5 or args[1:3] != ["release", "upload"]:
         raise TransportError("invalid encrypted upload invocation")
@@ -139,6 +140,10 @@ def secure_upload(args: list[str], *, runner, **kwargs):
             raw = path.read_bytes()
             if len(raw) > MAX_ENCODED_BYTES:
                 raise TransportError("asset changed beyond transport byte limit")
+            # Verify the same immutable bytes that get encrypted, so replacing
+            # a path between inventory and CLI staging cannot switch editions.
+            if expected_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_sha256.get(path.name):
+                raise TransportError("release asset changed after inventory")
             if path.name == 'publication-status.json':
                 from publication_status import TAG, validate
                 if args[3] != TAG:
