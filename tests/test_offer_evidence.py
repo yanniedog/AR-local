@@ -71,6 +71,49 @@ def test_numeric_cdr_bounds_are_decimal_text_and_boolean_is_not_a_price():
     assert "minimumValue" not in invalid and invalid["invalidFields"] == ["minimumValue"]
 
 
+@pytest.mark.parametrize("bad, expected", [(None, "null"), ("", "malformed"), ({}, "malformed")])
+def test_invalid_rate_collection_preserves_failure(bad, expected):
+    raw = json.loads(FIXTURE.read_bytes())
+    record = raw.get("data", raw)
+    record["depositRates"] = bad
+    item = dict(product(), public_pricing_source_json=capture_pricing_source(json.dumps(raw).encode()))
+    value = offer_evidence(item, None)
+    assert value["entries"] == [] and value["collectionState"] == expected
+    assert value["invalidCollection"].endswith("/depositRates")
+    del record["depositRates"]
+    item["public_pricing_source_json"] = capture_pricing_source(json.dumps(raw).encode())
+    assert offer_evidence(item, None) is None
+
+
+def test_malformed_collection_of_tiers_differs_from_null_and_absent():
+    raw = json.loads(FIXTURE.read_bytes())
+    rates = raw.get("data", raw)["depositRates"]
+    rates[0]["tiers"] = {}
+    rates[1]["tiers"] = None
+    rates[2].pop("tiers", None)
+    rates.insert(0, None)
+    item = dict(product(), public_pricing_source_json=capture_pricing_source(json.dumps(raw).encode()))
+    value = offer_evidence(item, None)
+    assert value["invalidRatePointers"][0].endswith("/depositRates/0")
+    bad, blank, missing = value["entries"][:3]
+    assert bad["tiers"] is None and "tiers" in bad["invalidFields"]
+    assert blank["tiers"] is None and "invalidFields" not in blank
+    assert missing["tiers"] == [] and "invalidFields" not in missing
+
+
+def test_long_disclosure_has_an_independent_bound():
+    raw = json.loads(FIXTURE.read_bytes())
+    first = raw.get("data", raw)["depositRates"][0]
+    first.update(additionalValue="x" * 16_384, currency="x" * 257)
+    item = dict(product(), public_pricing_source_json=capture_pricing_source(json.dumps(raw).encode()))
+    value = offer_evidence(item, None)["entries"][0]
+    assert value["additionalValue"] == first["additionalValue"]
+    assert value["invalidFields"] == ["currency"]
+    first["additionalValue"] += "x"
+    item["public_pricing_source_json"] = capture_pricing_source(json.dumps(raw).encode())
+    assert "additionalValue" in offer_evidence(item, None)["entries"][0]["invalidFields"]
+
+
 def test_excessive_evidence_never_silently_truncates(monkeypatch):
     monkeypatch.setattr("app_payload_offer_evidence.MAX_EVIDENCE_BYTES", 300)
     with pytest.raises(ValueError, match="budget"):

@@ -25,7 +25,8 @@ def _select(raw, keys):
         value = raw[key]
         if key in ("rate", "comparisonRate", "minimumValue", "maximumValue") and type(value) in (int, Decimal):
             value = str(value)
-        if value is not None and (not isinstance(value, str) or len(value) > 256):
+        limit = 16_384 if key == "additionalValue" else 256
+        if value is not None and (not isinstance(value, str) or len(value) > limit):
             result.setdefault("invalidFields", []).append(key)
         else:
             result[key] = value
@@ -61,21 +62,34 @@ def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | N
             or conditions and conditions.get("sourceSha256") != digest
             or product.get("product_id") and record.get("productId") != product["product_id"]):
         raise ValueError("offer evidence differs from captured source")
+    collection = "lendingRates" if dataset == "Mortgage" else "depositRates"
+    rates = record.get(collection, [])
+    if not isinstance(rates, list):
+        # No ordinal can be assigned. Retain the failed collection as evidence
+        # without making a single occurrence eligible for financial validation.
+        return dict(schemaVersion=1, sourceSha256=digest, entries=[],
+                    invalidCollection=f"{root}/{collection}",
+                    collectionState="null" if rates is None else "malformed")
+    if len(rates) > MAX_OCCURRENCES:
+        raise ValueError("offer evidence rate count exceeds budget")
+    invalid = [f"{root}/{collection}/{i}" for i, row in enumerate(rates) if not isinstance(row, dict)]
     entries = []
     encoded_bytes = 0
     for family, key, index, ordinal, rate in source_rates(record, dataset):
-        if index >= MAX_OCCURRENCES:
-            raise ValueError("offer evidence rate count exceeds budget")
         pointer = f"{root}/{key}/{index}"
         entry = dict(rateFamily=family, rateIndex=ordinal, rateSourcePointer=pointer,
                      tiers=_tiers(rate, pointer), **_select(rate, _RATE_FIELDS))
+        if entry["tiers"] is None and rate.get("tiers") is not None:
+            entry.setdefault("invalidFields", []).append("tiers")
         encoded_bytes += len(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
         if encoded_bytes > MAX_EVIDENCE_BYTES:
             raise ValueError("offer evidence exceeds product byte budget")
         entries.append(entry)
-    if not entries:
+    if not entries and not invalid:
         return None
     envelope = dict(schemaVersion=1, sourceSha256=digest, entries=entries)
+    if invalid:
+        envelope["invalidRatePointers"] = invalid
     if len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_EVIDENCE_BYTES:
         raise ValueError("offer evidence exceeds product byte budget")
     return envelope
