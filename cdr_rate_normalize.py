@@ -5,6 +5,9 @@ import math
 from typing import Any, List, Mapping, Optional
 
 
+from cdr_lending_disclosures import is_lending_loading
+
+
 def finite_float(value: Any) -> Optional[float]:
     """Return a finite float, rejecting NaN and infinities as non-numeric evidence."""
     try:
@@ -16,7 +19,11 @@ def finite_float(value: Any) -> Optional[float]:
 
 def rate_divisor(items: List[Mapping[str, Any]], family: str) -> float:
     """Infer the retained feed's product-level percentage convention."""
-    values = [number for item in items if (number := finite_float(item.get("rate"))) is not None]
+    values = [
+        number for item in items
+        if not (family == "lending" and is_lending_loading(item))
+        and (number := finite_float(item.get("rate"))) is not None
+    ]
     if any(value > 1 for value in values):
         return 100
     if family == "lending" and any(0.3 < value <= 1 for value in values):
@@ -35,6 +42,4 @@ def normalized_rate_value(value: Any, divisor: float, family: str) -> Optional[f
         number /= divisor
     elif number > 1:
         number /= 100
-    if family == "lending" and 0 < number < 0.02:
-        number *= 10
     return number

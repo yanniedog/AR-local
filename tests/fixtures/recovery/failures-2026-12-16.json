@@ -1,0 +1,69 @@
+{
+  "day": "2026-12-16",
+  "sha256": "de361fa844a02aeee31effd9db976965f82550321dc17bad51c0013e3c6c67d4",
+  "failures": [
+    {
+      "phase": "products_index",
+      "bank": "Afterpay",
+      "status": 404,
+      "failure_category": "endpoint_not_found",
+      "retryable": false
+    },
+    {
+      "phase": "product_detail",
+      "bank": "Bank of Sydney",
+      "status": 422,
+      "failure_category": "upstream_schema_invalid",
+      "retryable": false
+    },
+    {
+      "phase": "products_index",
+      "bank": "Central Murray Bank",
+      "status": 404,
+      "failure_category": "endpoint_not_found",
+      "retryable": false
+    },
+    {
+      "phase": "products_index",
+      "bank": "MoveBank",
+      "status": "conflicting_product_identity",
+      "failure_category": "invalid_response",
+      "retryable": false
+    },
+    {
+      "phase": "products_index",
+      "bank": "ORANGE CREDIT UNION LTD",
+      "status": 404,
+      "failure_category": "endpoint_not_found",
+      "retryable": false
+    },
+    {
+      "phase": "products_index",
+      "bank": "Central West CUL",
+      "status": 502,
+      "failure_category": "transient_upstream",
+      "retryable": true
+    },
+    {
+      "phase": "products_index",
+      "bank": "QBANK",
+      "status": 502,
+      "failure_category": "transient_upstream",
+      "retryable": true
+    },
+    {
+      "phase": "products_index",
+      "bank": "Royal Automobile Club of Queensland (RACQ)",
+      "status": 599,
+      "failure_category": "transport",
+      "retryable": true
+    },
+    {
+      "phase": "products_index",
+      "bank": "Thriday",
+      "status": 599,
+      "failure_category": "transport",
+      "retryable": true
+    }
+  ]
+}
