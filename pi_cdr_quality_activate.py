@@ -345,11 +345,11 @@ def canary_worker(args) -> dict:
     details = json.loads(gzip.decompress((output / manifest["files"]["details"]["name"]).read_bytes()))
     exported = json.loads(read_source_bytes(
         exports / "dashboard-cache" / run_date / "banks.json", 512 * 1024**2))
-    # build_payload runs build_details then apply_detail_standardization (schema-v2
-    # dual packing). Reconcile against that same transform, not bare build_details.
+    # Repeat the builder's entire details transform, including decision facts.
     # Hint sections come from verified export rates (account_class is outside the
     # published rate digest), never from the candidate core being checked.
     from app_payload_common import section_filter
+    from app_payload_decision_facts import attach_decision_facts
     from app_payload_detail_standardize import apply_detail_standardization
     exported_products = exported["products"]
     hint_sections = {
@@ -364,6 +364,7 @@ def canary_worker(args) -> dict:
     }
     expected_products = build_details(exported_products)
     apply_detail_standardization(exported_products, expected_products, hint_sections)
+    attach_decision_facts(expected_products, hint_sections)
     if canonical_digest(details["products"]) != canonical_digest(expected_products):
         raise ValueError("candidate payload product details differ from verified source")
     canary_phase(operation, "06-final-inventory")
