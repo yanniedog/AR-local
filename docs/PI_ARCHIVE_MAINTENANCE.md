@@ -31,7 +31,10 @@ A stale dispatcher asking for any previous write mode fails. See the
    ledger `/var/lib/ar-local-day-archives/meta/raw-progress.jsonl`. Neither
    the ledger nor its parents may be group or other writable. No credential,
    request, journal or backup directory grants. Refuse commissioning if these
-   constraints cannot be met. Preserve ledger custody through rotation.
+   constraints cannot be met. During authorised migration verify the new
+   installer sets only the metadata child to 0751 with the service UID as
+   owner. Leave file permissions and the other spool children intact.
+   Recheck the ledger after rotation. A dry-run record never proves upload.
 4. Protect `pi-day-archive` with reviewer approval, main-only access, a unique
    credential, client fingerprint, verified host pin and the approved
    Tailscale policy. Exercise the command and all rejected paths in isolation.

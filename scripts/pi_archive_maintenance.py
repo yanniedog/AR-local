@@ -93,9 +93,13 @@ def validated_row(line, today):
     names = {day + suffix}
     if generation:
         names.add(f"{day}.{generation}{suffix}")
-    if (row["result"] != "PASS" or row["series"] != SERIES or row["kind"] != kind
-            or row["remote_name"] not in names or type(row["bytes"]) is not int or row["bytes"] <= 0
+    if (row["series"] != SERIES or row["kind"] != kind
+            or type(row["bytes"]) is not int or row["bytes"] <= 0
             or not re.fullmatch(SHA, row["sha256"])):
+        raise ValueError
+    if row["result"] == "DRY_RUN" and "remote_name" not in row and generation is None:
+        return None  # Local build only. It never replaces a remote receipt.
+    if row["result"] != "PASS" or row["remote_name"] not in names:
         raise ValueError
     return day, generation, (row["remote_name"], row["sha256"], row["bytes"])
 
@@ -167,13 +171,14 @@ def checked_bytes(path, owner, limit, *, source=False):
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    fd = os.open("/", flags | os.O_DIRECTORY)
+    directory_flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", directory_flags)
     try:
         for position, part in enumerate(path.parts[1:], 1):
             directory = os.fstat(fd)
             if directory.st_uid not in (0, owner) or directory.st_mode & 0o022:
                 raise ValueError
-            successor = os.open(part, flags | (0 if position == len(path.parts) - 1 else os.O_DIRECTORY), dir_fd=fd)
+            successor = os.open(part, flags if position == len(path.parts) - 1 else directory_flags, dir_fd=fd)
             os.close(fd)
             fd = successor
         before = os.fstat(fd)

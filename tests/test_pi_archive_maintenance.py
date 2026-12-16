@@ -49,6 +49,25 @@ def test_ledger_matches_worker_and_separates_conflicts_gaps_and_failed_attempts(
     assert NOW.date().isoformat() not in result["missing"]
 
 
+def test_real_worker_dry_run_does_not_claim_or_hide_a_receipt():
+    dry = receipt(result="DRY_RUN")
+    del dry["remote_name"], dry["generation_id"]
+    assert DAY in api.inventory(wire(dry), NOW.date())["missing"]
+    for pair in [(dry, receipt()), (receipt(), dry)]:
+        assert api.inventory(wire(*pair), NOW.date())["ledger_pass_days"] == 1
+    with pytest.raises(ValueError):
+        api.inventory(wire({**dry, "bytes": False}), NOW.date())
+
+
+def test_installer_preserves_metadata_custody():
+    script = Path("deploy/pi/install-day-archive.sh").read_text()
+    assert 'ensure_spool_child meta 0751' in script
+    assert 'install -d -m "$mode" "$path"' in script
+    assert 'chmod "$mode" "$path"' in script
+    for name in ("requests", "work", "verify", "locks"):
+        assert "ensure_spool_child " + name + chr(10) in script
+
+
 def test_proposal_uses_only_missing_or_failed_days_and_binds_every_byte():
     data = wire(receipt())
     cmd = PREFIX + "plan-backfill 2"
@@ -137,6 +156,15 @@ def test_file_controls(tmp_path, monkeypatch):
     ledger.chmod(0o640)
     read = lambda: api.checked_bytes(Path("/ledger"), os.getuid(), 3)
     assert read() == b"abc"
+    meta = tmp_path / "meta"
+    meta.mkdir()
+    (meta / "receipt").write_bytes(b"abc")
+    (meta / "receipt").chmod(0o640)
+    meta.chmod(0o775)
+    with pytest.raises(ValueError):
+        api.checked_bytes(Path("/meta/receipt"), os.getuid(), 3)
+    meta.chmod(0o751)
+    assert api.checked_bytes(Path("/meta/receipt"), os.getuid(), 3) == b"abc"
     ledger.chmod(0o666)
     with pytest.raises(ValueError):
         read()
