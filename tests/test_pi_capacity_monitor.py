@@ -51,11 +51,12 @@ def test_main_records_capacity_without_notification(tmp_path: Path, monkeypatch)
         lambda _path: SimpleNamespace(total=2_000, used=1_000, free=1_000),
     )
     monkeypatch.setattr(monitor, "_now", lambda: _at(16))
+    monkeypatch.setattr(monitor.os, "statvfs", lambda _: SimpleNamespace(f_favail=123), raising=False)
     assert monitor.main(["--data-root", str(tmp_path), "--state", str(state)]) == 0
     saved = json.loads(state.read_text())
     assert saved["checked_at"] == _at(16).isoformat()
     assert saved["status"] == "critical"
-    assert saved["filesystem"] == {"total_bytes": 2000, "used_bytes": 1000, "free_bytes": 1000}
+    assert saved["filesystem"] == {"total_bytes": 2000, "used_bytes": 1000, "free_bytes": 1000, "free_inodes": 123}
     assert saved["samples"] == [{"day": "2026-08-16", "free_bytes": 1000}]
 
 
@@ -80,6 +81,7 @@ def test_capacity_service_is_independent_from_daily_ingest() -> None:
 
 def test_notification_cooldown_survives_skipped_monitor_samples(monkeypatch) -> None:
     sent: list[str] = []
+    monkeypatch.setattr(monitor, "_github_capacity_alert_status", lambda *_a, **_kw: "DELIVERED")
     monkeypatch.setattr(monitor, "email_configured", lambda: True)
     monkeypatch.setattr(
         monitor,
@@ -144,6 +146,7 @@ def test_smtp_disconnect_preserves_assessment_and_retries_after_backoff(
         attempts.append(clock[0])
         raise smtplib.SMTPServerDisconnected("private-server-response")
 
+    monkeypatch.setattr(monitor, "_github_capacity_alert_status", lambda *_a, **_kw: "FAILED")
     monkeypatch.setattr(monitor, "send_email", disconnect)
     args = ["--data-root", str(tmp_path), "--state", str(state_path), "--notify"]
     assert monitor.main(args) == 1
@@ -162,6 +165,7 @@ def test_smtp_disconnect_preserves_assessment_and_retries_after_backoff(
     assert waiting["notification"] == failed["notification"]
 
     clock[0] = base + timedelta(seconds=monitor.ALERT_RETRY_SECONDS)
+    monkeypatch.setattr(monitor, "_github_capacity_alert_status", lambda *_a, **_kw: "DELIVERED")
     monkeypatch.setattr(monitor, "send_email", lambda *_: attempts.append(clock[0]) is None)
     assert monitor.main(args) == 0
     sent = json.loads(state_path.read_text(encoding="utf-8"))
@@ -189,6 +193,7 @@ def test_capacity_escalation_bypasses_failed_warning_backoff(monkeypatch) -> Non
         free_bytes=50 * monitor.GIB, prior_samples=[], now=base,
     )
     sent = []
+    monkeypatch.setattr(monitor, "_github_capacity_alert_status", lambda *_a, **_kw: "DELIVERED")
     monkeypatch.setattr(monitor, "email_configured", lambda: True)
     monkeypatch.setattr(monitor, "send_email", lambda *_: sent.append(True) is None)
     assert monitor._maybe_notify(report, state, base)
