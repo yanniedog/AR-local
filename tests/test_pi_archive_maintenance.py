@@ -90,7 +90,7 @@ def test_proposal_uses_only_missing_or_failed_days_and_binds_every_byte():
     "plan-dates 2026-12-17", "plan-dates 2026-12-18", "plan-dates 2026-12-12,2026-12-12",
     "plan-dates 2026-12-13,2026-12-12", "plan-dates 2026-12-12/../etc", "plan-backfill 0",
     "plan-backfill 41", "plan-backfill 01", "plan-backfill １", "plan-backfill -1",
-    *("plan-dates " + day for day in api.GAPS),
+    *("plan-dates " + day for day in sorted(api.GAPS)),
 ])
 def test_unavailable_commands(bad):
     with pytest.raises(ValueError):
