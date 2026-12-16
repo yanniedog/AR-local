@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import math
 import re
-from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from cdr_deposit_bounds import balance_text
 from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
 from cdr_lvr import intersect_bounds, interval_tier, invalid_structured_bounds, minimum_inclusive, percent as lvr_percent
 from cdr_term_deposit_normalize import (
@@ -684,27 +684,6 @@ def normalize_feature_set(text: str, annual_fee: Optional[float]) -> str:
     return "basic"
 
 
-def _balance_text(value: Any) -> str:
-    """Canonical decimal amount, without float rounding or exponent expansion attacks."""
-    if value is None or isinstance(value, bool):
-        return ""
-    text = str(value).strip()
-    if len(text) > 128 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
-        return ""
-    try:
-        amount = Decimal(text)
-    except InvalidOperation:
-        return ""
-    if not amount:
-        return "0"
-    # Bound both sides of the point before fixed-point formatting. Decimal
-    # normalize() and the term formatter would round financial distinctions.
-    if amount.adjusted() > 127 or amount.as_tuple().exponent < -128:
-        return ""
-    result = format(amount, "f")
-    return result.rstrip("0").rstrip(".") if "." in result else result
-
-
 def parse_tier_bounds(rate_rec: Mapping[str, Any]) -> Tuple[str, str]:
     tiers = rate_rec.get("tiers")
     if not isinstance(tiers, list):
@@ -715,8 +694,8 @@ def parse_tier_bounds(rate_rec: Mapping[str, Any]) -> Tuple[str, str]:
         unit = str(tier.get("unitOfMeasure") or "").upper()
         if unit and unit not in ("DOLLAR", "AMOUNT"):
             continue
-        t_min = _balance_text(tier.get("minimumValue"))
-        t_max = _balance_text(tier.get("maximumValue"))
+        t_min = balance_text(tier.get("minimumValue"))
+        t_max = balance_text(tier.get("maximumValue"))
         if t_min or t_max:
             return (t_min, t_max)
     return ("", "")

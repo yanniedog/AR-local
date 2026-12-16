@@ -16,4 +16,4 @@ def test_dashboard_calculator_eligibility_contract():
         timeout=30, encoding="utf-8",
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "# pass 4" in result.stdout and "# fail 0" in result.stdout, result.stdout
+    assert "# pass 7" in result.stdout and "# fail 0" in result.stdout, result.stdout

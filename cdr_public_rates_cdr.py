@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from urllib.parse import urlparse
 
 from cdr_lending_disclosures import is_lending_loading
+from cdr_deposit_bounds import decode_product_detail
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_domain.identity import product_uid, provider_uid, rate_semantics
 from cdr_domain.public_pricing import canonical_bytes, decimal_value, semantic_id
@@ -106,7 +107,7 @@ def _material_notes(rates):
 
 
 def capture_pricing_source(source: bytes, *, source_url: str = "", checked_at: str = "", provider_id: str = "") -> str:
-    envelope = json.loads(source)
+    envelope = decode_product_detail(source)
     record = envelope.get("data", envelope)
     if not isinstance(record, Mapping):
         raise ValueError("public CDR product must be an object")
