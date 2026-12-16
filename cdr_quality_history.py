@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from cdr_quality_section_coverage import section_coverage_context
+from cdr_quality_relocations import previous_day_attribution
 
 
 def history_context(results: list[dict], current: dict | None) -> dict:
@@ -60,6 +61,7 @@ def history_context(results: list[dict], current: dict | None) -> dict:
         "unique_products_ever": len(seen_products), "products_absent_from_selected": absent,
         "absent_since_previous_observed_day": absent_since_previous,
         "absent_since_previous_ledger": absent_ledger,
+        "previous_day_attribution": previous_day_attribution(by_date, current),
         "providers_ever": {p: {"days": len(ds), "first": min(ds), "last": max(ds)} for p, ds in provider_days.items()},
         "failure_recurrence": dict(failures), "same_day_revision_comparisons": revisions,
         "section_coverage": section_coverage_context(by_date, current),
