@@ -10,6 +10,7 @@ from typing import Any, Mapping
 
 from app_payload_common import section_filter
 from cdr_product_classification import category_excludes_section
+from cdr_quality_relocations import capture_reference
 
 SECTIONS = ("Mortgage", "Savings", "TD")
 ACCOUNTING_VERSION = 1
@@ -48,6 +49,7 @@ def product_rows_digest(products: list[dict]) -> str:
     for product in products:
         values = {key: str(product.get(key) or "") for key in fields}
         values["details_json"] = json.loads(product.get("details_json") or "null")
+        values.update(capture_reference(product))
         rows.append(canonical_digest(values))
     return canonical_digest(sorted(rows))
 
@@ -110,11 +112,15 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
     identities = {(p.get("dataset"), p.get("provider"), p.get("product_id")) for p in products}
     by_provider: dict[str, dict] = defaultdict(lambda: {"products": 0, "rates": 0, "published_rates": 0})
     fingerprints = {}
+    duplicate_identities = set()
     for product in products:
         by_provider[str(product.get("provider") or "")]["products"] += 1
         # Stable provider/product identity; names and legacy product_key can change.
         identity = canonical_digest([product.get("dataset"), product.get("provider"), product.get("product_id")])
-        fingerprints[identity] = {"provider": product.get("provider"), "product_id": product.get("product_id"),
+        if identity in fingerprints:
+            duplicate_identities.add(identity)
+        fingerprints[identity] = {**capture_reference(product),
+                                  "provider": product.get("provider"), "product_id": product.get("product_id"),
                                   "dataset": product.get("dataset"), "sha256": canonical_digest({
                                       k: v for k, v in product.items()
                                       if k not in {"id", "run_date", "source_file"}})}
@@ -161,7 +167,8 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
         "published_rate_digests": {section: rate_rows_digest([r for r in rates
                                     if r.get("dataset") == section and exclusion_reason(r) is None]) for section in SECTIONS},
         "source_product_keys_sha256": canonical_digest(sorted(product_counts.keys() - {""})),
-        "products": fingerprints, "duplicate_product_keys": {k: n for k, n in product_counts.items() if n > 1},
+        "products": fingerprints, "ambiguous_capture_identities": sorted(duplicate_identities),
+        "duplicate_product_keys": {k: n for k, n in product_counts.items() if n > 1},
         "missing_product_keys": product_counts.get("", 0), "duplicate_exact_rate_rows": sum(n - 1 for n in row_hashes.values()),
         "invalid_rate_rows": invalid, "orphan_rate_rows": orphan,
         "excluded_rate_evidence": excluded_rows,
