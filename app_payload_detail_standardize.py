@@ -661,10 +661,14 @@ def enrich_standardized_core_rows(
             row["has_lender_website"] = bool(links.get("productPageUrl"))
         struct = _normalized_rate_structure(row, section)
         if struct:
-            row["rate_structure"] = struct
+            row.setdefault("rate_structure", struct)
         if section == "Mortgage":
             bounds = parse_lvr_tier_bounds(row.get("lvr_tier"))
-            if bounds:
+            # Preserve an explicit interval as a unit. Filling a missing endpoint
+            # from display text could turn a one-sided bound into a different offer.
+            if bounds and not any(field in row for field in (
+                "lvr_min", "lvr_min_inclusive", "lvr_max", "lvr_max_inclusive",
+            )):
                 row.update(bounds)
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from app_payload_secure_upload import secure_upload, publication_key, validate_upload_paths, decode_public_bytes
 from release_transport import OVERHEAD
 
+import hashlib
 import json
 import os
 import re
@@ -38,7 +39,6 @@ from app_payload_common import (
     is_rolling_tag,
     release_display_title,
     release_title,
-    _load_json,
 )
 def _gh_available() -> Optional[str]:
     return shutil.which("gh")
@@ -354,7 +354,9 @@ def publish_payload(
     manifest_path = payload_dir / "manifest.json"
     if not manifest_path.exists():
         raise FileNotFoundError(f"no manifest.json in {payload_dir} (run build first)")
-    manifest = _load_json(manifest_path)
+    validate_upload_paths([manifest_path])
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
     from app_payload_revisions import revision_mode_enabled
     from app_payload_v2_archive import is_archive_tag
 
@@ -430,6 +432,14 @@ def publish_payload(
         data_assets = [payload_dir / entry['name'] for key, entry in inventory
                        if not key.startswith(tuple(lane + '_' for lane in LANES))]
 
+    # Current descriptors already bind content. Older name-only descriptors
+    # need an explicit snapshot hash for the same encrypted upload/readback.
+    expected = {entry["name"]: entry["sha256"] for _, entry in inventory if "sha256" in entry}
+    for asset in data_assets:
+        if asset.name not in expected:
+            expected[asset.name] = hashlib.sha256(asset.read_bytes()).hexdigest()
+    expected[manifest_path.name] = hashlib.sha256(manifest_bytes).hexdigest()
+
     # Ensure the release/tag exists (idempotent). All calls use a fixed argv with
     # shell=False and a timeout; repo/tag/paths are operator-controlled, not untrusted.
     # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
@@ -473,14 +483,17 @@ def publish_payload(
         for start in range(0, len(to_upload), batch_size):
             secure_upload(
                 [gh, "release", "upload", tag, *[str(a) for a in to_upload[start:start+batch_size]], "--repo", repo],
-                runner=_app_payload("subprocess").run, check=True, timeout=SUBPROCESS_UPLOAD_TIMEOUT_SEC,
+                runner=_app_payload("subprocess").run, expected_sha256=expected,
+                check=True, timeout=SUBPROCESS_UPLOAD_TIMEOUT_SEC,
             )
     from app_payload_revisions_github import GitHubRevisionStore
     store = GitHubRevisionStore(repo, gh=gh)
     for asset in data_assets:
         # A content-addressed name does not prove encryption. Legacy plaintext
         # requires separately verified migration before ordinary publication.
-        if store.read(tag, asset.name, max(asset.stat().st_size, 1), require_encrypted=True) != asset.read_bytes():
+        observed = store.read(tag, asset.name, max(asset.stat().st_size, 1), require_encrypted=True)
+        if (observed is None or hashlib.sha256(observed).hexdigest() != expected[asset.name]
+                or observed != asset.read_bytes()):
             raise RevisionError("public asset failed encrypted byte verification")
     # ...then replace manifest.json last, so it only ever points at assets already live.
     # First check the live manifest, distinguishing present / missing / transient-error.
@@ -519,12 +532,11 @@ def publish_payload(
         with pre_promotion_fence() if pre_promotion_fence else nullcontext():
             if pre_promotion_guard:
                 pre_promotion_guard()
-            expected = manifest_path.read_bytes()
-            if store.read(tag, "manifest.json", require_encrypted=True) != expected:
+            if store.read(tag, "manifest.json", require_encrypted=True) != manifest_bytes:
                 raise RevisionError("compatibility alias changed during retry")
         if tag == DEFAULT_TAG:
             from publication_status import publish as publish_status
-            publish_status(store, expected)
+            publish_status(store, manifest_bytes)
         print(f"[app_payload] verified existing revision run_date={our_run_date} tag={tag}")
         return True
 
@@ -552,7 +564,8 @@ def publish_payload(
         try:
             # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
             secure_upload(
-                [gh, "release", "upload", tag, str(manifest_path), "--repo", repo, "--clobber"], runner=_app_payload("subprocess").run,
+                [gh, "release", "upload", tag, str(manifest_path), "--repo", repo, "--clobber"],
+                runner=_app_payload("subprocess").run, expected_sha256=expected,
                 check=True, timeout=SUBPROCESS_UPLOAD_TIMEOUT_SEC,
             )
         except subprocess.SubprocessError:
@@ -577,11 +590,11 @@ def publish_payload(
                 else:
                     print(f"[app_payload] not restoring backup (live recheck={recheck}); avoiding a clobber")
             raise
-    if store.read(tag, "manifest.json", require_encrypted=True) != manifest_path.read_bytes():
+    if store.read(tag, "manifest.json", require_encrypted=True) != manifest_bytes:
         raise RevisionError("compatibility alias failed encrypted manifest verification")
     if tag == DEFAULT_TAG and manifest.get('payload_revision'):
         from publication_status import publish as publish_status
-        publish_status(store, manifest_path.read_bytes())
+        publish_status(store, manifest_bytes)
     print(
         f"[app_payload] publish succeeded run_date={our_run_date} tag={tag} repo={repo} "
         f"manifest_replaced=true new_data_assets={len(to_upload)} exit=0"

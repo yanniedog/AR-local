@@ -40,6 +40,7 @@ def test_sibling_tiers_and_conflicts_cannot_silently_fill_a_gap():
     row, = case(entries=[other, same])["bonus"]
     assert row["state"] == "conflict" and row["depositCents"] == [1000, 200000]
     assert row["sources"] == ["term", 1]
+    assert row["measurements"] == [{"kind": "activity", "value": 5, "sources": ["term"]}]
     tier = {**same, "tierSourcePointer": "/depositRates/0/tiers/0"}
     row, = case("", [tier])["bonus"]
     assert row["state"] == "unscoped" and not row["depositCents"]
@@ -69,6 +70,7 @@ def test_missing_inventory_among_published_products_is_drift_but_legacy_remains_
             "sections": {s: {"rates": [{"product_key": s}]} for s in ("Mortgage", "TD", "Savings")}}
     details = {"products": {s: {} for s in core["sections"]}}
     assert not audit(core, details)["inconsistent"]
+    details["decision_measurement_version"] = 1
     attach_decision_facts(details["products"], core["sections"])
     assert not audit(core, details)["inconsistent"]
     del details["products"]["TD"]["decisionFacts"]
