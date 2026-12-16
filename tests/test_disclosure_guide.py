@@ -29,6 +29,11 @@ def edition():
 
 
 def case(key):
+    if key == "QBANK|S70_Bonus|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver":
+        q = json.loads(Path(__file__).with_name("fixtures").joinpath("qbank-bonus-20261217.json").read_bytes())
+        assert q["manifestSha256"] == "b9f45ac3ad8bfd6fb7bb107f817511853c708d9b13f4a317861e9d88f68571a1"
+        assert all(row["product_key"] == key for row in q["rows"])
+        return {key: q["detail"]}, {"Savings": {"rates": q["rows"]}}
     core, details = edition()
     if key not in details["products"]:
         path = Path(__file__).with_name("fixtures") / "saver-measurements-20261216.json.gz"
@@ -74,32 +79,36 @@ def test_daily_command_retains_bank_drift_and_rechecks_the_selected_edition(tmp_
 def test_exact_current_overview_and_identity_with_no_invented_tier(key):
     products, sections = case(key)
     source = copy.deepcopy(products[key])
+    review = SOURCES["rules"][key].get("reviewed", DAY)
+    if review > DAY:
+        attach_decision_facts(products, sections, DAY)
+        assert "productRule" not in products[key].get("decisionGuide", {})
     for day in ("2026-12-15", "2027-02-15", None, "invalid"):
         attach_decision_facts(products, sections, day)
         assert "productRule" not in products[key].get("decisionGuide", {})
-    attach_decision_facts(products, sections, DAY)
+    attach_decision_facts(products, sections, review)
     entry = products[key]
     assert entry["decisionGuide"]["productRule"] == SOURCES["rules"][key]
     facts = {key: entry["decisionFacts"]}
-    _, report = reconcile_guides(DAY, products, facts, sections)
+    _, report = reconcile_guides(review, products, facts, sections)
     assert not report["guideDrift"]
     entry["decisionGuide"]["reviewed"] = "2026-12-01"
-    assert reconcile_guides(DAY, products, facts, sections)[1]["guideDrift"] == [key]
+    assert reconcile_guides(review, products, facts, sections)[1]["guideDrift"] == [key]
     del entry["decisionGuide"]
-    assert reconcile_guides(DAY, products, facts, sections)[1]["guideDrift"] == [key]
+    assert reconcile_guides(review, products, facts, sections)[1]["guideDrift"] == [key]
     for edit in ({"isTailored": True}, {"productId": "other"}, {"name": "other"},
                  {"dataset": "TD"}, {"provider": "other"}, {"provider": None}):
         products[key] = copy.deepcopy(source)
         products[key]["standardized"]["identity"].update(edit)
-        attach_decision_facts(products, sections, DAY)
+        attach_decision_facts(products, sections, review)
         assert "productRule" not in products[key].get("decisionGuide", {})
     products[key] = copy.deepcopy(source)
     products[key]["displayIdentity"]["provider"] = "other"
-    attach_decision_facts(products, sections, DAY)
+    attach_decision_facts(products, sections, review)
     assert "productRule" not in products[key].get("decisionGuide", {})
     products[key] = copy.deepcopy(source)
     products[key]["links"]["overview"] += "?moved"
-    attach_decision_facts(products, sections, DAY)
+    attach_decision_facts(products, sections, review)
     assert "productRule" not in products[key].get("decisionGuide", {})
 
 

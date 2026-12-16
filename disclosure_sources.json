@@ -3,6 +3,15 @@
   "reviewed": "2026-12-16",
   "reviewBy": "2027-02-14",
   "rules": {
+    "QBANK|S70_Bonus|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver": {
+      "overview": "https://www.qbank.com.au/products/accounts/savings-accounts/bonus-saver/",
+      "url": "https://qbank.com.au/banking-accounts/savings-accounts/bonus-saver/",
+      "reviewed": "2026-12-17",
+      "deposit": 20000,
+      "withdrawals": 0,
+      "cap": 100000000,
+      "memberLimit": 1
+    },
     "Hume Bank|S2V1|TRANS_AND_SAVINGS_ACCOUNTS|Clancy Koala": {
       "overview": "https://www.humebank.com.au/savings/clancy-koala-account/",
       "url": "https://www.humebank.com.au/savings/clancy-koala-account/",

@@ -1,4 +1,11 @@
 {
+  "https://qbank.com.au/banking-accounts/savings-accounts/bonus-saver/": {
+    "markers": [
+      "deposit a minimum of $200 per month and don’t make any withdrawals during that month",
+      "bonus interest rate is capped at a maximum balance of $1,000,000",
+      "limited to one bonus saver account per member"
+    ]
+  },
   "https://www.humebank.com.au/savings/clancy-koala-account/": {
     "markers": [
       "clancy koala",

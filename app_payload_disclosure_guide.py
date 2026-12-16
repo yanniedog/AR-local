@@ -110,7 +110,8 @@ def guide(key, detail, inventory, day, occurrences, *, original_catalog=None):
     if current(day, sources) and (url or rule) and _matches_brand(key, detail, brands):
         if url and gaps:
             result["providerReference"] = url
-        if rule and (detail.get("links") or {}).get("overview") == rule["overview"]:
+        if (rule and date.fromisoformat(day) >= date.fromisoformat(rule.get("reviewed", sources["reviewed"]))
+                and (detail.get("links") or {}).get("overview") == rule["overview"]):
             result["productRule"] = rule.copy()
             amounts = {n for b in bonus for n in b["depositCents"]}
             if clues:
