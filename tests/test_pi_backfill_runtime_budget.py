@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import pi_shared_queue_policy
+from scripts import pi_archive_maintenance
 
 ROOT = Path(__file__).resolve().parents[1]
 HOBART = ZoneInfo("Australia/Hobart")
@@ -78,18 +79,20 @@ def _assert_admitted(now_hobart: datetime, max_runtime: int, wait_timeout: int) 
         (".github/workflows/pi-payload-backfill.yml", "publish", 23, 55, 1200),
         (".github/workflows/pi-payload-backfill.yml", "report", 21, 15, 1200),
         (".github/workflows/pi-payload-backfill.yml", "inventory", 23, 55, 1000),
-        (".github/workflows/pi-day-archive-backfill.yml", "backfill", 5, 45, 20400),
-        (".github/workflows/pi-day-archive-backfill.yml", "backfill", 21, 15, 9780),
-        (".github/workflows/pi-day-archive-backfill.yml", "dates", 21, 15, 9780),
+        (".github/workflows/pi-day-archive-backfill.yml", "plan-backfill", 5, 45, 20400),
+        (".github/workflows/pi-day-archive-backfill.yml", "plan-backfill", 21, 15, 9780),
+        (".github/workflows/pi-day-archive-backfill.yml", "plan-dates", 21, 15, 9780),
         (".github/workflows/pi-day-archive-backfill.yml", "status", 23, 55, 600),
     ],
 )
 def test_backfill_workflow_budget_fits_before_ingest_window(
     workflow: str, mode: str, hour: int, minute: int, expected_cap: int
 ) -> None:
-    script = _extract_budget_script(workflow)
     now = datetime(2026, 12, 3, hour, minute, 0, tzinfo=HOBART)
-    max_runtime, wait_timeout = _eval_budget(script, mode, now)
+    if "day-archive" in workflow:
+        max_runtime, wait_timeout = pi_archive_maintenance.budget(mode, now)
+    else:
+        max_runtime, wait_timeout = _eval_budget(_extract_budget_script(workflow), mode, now)
     assert max_runtime == expected_cap
     assert 60 <= wait_timeout <= 1800
     _assert_admitted(now, max_runtime, wait_timeout)
@@ -102,16 +105,19 @@ def test_backfill_workflow_budget_fits_before_ingest_window(
         (".github/workflows/pi-payload-backfill.yml", "publish", 1, 0),
         (".github/workflows/pi-payload-backfill.yml", "publish", 2, 30),
         (".github/workflows/pi-payload-backfill.yml", "report", 3, 29),
-        (".github/workflows/pi-day-archive-backfill.yml", "backfill", 0, 15),
+        (".github/workflows/pi-day-archive-backfill.yml", "plan-backfill", 0, 15),
         (".github/workflows/pi-day-archive-backfill.yml", "status", 1, 0),
-        (".github/workflows/pi-day-archive-backfill.yml", "dates", 2, 30),
-        (".github/workflows/pi-day-archive-backfill.yml", "backfill", 3, 29),
+        (".github/workflows/pi-day-archive-backfill.yml", "plan-dates", 2, 30),
+        (".github/workflows/pi-day-archive-backfill.yml", "plan-backfill", 3, 29),
     ],
 )
 def test_backfill_workflow_budget_fails_fast_near_or_inside_ingest_window(
     workflow: str, mode: str, hour: int, minute: int
 ) -> None:
-    script = _extract_budget_script(workflow)
     now = datetime(2026, 12, 4, hour, minute, 0, tzinfo=HOBART)
-    with pytest.raises(SystemExit):
-        _eval_budget(script, mode, now)
+    if "day-archive" in workflow:
+        with pytest.raises(ValueError):
+            pi_archive_maintenance.budget(mode, now)
+    else:
+        with pytest.raises(SystemExit):
+            _eval_budget(_extract_budget_script(workflow), mode, now)
