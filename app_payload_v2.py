@@ -9,6 +9,9 @@ from __future__ import annotations
 from app_payload_secure_upload import secure_upload, publication_key, validate_upload_paths, decode_public_bytes
 from release_transport import OVERHEAD
 
+from datetime import date as calendar_date
+from functools import lru_cache
+
 import gzip
 import hashlib
 import json
@@ -119,6 +122,22 @@ def _standard_best_for_day(
     return best, aliases, sections, excluded
 
 
+@lru_cache(maxsize=MAX_HISTORY_DATES)
+def _day_number(day: str) -> Optional[int]:
+    try:
+        parsed = calendar_date.fromisoformat(day)
+    except ValueError:
+        return None
+    # Python also accepts compact dates and ISO week dates. Only YYYY-MM-DD
+    # names participate in the lexically sorted publication calendar.
+    return parsed.toordinal() if parsed.isoformat() == day else None
+
+
+def _consecutive_days(before: str, after: str) -> bool:
+    prior = _day_number(before)
+    return prior is not None and _day_number(after) == prior + 1
+
+
 def _moves(series: List[Optional[float]], dates: List[str]) -> List[Dict[str, Any]]:
     events: List[Dict[str, Any]] = []
     previous: Optional[float] = None
@@ -128,7 +147,8 @@ def _moves(series: List[Optional[float]], dates: List[str]) -> List[Dict[str, An
             # reappearance when the actual change could have happened earlier.
             previous = None
             continue
-        if previous is not None and abs(value - previous) > _MOVE_EPSILON:
+        if (previous is not None and abs(value - previous) > _MOVE_EPSILON
+                and _consecutive_days(dates[index - 1], dates[index])):
             events.append(
                 {
                     "date": dates[index],
@@ -160,7 +180,8 @@ def build_product_history(exports_dir: Path, *, run_date: str) -> Dict[str, Any]
     """Build standard-only per-product best-rate history; never interpolate gaps."""
     # Runs are retained indefinitely; publish the latest window the contract allows so
     # the build keeps working once the archive passes MAX_HISTORY_DATES days.
-    dates = app_payload_mobile._history_dates(exports_dir, run_date)[-MAX_HISTORY_DATES:]
+    candidates = app_payload_mobile._history_dates(exports_dir, run_date)
+    dates = [day for day in candidates if _day_number(day) is not None][-MAX_HISTORY_DATES:]
     identities: Dict[str, List[Optional[float]]] = {}
     aliases_by_identity: Dict[str, set[str]] = {}
     alias_dates: Dict[str, set[str]] = {}
