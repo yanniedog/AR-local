@@ -14,7 +14,7 @@ COMPILER_PARTS = tuple(
     Path(__file__).parent / "contracts" / name
     for name in ("browse-compiler.cjs", "browse-pages.cjs")
 )
-COMPILER_SHA = "bfed28bb13f8df755d299ffad8e3422112c186436af7f76b68fe1a0e32e03318"
+COMPILER_SHA = "c4ef1cb1ff0c713fe9f156d19c115f52cab688cce3dabcf378d08a9f6ae93b19"
 MAX_PRODUCTS = 16384
 MAX_CORE_DECODED = 48 * 1024 * 1024
 MAX_DETAILS_DECODED = 144 * 1024 * 1024
