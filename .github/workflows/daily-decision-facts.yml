@@ -24,7 +24,22 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         if: always()
         with:
-          name: product-disclosures
+          name: product-disclosures-${{ github.run_id }}-${{ github.run_attempt }}
           path: decision-facts.json
           if-no-files-found: error
           retention-days: 30
+      - name: Confirm the audited revision is still selected
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from app_payload_decision_audit import MIB, _fetch
+
+          report = json.loads(Path("decision-facts.json").read_bytes())
+          day = report["summary"]["date"]
+          index = json.loads(_fetch("app-payload-latest/dates-index.json", 8 * MIB))
+          # The verified manifest digest binds the date and revision tag.
+          if (index["latest_date"] != day or
+                  index["revision_heads"][day]["manifest_sha256"] != report["manifestSha256"]):
+              raise SystemExit("Published edition changed during audit. Rerun for the latest revision.")
+          PY
