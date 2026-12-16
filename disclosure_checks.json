@@ -1,0 +1,207 @@
+{
+  "https://www.humebank.com.au/savings/clancy-koala-account/": {
+    "markers": [
+      "clancy koala",
+      "$10 or more was deposited and no withdrawals",
+      "5pm on the last day"
+    ]
+  },
+  "https://www.humebank.com.au/savings/reward-saver-account/": {
+    "markers": [
+      "reward saver",
+      "$10 or more was deposited and no withdrawals",
+      "5pm on the last day"
+    ]
+  },
+  "https://horizonbank.com.au/savings/youth-accounts/super-saver/": {
+    "markers": [
+      "super saver",
+      "$2 minimum monthly deposit and no withdrawals"
+    ]
+  },
+  "https://horizonbank.com.au/savings/youth-accounts/youth-reward-saver/": {
+    "markers": [
+      "youth reward saver",
+      "$10 or more is deposited and no withdrawals"
+    ]
+  },
+  "https://lcu.com.au/product/savvy-saver-account/": {
+    "markers": [
+      "savvy saver",
+      "deposit at least $200",
+      "no withdrawals"
+    ]
+  },
+  "https://www.gmcu.com.au/banking/savings-accounts/view-all-savings-accounts": {
+    "markers": [
+      "advantage saver",
+      "deposit at least $20 and make no withdrawals"
+    ]
+  },
+  "https://geelongbank.com.au/savings-loans/savings-investment-accounts/young-achievers-savings-account/": {
+    "markers": [
+      "young achiever",
+      "make a deposit and no withdrawals per calendar month"
+    ]
+  },
+  "https://geelongbank.com.au/savings-loans/savings-investment-accounts/isaver-account/": {
+    "markers": [
+      "isaver",
+      "$200 per calendar month",
+      "bonus payable on amounts up to $250,000"
+    ]
+  },
+  "https://bankofus.com.au/save-up": {
+    "markers": [
+      "save up",
+      "$50.00 per month and make no withdrawals"
+    ]
+  },
+  "https://bankofus.com.au/spring-load": {
+    "markers": [
+      "spring load",
+      "more than five (5) withdrawals or transfers"
+    ]
+  },
+  "https://bankofus.com.au/stash-n-splash": {
+    "markers": [
+      "stash",
+      "more than 5 withdrawals or transfers"
+    ]
+  },
+  "https://www.bankwaw.com.au/save/for-your-kids/star-saver": {
+    "markers": [
+      "star saver",
+      "monthly deposit of $20 and no withdrawals"
+    ]
+  },
+  "https://www.bankwaw.com.au/save/for-you/bonus-saver": {
+    "markers": [
+      "bonus saver",
+      "depositing at least $250 and making no withdrawals"
+    ]
+  },
+  "https://www.bankwaw.com.au/save/for-you/youth-saver": {
+    "markers": [
+      "youth saver",
+      "depositing at least $50 and making no withdrawals"
+    ]
+  },
+  "https://dr.policecu.com.au/PCUDocuments/Savings_and_Investment_Interest_Rates.pdf": {
+    "sha256": "6ab227fb373d6b539e6758440e62d085cb788b68a11b1344a272af50d2c72bfd"
+  },
+  "https://woolworthsteambank.com.au/bonus-saver-account/": {
+    "markers": [
+      "bonus saver",
+      "minimum of $100 each month with no withdrawals",
+      "up to balances of $100,000"
+    ]
+  },
+  "https://mystate.com.au/bank-accounts/saving-accounts/bonus-saver-account/": {
+    "markers": [
+      "bonus saver",
+      "at least $20",
+      "5 eligible visa debit",
+      "transfers between your accounts",
+      "returned payments"
+    ]
+  },
+  "https://mystate.com.au/wp-content/uploads/terms_savings_nlo.pdf": {
+    "sha256": "497f9a9db89382b9e7e7a719a77b8b4b493ea1464a3b9e4a5afbdf0712d174f6"
+  },
+  "https://firstoptionbank.com.au/wp-content/uploads/2026/11/1009-Deposit-Rate-Schedule-v2026.12-December.pdf": {
+    "sha256": "57aa6df5d52427d905fae817fae4e18ed2d2dbf44e812a6dd75d048a0465aa9b"
+  },
+  "https://www.ddbank.com.au/rates-and-fees/home-loan-interest-rates/": {
+    "markers": [
+      "explore our home loan interest rates",
+      "customer loan fees and charges"
+    ]
+  },
+  "https://www.ddbank.com.au/app/uploads/2026/12/INF_0053-Conditions-of-Use-03_12_2026.pdf": {
+    "sha256": "92c788776bf0553d2dc4951e70183ec66940060b793682198e9baa6f9018dbd0"
+  },
+  "https://www.arabbank.com.au/about/pds-fees": {
+    "markers": [
+      "product disclosure statement",
+      "fees & charges"
+    ]
+  },
+  "https://australianmilitarybank.com.au/disclosuredocuments/": {
+    "markers": [
+      "disclosure documents",
+      "australian military bank"
+    ]
+  },
+  "https://www.policebank.com.au/important-documents": {
+    "markers": [
+      "schedule of fees and charges",
+      "terms and conditions"
+    ]
+  },
+  "https://www.greatsouthernbank.com.au/help-and-contact/managing-your-accounts/fees": {
+    "markers": [
+      "great southern bank",
+      "fees"
+    ]
+  },
+  "https://mortgagehouse.com.au/compare-loans/": {
+    "markers": [
+      "compare home loan fees",
+      "mortgage house"
+    ]
+  },
+  "https://firstoptionbank.com.au/deposit-rates/": {
+    "document": "/wp-content/uploads/2026/11/1009-Deposit-Rate-Schedule-v2026.12-December.pdf"
+  },
+  "https://www.boq.com.au/personal/bank-and-save/smart-saver": {
+    "markers": [
+      "smart saver",
+      "$1,000",
+      "external australian bank",
+      "5 or more"
+    ]
+  },
+  "https://www.boq.com.au/personal/bank-and-save/future-saver": {
+    "markers": [
+      "future saver",
+      "$1,000",
+      "external australian bank",
+      "5 or more"
+    ]
+  },
+  "https://www.greatsouthernbank.com.au/banking/savings-accounts/goal-saver": {
+    "markers": [
+      "goal saver",
+      "everyday edge",
+      "$500",
+      "5 visa",
+      "prior to the last day"
+    ]
+  },
+  "https://www.greatsouthernbank.com.au/banking/savings-accounts/home-saver": {
+    "markers": [
+      "home saver",
+      "everyday edge",
+      "$2,000",
+      "5 visa",
+      "prior to the last day"
+    ]
+  },
+  "https://www.bcu.com.au/everyday-banking/savings-accounts/boss-saver/": {
+    "markers": [
+      "boss saver",
+      "$500 from an external account",
+      "at least 5 eligible visa",
+      "uncleared transactions"
+    ]
+  },
+  "https://www.pnbank.com.au/bank-and-save/savings-accounts/savvy-saver/": {
+    "markers": [
+      "savvy saver",
+      "$500 from an external account",
+      "at least 5 eligible visa",
+      "uncleared transactions"
+    ]
+  }
+}
