@@ -6,22 +6,20 @@ apply their ordinary eligibility/profile filters before aggregating history.
 """
 from __future__ import annotations
 
-import json
 import math
+from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from time import monotonic
 
-from app_payload_common import CORE_RATE_FIELDS, VALID_SECTIONS, compact, section_filter
+from app_payload_common import VALID_SECTIONS, section_filter
 from app_payload_mobile import _history_dates
 from app_payload_bank_rate_source import historical_banks
-from app_payload_tier_identity import OBSERVATIONS as OBSERVATION_FIELDS, tier_identity
-
-
-def tier_signature(row):
-    return json.dumps(tier_identity(row),
-                      sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+from app_payload_tier_identity import (
+    OBSERVATIONS as OBSERVATION_FIELDS, comparable, project_core_rate, reused_occurrences,
+    scalar_scope, tier_signature,
+)
 
 
 def rate_percent(value):
@@ -110,7 +108,11 @@ class _History:
         index = self.date_index[day]
         for section in VALID_SECTIONS:
             buckets = {}
-            for row in rows_by_section.get(section, []):
+            rows = rows_by_section.get(section, [])
+            repeated = reused_occurrences(rows)
+            for row in rows:
+                if not comparable(row, repeated):
+                    continue
                 tier = self.ids[section].get(tier_signature(row))
                 value = rate_percent(row.get("rate"))
                 if tier is not None and value is None:
@@ -132,12 +134,17 @@ class _History:
         moves = {}
         for section in VALID_SECTIONS:
             by_product = {}
+            multiplicity = Counter(self.row_tiers[section])
             for row, tier in zip(self.core["sections"][section]["rates"], self.row_tiers[section]):
                 index = row.get("rate_index")
-                if not row.get("product_key") or type(index) is not int:
+                if not scalar_scope(row):
+                    row["exact_alert_eligible"] = False
+                if not row.get("product_key") or type(index) is not int or index < 1:
                     continue
-                move = latest_tier_move(self.dates, self.sections[section][tier], rate_percent(row.get("rate")),
-                                        max(self.last_gap, self.last_invalid.get((section, tier), -1)))
+                move = None
+                if multiplicity[tier] == 1 and row.get("exact_alert_eligible") is not False:
+                    move = latest_tier_move(self.dates, self.sections[section][tier], rate_percent(row.get("rate")),
+                                            max(self.last_gap, self.last_invalid.get((section, tier), -1)))
                 entries = by_product.setdefault(row["product_key"], {})
                 # An index collision cannot identify a selected occurrence.
                 entries[index] = None if index in entries else move
@@ -177,10 +184,10 @@ def bank_rate_history_rows(core, exports_dir):
         banks = historical_banks(exports_dir, day, unavailable, sources, product_consumer=projected.consume)
         rows = [row for row in (banks.get("rates") or [])
                 if isinstance(row, dict)]
-        sections = {section: [compact({k: row.get(k) for k in CORE_RATE_FIELDS})
-                                       for row in rows if row.get("dataset") == section
-                                       and section_filter(section, row)]
-                              for section in VALID_SECTIONS}
+        sections = {}
+        for section in VALID_SECTIONS:
+            sections[section] = [project_core_rate(row, section) for row in rows
+                                 if row.get("dataset") == section and section_filter(section, row)]
         history.observe(day, sections)
         evidence = projected.result
         catalogue.observe(day, sections, lambda row, section: evidence.get(row.get("product_key"), UNKNOWN),

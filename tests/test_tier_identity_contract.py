@@ -7,6 +7,8 @@ from app_payload_bank_rates import OBSERVATION_FIELDS, tier_signature
 
 def test_tier_identity_v1():
     spec = json.loads((Path(__file__).parents[1] / "contracts/rate-tier-identity-v1.json").read_text())
+    from app_payload_tier_identity import TIER_RATE_FIELDS
+    assert set(spec["descriptorFields"]) <= set(TIER_RATE_FIELDS)
     assert spec["version"] == 1
     assert sorted(spec["observationFields"]) == sorted(OBSERVATION_FIELDS)
     descriptor = dict(product_key="p", lvr_tier="60-70", currency="GBP", interest_payment="P6M",
@@ -43,3 +45,78 @@ def test_sparse_day_breaks_exact_move_even_with_constant_tail():
     for rates in (["0.04", "0.05", "0.05", "0.05"], ["0.04", "0.04", "0.05", "0.05"]):
         attach_history(core, [(day, {"TD": [dict(row, rate=r)]}) for day, r in zip(dates, rates)], dates)
         assert core["exact_rate_moves"]["TD"] == {}
+
+
+def _published_row(section):
+    from tests.test_app_payload_bank_catalogue import FIXTURE
+    return json.loads(FIXTURE.read_bytes())["observations"][-1]["sections"][section][0]
+
+
+def _core(section, rows):
+    return {"run_date": "2026-09-26", "sections": {s: {"rates": rows if s == section else []}
+                                                  for s in ("Mortgage", "Savings", "TD")}}
+
+
+def test_explicit_eligibility_survives_export_projection_and_enrichment(tmp_path):
+    from app_payload_bank_rates import embed_bank_rate_history
+    from app_payload_tier_identity import project_core_rate
+    from app_payload_detail_standardize import enrich_standardized_core_rows
+
+    # Deliberate conflicts with the projected ribbon and display LVR label.
+    row = dict(_published_row("Mortgage"), dataset="Mortgage", rate_family="lending",
+               currency="AUD", rate_structure="fixed", lvr_min=65, lvr_min_inclusive=True)
+    selected = project_core_rate(row, "Mortgage")
+    enrich_standardized_core_rows([selected], {}, "Mortgage")
+    assert selected["rate_structure"] == "fixed" and "lvr_max" not in selected
+    for day, observation in [("2026-09-25", dict(row, currency="USD", rate="0.063")), ("2026-09-26", row)]:
+        folder = tmp_path / "dashboard-cache" / day
+        folder.mkdir(parents=True)
+        (folder / "banks.json").write_text(json.dumps({"rates": [observation]}))
+    current = _core("Mortgage", [selected])
+    embed_bank_rate_history(current, tmp_path)
+    tiers = current["bank_rate_history_catalogue"]["sections"]["Mortgage"]
+    assert len(tiers) == 2
+    assert all(t["row"]["rate_structure"] == "fixed" and t["row"]["lvr_min"] == 65 for t in tiers)
+    assert {t["row"]["currency"] for t in tiers} == {"USD", "AUD"}
+    assert current["bank_rate_history"]["sections"]["Mortgage"] == [[[1, 1, [6.29]]]]
+    assert current["exact_rate_moves"]["Mortgage"] == {}
+
+
+def test_duplicate_offers_and_reused_positions_break_exact_history():
+    from app_payload_bank_rates import attach_history
+
+    days = ["2026-09-25", "2026-09-26"]
+    row = _published_row("TD")
+    old = dict(row, rate="0.052")
+
+    def moves(current, prior):
+        core = _core("TD", current)
+        attach_history(core, [(days[0], {"TD": prior}), (days[1], {"TD": [row]})], days)
+        return core["exact_rate_moves"]["TD"]
+
+    assert moves([row], [old])
+    assert not moves([row, dict(row, rate_index=2)], [old])
+    assert not moves([row, dict(row, term="P6M")], [old])
+    assert not moves([row], [old, dict(old, currency="USD")])
+    assert not moves([row], [old, dict(old, rate_index=2)])
+
+
+def test_provider_events_compare_only_unique_winning_tiers():
+    from app_payload_mobile import _provider_events, _section_day
+    from cdr_ribbon_normalize import normalized_rate_value
+
+    row = _published_row("TD")
+    provider = row["provider"]
+    old = _section_day([dict(row, rate="0.052")], "TD", normalized_rate_value)
+    previous = {provider: old[provider]["best_by_product"]}
+
+    def events(rows):
+        observed = _section_day(rows, "TD", normalized_rate_value)
+        assert len(observed[provider]["values"]) == len(rows)
+        return _provider_events("2026-09-26", "TD", previous, observed)
+
+    assert events([dict(row, rate_index=2)])
+    assert not events([dict(row, interest_payment="monthly")])
+    assert not events([row, dict(row, interest_payment="monthly", rate_index=2)])
+    assert not events([row, dict(row, rate="0.051", rate_index=2)])
+    assert not events([row, dict(row, rate="0.051", interest_payment="monthly")])

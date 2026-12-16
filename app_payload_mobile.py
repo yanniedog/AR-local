@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import bank_behaviour
 import rba_decisions
 from app_payload_contracts import ALL_PRODUCTS_COHORT
+from app_payload_tier_identity import comparable, project_core_rate, reused_occurrences, tier_signature
 
 VALID_SECTIONS = ("Mortgage", "Savings", "TD")
 _WS = re.compile(r"\s+")
@@ -188,8 +189,24 @@ def _history_point(rows, section, normalized_rate_value):
     }
 
 
+def _winning_tier(group, section, repeated):
+    """A product-level best can only move if the same unique offer won on both days."""
+    best = min if section == "Mortgage" else max
+    value, winner = best(group, key=lambda pair: pair[0])
+    selected = project_core_rate(winner, section)
+    if not comparable(selected, repeated) or sum(rate == value for rate, _ in group) != 1:
+        return None
+    signature = tier_signature(selected)
+    for _, row in group:
+        if row is not winner and tier_signature(project_core_rate(row, section)) == signature:
+            return None
+    return signature, value
+
+
 def _section_day(rows, section, normalized_rate_value):
-    """Per-provider normalized values + per-product best rate for one day's section rows."""
+    """Keep all observed summaries, but compare only uniquely identifiable winners."""
+    repeated = reused_occurrences(rows)
+    products = {}
     keys = [str(row.get("product_key") or row.get("product_id") or "") for row in rows]
     percent_style = set()
     for key, row in zip(keys, rows):
@@ -199,7 +216,6 @@ def _section_day(rows, section, normalized_rate_value):
                     percent_style.add(key)
             except (TypeError, ValueError):
                 pass
-    lower_is_best = section == "Mortgage"
     providers: Dict[str, Dict[str, Any]] = {}
     for key, row in zip(keys, rows):
         value = normalized_rate_value(row.get("rate"), section, key in percent_style)
@@ -209,9 +225,12 @@ def _section_day(rows, section, normalized_rate_value):
         bucket = providers.setdefault(provider, {"values": [], "best_by_product": {}})
         bucket["values"].append(value)
         if key:
-            best = bucket["best_by_product"].get(key)
-            if best is None or (value < best if lower_is_best else value > best):
-                bucket["best_by_product"][key] = value
+            products.setdefault((provider, key), []).append((value, row))
+    for (provider, _), group in products.items():
+        winner = _winning_tier(group, section, repeated)
+        if winner is not None:
+            signature, value = winner
+            providers[provider]["best_by_product"][signature] = value
     return providers
 
 

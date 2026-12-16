@@ -96,9 +96,17 @@ def test_retained_cdr_to_v1_assets(tmp_path, monkeypatch, converge):
         (output / archive["name"]).read_bytes(), run_date=DAY, core_sha256=manifest["files"]["core"]["sha256"]
     )
     spans = history["sections"]["Savings"]
-    assert len(spans) == 2 and all(len(series["spans"]) == 2 for series in spans)
-    moves = core["exact_rate_moves"]["Savings"][rows[0]["product_key"]]
-    assert set(moves) == {str(row["rate_index"]) for row in rows}
+    assert len(spans) == 2 and all("balance_scope_evidence" not in series["row"] for series in spans)
+    moves = core["exact_rate_moves"]["Savings"].get(rows[0]["product_key"], {})
+    if converge:
+        # The previous scalar rows cannot prove the richer exclusive/open
+        # endpoints in this observation. Keep those newer bounds in core only.
+        assert all(len(series["spans"]) == 1 and series["spans"][0][:2] == [0, 1] for series in spans)
+        assert moves == {}
+        assert all(row["exact_alert_eligible"] is False for row in rows)
+    else:
+        assert all(len(series["spans"]) == 2 for series in spans)
+        assert set(moves) == {str(row["rate_index"]) for row in rows}
 
     assert len(rows) == 2 and rows[0]["product_key"] in asset("details")["products"]
     low, high = (row["balance_scope_evidence"] for row in sorted(rows, key=lambda r: r["rate_index"]))

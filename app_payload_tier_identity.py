@@ -3,13 +3,24 @@ import json
 import re
 from pathlib import Path
 
+from app_payload_common import CORE_RATE_FIELDS, compact
+
 _PATH = Path(__file__).resolve().parent / "contracts/rate-tier-identity-v1.json"
 _SPEC = json.loads(_PATH.read_text(encoding="utf-8"))
 if _SPEC["version"] != 1:
     raise ValueError("Unsupported rate-tier identity version")
 OBSERVATIONS = frozenset(_SPEC["observationFields"])
+# Extend the frozen v1 projection without changing the reviewed fee source.
+TIER_RATE_FIELDS = tuple(dict.fromkeys((*CORE_RATE_FIELDS, *_SPEC["descriptorFields"])))
+_SAVINGS_FIELDS = (*TIER_RATE_FIELDS, "balance_scope_evidence")
 _INTERVAL = re.compile(_SPEC["lvrInterval"])
 _LVR_FIELDS = ("lvr_min", "lvr_min_inclusive", "lvr_max", "lvr_max_inclusive")
+
+
+def project_core_rate(row, section):
+    """Use identical financial dimensions in the current and historical projections."""
+    fields = _SAVINGS_FIELDS if section == "Savings" else TIER_RATE_FIELDS
+    return compact({k: row.get(k) for k in fields})
 
 
 def _derived_lvr(row):
@@ -30,7 +41,8 @@ def _derived_lvr(row):
                  else row.get("lvr_max") == upper and row.get("lvr_max_inclusive") is True))
 
 
-def _derived_balance(row):
+def scalar_scope(row):
+    """The reviewed history wire cannot encode nested endpoint semantics."""
     if "balance_scope_evidence" not in row:
         return True
     evidence = row["balance_scope_evidence"]
@@ -39,6 +51,26 @@ def _derived_balance(row):
             and cdr.get("minimum") == str(row["balance_min"]) and cdr.get("maximum") == str(row["balance_max"])
             and cdr.get("minimumKind") == "inclusive"
             and cdr.get("maximumKind") == ("unknown" if cdr["maximum"] == "0" else "inclusive"))
+
+
+def reused_occurrences(rows):
+    """Position is edition-local. A reused position cannot establish a move."""
+    seen, repeated = set(), set()
+    for row in rows:
+        key = (row.get("product_key"), row.get("rate_index"))
+        if not key[0] or type(key[1]) is not int:
+            continue
+        if key in seen:
+            repeated.add(key)
+        seen.add(key)
+    return repeated
+
+
+def comparable(row, repeated):
+    product, index = row.get("product_key"), row.get("rate_index")
+    if index is not None and (type(index) is not int or index < 1):
+        return False
+    return scalar_scope(row) and (not repeated or (product, index) not in repeated)
 
 
 def tier_identity(row):
@@ -50,6 +82,11 @@ def tier_identity(row):
             result["rate_structure"] = row["rate_structure"]
     if not _derived_lvr(row):
         result.update({k: row[k] for k in _LVR_FIELDS if k in row})
-    if not _derived_balance(row):
+    if not scalar_scope(row):
         result["balance_scope_evidence"] = row["balance_scope_evidence"]
     return result
+
+
+def tier_signature(row):
+    return json.dumps(tier_identity(row),
+                      sort_keys=True, ensure_ascii=False, separators=(",", ":"))

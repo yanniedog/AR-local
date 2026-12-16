@@ -9,7 +9,7 @@ from collections import OrderedDict
 from copy import deepcopy
 
 from app_payload_bank_rates import rate_percent
-from app_payload_tier_identity import tier_identity
+from app_payload_tier_identity import comparable, reused_occurrences, scalar_scope, tier_identity
 from app_payload_common import VALID_SECTIONS
 from app_payload_details import _detail_items
 from app_payload_feature_facts import feature_facts
@@ -198,6 +198,10 @@ class StreamedRetainedEvidence:
 
 def historical_descriptor(row):
     """Project CSV's explicit boolean encoding without changing source evidence."""
+    # The source and current core retain the full balance evidence. A
+    # non-reconstructable endpoint cannot be encoded as a v1 scalar tier.
+    if not scalar_scope(row):
+        return None
     result = tier_identity(row)
     if "ribbon_normalized" in result:
         value = result["ribbon_normalized"]
@@ -235,11 +239,17 @@ class HistoricalCatalogue:
             self.sources[day] = source
         for section in VALID_SECTIONS:
             buckets = {}
-            for row in sections.get(section, []):
+            rows = sections.get(section, [])
+            repeated = reused_occurrences(rows)
+            for row in rows:
+                if not comparable(row, repeated):
+                    continue
                 value = rate_percent(row.get("rate"))
                 if value is None:
                     continue
                 descriptor = historical_descriptor(row)
+                if descriptor is None:
+                    continue
                 key = canonical(descriptor)
                 if key not in self.tiers[section]:
                     self.tiers[section][key] = len(self.sections[section])
