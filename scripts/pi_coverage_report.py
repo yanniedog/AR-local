@@ -3,6 +3,7 @@ import collections
 import json
 import os
 import re
+import stat
 import sys
 
 MAX_PROVIDERS = 512
@@ -17,12 +18,54 @@ def safe(value, limit=80):
     return re.sub(r"[\x00-\x1f\x7f]", " ", text)[:limit]
 
 
+def readonly_fd(path, *, directory=False):
+    """Resolve every component relative to its open parent. Never follow Linux data links."""
+    path = os.path.abspath(path)
+    if sys.platform != "linux":
+        return os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    current = os.open("/", flags)
+    try:
+        parts = path.strip("/").split("/")
+        for part in (parts if directory else parts[:-1]):
+            child = os.open(part, flags, dir_fd=current)
+            os.close(current)
+            current = child
+        if directory:
+            return os.dup(current)
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=current)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("Expected a regular report file")
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+    finally:
+        os.close(current)
+
+
+def run_names(path):
+    if sys.platform != "linux":
+        return os.listdir(path)
+    fd = readonly_fd(path, directory=True)
+    try:
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
+
+
 def load(path, limit=4 << 20):
     try:
-        with open(path, "rb") as handle:
+        with os.fdopen(readonly_fd(path), "rb") as handle:
             data = handle.read(limit + 1)
         return json.loads(data) if len(data) <= limit else None
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        DENIED.append(error)
+        return None
+    except ValueError:
         return None
 
 
@@ -126,7 +169,7 @@ def journal_report(path):
     rows, providers = [], collections.Counter()
     known, capped = True, False
     try:
-        with open(path, "rb") as handle:
+        with os.fdopen(readonly_fd(path), "rb") as handle:
             for index in range(5001):
                 line = handle.readline((64 << 10) + 1)
                 if not line:
@@ -164,8 +207,8 @@ def shape(node):
             for k, v in list(node.items())[:60]}
 
 
-def day_report(root):
-    hits = find(root, {"provider-population-report.json"})
+def day_report(root, *, include_population=True):
+    hits = find(root, {"provider-population-report.json"}) if include_population else {}
     status = load(os.path.join(root, "_exports", "ingest-status.json"), 64 << 20)
     if status is None:
         status = load(os.path.join(root, "banks", "ingest-status.json"), 64 << 20)
@@ -191,14 +234,14 @@ def main(argv=None):
     runs = os.path.join(data, "runs")
     DENIED.clear()
     try:
-        dates = sorted(d for d in os.listdir(runs) if re.fullmatch(r"20\d\d-\d\d-\d\d", d))[-days:]
+        dates = sorted(d for d in run_names(runs) if re.fullmatch(r"20\d\d-\d\d-\d\d", d))[-days:]
     except OSError as error:
         print("RUNS_UNREADABLE", safe(type(error).__name__))
         return 3
     by_provider = collections.defaultdict(dict)
     unknown = False
     for day in dates:
-        report, status = day_report(os.path.join(runs, day))
+        report, status = day_report(os.path.join(runs, day), include_population=False)
         unknown |= report["total"] is None
         print("DAY", day, "failure_rows=%s" % (report["total"] if report["total"] is not None else "UNKNOWN"),
               "reported_total=%s" % report["reported_total"],
