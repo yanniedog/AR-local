@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import bank_behaviour
 import rba_decisions
 from app_payload_contracts import ALL_PRODUCTS_COHORT
-from app_payload_tier_identity import comparable, product_reference, project_core_rate, reused_occurrences, tier_signature
+from app_payload_tier_identity import comparable, product_reference, project_history_rate, reused_occurrences, tier_signature
 
 VALID_SECTIONS = ("Mortgage", "Savings", "TD")
 _WS = re.compile(r"\s+")
@@ -193,12 +193,12 @@ def _winning_tier(group, section, repeated):
     """A product-level best can only move if the same unique offer won on both days."""
     best = min if section == "Mortgage" else max
     value, winner = best(group, key=lambda pair: pair[0])
-    selected = project_core_rate(winner, section)
+    selected = project_history_rate(winner, section)
     if not comparable(selected, repeated) or sum(rate == value for rate, _ in group) != 1:
         return None
     signature = tier_signature(selected)
     for _, row in group:
-        if row is not winner and tier_signature(project_core_rate(row, section)) == signature:
+        if row is not winner and tier_signature(project_history_rate(row, section)) == signature:
             return None
     return signature, value
 

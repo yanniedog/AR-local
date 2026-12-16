@@ -21,7 +21,11 @@ balance semantics. The archived source and original observation remain intact.
 Mortgage history keeps explicit LVR endpoints in the source catalogue when
 they differ from the label. The ready projection translates those endpoints
 to the existing interval syntax before the signed compiler groups cohorts.
-An invalid interval blocks preparation. The input catalogue is unchanged.
+An invalid interval blocks preparation. Equivalent labels can collapse into
+one cohort only after source validation. Prices retain their multiplicity
+across overlapping spans. Conflicting evidence on the same date stops
+preparation. A conditional deposit ribbon stays conditional when an explicit
+rate structure disagrees. The input catalogue is unchanged.
 
 ### Protected Android readback and catalogue replay
 

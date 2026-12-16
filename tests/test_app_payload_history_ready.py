@@ -218,14 +218,15 @@ def test_ready_cohort_uses_exact_lvr_bounds_without_rewriting_source(bounds, exp
 @pytest.mark.parametrize("bad", [
     dict(lvr_max=60, lvr_min=70), dict(lvr_min_inclusive=True),
     dict(lvr_max=65, lvr_min=65, lvr_max_inclusive=False), dict(lvr_min=True),
-    dict(lvr_min=65, lvr_min_inclusive="yes"), dict(lvr_max=101), dict(lvr_max=0),
+    dict(lvr_min=65, lvr_min_inclusive="yes"), dict(lvr_max=70, lvr_min_inclusive=True),
+    dict(lvr_min=65, lvr_max="70"), dict(lvr_max=101), dict(lvr_max=0),
 ])
 def test_ready_cohort_never_falls_back_to_a_conflicting_label(bad):
     from app_payload_bank_history_ready_asset import compile_ready
     from tests.test_app_payload_bank_catalogue import FIXTURE, packed
     catalogue = packed(json.loads(FIXTURE.read_bytes())["observations"])
     catalogue["sections"]["Mortgage"][0]["row"].update(lvr_tier="lvr_60-70%", **bad)
-    with pytest.raises(ValueError, match="mortgage interval"):
+    with pytest.raises(ValueError, match="history projection"):
         compile_ready(catalogue)
 
 
@@ -247,3 +248,43 @@ def test_signed_compiler_rejects_negative_catalogue_and_both_ready_price_paths()
                     delta[0] = -0.01
         with pytest.raises(ValueError, match="compilation/validation failed"):
             _invoke(ready, validate=True)
+
+
+def test_lvr_label_drift_does_not_split_cohort_or_drop_repeated_prices():
+    from app_payload_bank_history_ready_asset import compile_ready
+    from tests.test_app_payload_bank_catalogue import FIXTURE, packed
+    catalogue = packed(json.loads(FIXTURE.read_bytes())["observations"])
+    tiers = catalogue["sections"]["Mortgage"]
+    tier = tiers[2]
+    tier["row"].update(lvr_min=65, lvr_min_inclusive=True)
+    expected = compile_ready(catalogue)
+    start, count, prices, evidence = tier["spans"][0]
+    assert count == 2
+    other = copy.deepcopy(tier)
+    other["row"]["lvr_tier"] = "lvr_65-70%"
+    tier["spans"] = [[start, 1, prices, evidence]]
+    other["spans"] = [[start + 1, 1, prices, evidence]]
+    tiers.append(other)
+    assert compile_ready(catalogue) == expected
+    other["spans"] = [[start, 2, prices, evidence]]
+    actual = compile_ready(catalogue)
+    tiers.pop()
+    tier["spans"] = [[start, 1, sorted(prices * 2), evidence], [start + 1, 1, prices, evidence]]
+    assert actual == compile_ready(catalogue)
+    tiers.append(copy.deepcopy(tier))
+    with pytest.raises(ValueError, match="compilation/validation failed"):
+        compile_ready(catalogue)
+
+
+def test_conditional_ribbon_cannot_be_hidden_by_conflicting_structure():
+    from app_payload_bank_history_ready_asset import compile_ready
+    from tests.test_app_payload_bank_catalogue import FIXTURE, packed
+    catalogue = packed(json.loads(FIXTURE.read_bytes())["observations"])
+    for tier in catalogue["sections"]["Savings"]:
+        tier["row"]["ribbon_rate_structure"] = "intro"
+    expected = compile_ready(catalogue)
+    assert expected["sections"]["Savings"] and all(not c[3] for c in expected["sections"]["Savings"])
+    for tier in catalogue["sections"]["Savings"]:
+        tier["row"]["rate_structure"] = "fixed"
+    assert compile_ready(catalogue) == expected
+    assert all(t["row"]["rate_structure"] == "fixed" for t in catalogue["sections"]["Savings"])

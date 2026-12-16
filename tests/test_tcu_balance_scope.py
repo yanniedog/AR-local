@@ -96,17 +96,22 @@ def test_retained_cdr_to_v1_assets(tmp_path, monkeypatch, converge):
         (output / archive["name"]).read_bytes(), run_date=DAY, core_sha256=manifest["files"]["core"]["sha256"]
     )
     spans = history["sections"]["Savings"]
-    assert len(spans) == 2 and all("balance_scope_evidence" not in series["row"] for series in spans)
-    moves = core["exact_rate_moves"]["Savings"].get(rows[0]["product_key"], {})
+    # The retained 2 December export cannot prove its TCU balance terms.
+    # It must be excluded from both reducers, even for the same scalar band.
+    assert core["exact_rate_moves"]["Savings"] == {}
+    from app_payload_bank_rates import embed_bank_rate_history
+    replay = copy.deepcopy(core)
+    embed_bank_rate_history(replay, run / "_exports")
+    assert replay["exact_rate_moves"]["Savings"] == {}
+    assert all(start == 1 for series in replay["bank_rate_history"]["sections"]["Savings"]
+               for start, _, _ in series)
     if converge:
-        # The previous scalar rows cannot prove the richer exclusive/open
-        # endpoints in this observation. Keep those newer bounds in core only.
-        assert all(len(series["spans"]) == 1 and series["spans"][0][:2] == [0, 1] for series in spans)
-        assert moves == {}
+        # The new exclusive/open endpoints cannot be encoded by scalar v1.
+        assert spans == []
         assert all(row["exact_alert_eligible"] is False for row in rows)
     else:
-        assert all(len(series["spans"]) == 2 for series in spans)
-        assert set(moves) == {str(row["rate_index"]) for row in rows}
+        assert len(spans) == 2 and all("balance_scope_evidence" not in series["row"] for series in spans)
+        assert all(len(series["spans"]) == 1 and series["spans"][0][:2] == [1, 1] for series in spans)
 
     assert len(rows) == 2 and rows[0]["product_key"] in asset("details")["products"]
     low, high = (row["balance_scope_evidence"] for row in sorted(rows, key=lambda r: r["rate_index"]))

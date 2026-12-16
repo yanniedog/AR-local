@@ -23,6 +23,15 @@ def project_core_rate(row, section):
     return compact({k: row.get(k) for k in fields})
 
 
+def project_history_rate(row, section):
+    """Mirror the current-core evidence gate on retained and provider observations."""
+    projected = project_core_rate(row, section)
+    if section == "Savings":
+        from cdr_tcu_balance_scope import mark_missing_evidence
+        mark_missing_evidence(projected)
+    return projected
+
+
 def _derived_lvr(row):
     if all(key not in row for key in _LVR_FIELDS):
         return True

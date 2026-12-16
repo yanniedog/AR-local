@@ -1,9 +1,7 @@
 """Producer-compiled exact history cohorts; publication fails without readiness."""
 from __future__ import annotations
 
-from decimal import Decimal
 import json
-import math
 from functools import lru_cache
 from pathlib import Path
 import shutil
@@ -66,59 +64,14 @@ def _invoke(document, *, validate=False):
     return value
 
 
-_LVR_FIELDS = ("lvr_min", "lvr_max", "lvr_min_inclusive", "lvr_max_inclusive")
-
-
-def _ready_mortgage(tier):
-    """The signed v1 compiler records only the display interval in each cohort.
-
-    Project authoritative endpoints into its exact interval grammar on a copy.
-    Defaults match the native lvrRangeForRow. Leave the original catalogue,
-    source evidence and movement identity untouched.
-    """
-    row = tier["row"]
-    if not any(key in row for key in _LVR_FIELDS):
-        return tier
-    if not ("lvr_min" in row or "lvr_max" in row):
-        raise ValueError("LVR flags without endpoints")
-    for key in _LVR_FIELDS:
-        if key not in row:
-            continue
-        value = row[key]
-        if key.endswith("_inclusive"):
-            if type(value) is not bool:
-                raise ValueError("Invalid LVR endpoint flag")
-        elif type(value) not in (float, int) or not 0 <= value <= 100 or not math.isfinite(value):
-            raise ValueError("Invalid LVR endpoint")
-    lo, hi = row.get("lvr_min", 0), row.get("lvr_max")
-    closed = row.get("lvr_min_inclusive", lo > 0)
-    upper_closed = row.get("lvr_max_inclusive", True)
-    if hi is not None and (hi <= 0 or hi < lo or hi == lo and not (closed and upper_closed)):
-        raise ValueError("Empty LVR interval")
-    if hi is None and "lvr_max_inclusive" in row:
-        raise ValueError("LVR upper endpoint unavailable")
-    if "lvr_tier" in row and (not isinstance(row["lvr_tier"], str) or len(row["lvr_tier"]) > 65536):
-        raise ValueError("Invalid LVR label")
-    left = ">=" if closed else ">"
-    lower = format(Decimal(str(lo or 0)), "f")
-    label = f"lvr_{left}{lower}"
-    if hi is not None:
-        right = "<=" if upper_closed else "<"
-        label += f"-{right}{Decimal(str(hi)):f}"
-    projected = {k: v for k, v in row.items() if k not in _LVR_FIELDS}
-    return dict(tier, row=dict(projected, lvr_tier=label + "%"))
-
-
 def compile_ready(catalogue):
-    sections = catalogue.get("sections") if isinstance(catalogue, dict) else None
-    mortgages = sections.get("Mortgage") if isinstance(sections, dict) else None
-    if isinstance(mortgages, list):
-        try:
-            prepared = [_ready_mortgage(tier) for tier in mortgages]
-        except (TypeError, ValueError, KeyError) as error:
-            raise ValueError("Ready history semantic compilation/validation failed; invalid mortgage interval") from error
-        catalogue = dict(catalogue, sections=dict(sections, Mortgage=prepared))
-    return _invoke(catalogue)
+    from app_payload_bank_history_projection import project_ready
+
+    try:
+        prepared = project_ready(catalogue, validate_original=_invoke)
+    except (TypeError, ValueError, KeyError, OverflowError) as error:
+        raise ValueError("Ready history semantic compilation/validation failed; invalid history projection") from error
+    return _invoke(prepared)
 
 
 def encode_envelope(catalogue, *, run_date, core_sha256):

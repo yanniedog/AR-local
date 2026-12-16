@@ -17,7 +17,7 @@ from app_payload_common import VALID_SECTIONS, section_filter
 from app_payload_mobile import _history_dates
 from app_payload_bank_rate_source import historical_banks
 from app_payload_tier_identity import (
-    OBSERVATIONS as OBSERVATION_FIELDS, comparable, project_core_rate, reused_occurrences,
+    OBSERVATIONS as OBSERVATION_FIELDS, comparable, project_history_rate, reused_occurrences,
     scalar_scope, tier_signature,
 )
 
@@ -186,7 +186,7 @@ def bank_rate_history_rows(core, exports_dir):
                 if isinstance(row, dict)]
         sections = {}
         for section in VALID_SECTIONS:
-            sections[section] = [project_core_rate(row, section) for row in rows
+            sections[section] = [project_history_rate(row, section) for row in rows
                                  if row.get("dataset") == section and section_filter(section, row)]
         history.observe(day, sections)
         evidence = projected.result
