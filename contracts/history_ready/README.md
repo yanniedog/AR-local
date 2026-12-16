@@ -9,6 +9,26 @@ The retained fixture must reproduce exactly with only the compiler receipt chang
 Production activation requires the compatible reader and protected release evidence.
 The earlier candidate entries below describe historical pins.
 
+### Protected Android readback and catalogue replay
+
+[Build 600](https://github.com/yanniedog/AR-app/actions/runs/49787703094)
+published Android 1.0.544 from `3409b7df9cc731af2b84db8e93ef5ce57a5c9319`.
+The compiler, compiler manifest and v1 identity contract match those source
+bytes. Both [universal](https://github.com/yanniedog/AR-app/releases/tag/app-v1.0.544)
+and [ARM](https://github.com/yanniedog/AR-app/releases/tag/app-arm-v1.0.544)
+APKs passed digest and signature verification. The embedded Android bundle
+SHA-256 was `14d9ce80a8734ed7dd11249847e368f40fbf4a77f4b998c23744dab0f472c5d6`
+on both channels. Each contained one current and one legacy `ee91ff24` pin.
+
+Recompiling the published catalogues for 12 December r1, 15 December r1 and
+16 December r2 yielded exactly the same output as the preceding Android
+compiler `67485b6c` except for the compiler digest. The older published
+`ee91ff24` assets have two fewer mortgage cohorts per edition. The retained
+product histories, source dates and the per-provider daily price multiplicities
+agree across those outputs. Savings and TD cohorts also match. Preserve the
+pinned original editions and their classification differences. These checks
+do not grant a deployment or qualify an altered financial observation.
+
 ## Expanded-source compatibility candidate (2026-11-14)
 
 The current pair is copied byte-for-byte from AR-app PR486, reviewed source
