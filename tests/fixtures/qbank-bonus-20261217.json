@@ -1,0 +1,135 @@
+{
+  "manifestSha256": "b9f45ac3ad8bfd6fb7bb107f817511853c708d9b13f4a317861e9d88f68571a1",
+  "rows": [
+    {
+      "provider": "QBANK",
+      "product_id": "S70_Bonus",
+      "product_key": "QBANK|S70_Bonus|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver",
+      "product_name": "Bonus Saver",
+      "category": "TRANS_AND_SAVINGS_ACCOUNTS",
+      "rate": "0.0001",
+      "rate_type": "VARIABLE",
+      "ribbon_normalized": true,
+      "account_type": "savings",
+      "ribbon_deposit_kind": "base",
+      "balance_min": "0",
+      "balance_max": "1000000",
+      "feature_set": "basic",
+      "account_class": "non_standard",
+      "rate_index": 1,
+      "last_updated": "2026-12-01T06:10:26.000+10:00",
+      "taxonomy_path": "SAVINGS.SAVINGS_ACCT.BASE.TIERED",
+      "broadly_available": false,
+      "has_lender_website": true,
+      "rate_structure": "base"
+    },
+    {
+      "provider": "QBANK",
+      "product_id": "S70_Bonus",
+      "product_key": "QBANK|S70_Bonus|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver",
+      "product_name": "Bonus Saver",
+      "category": "TRANS_AND_SAVINGS_ACCOUNTS",
+      "rate": "0.0001",
+      "rate_type": "VARIABLE",
+      "ribbon_normalized": true,
+      "account_type": "savings",
+      "ribbon_deposit_kind": "base",
+      "balance_min": "1000000.01",
+      "feature_set": "basic",
+      "account_class": "non_standard",
+      "rate_index": 2,
+      "last_updated": "2026-12-01T06:10:26.000+10:00",
+      "taxonomy_path": "SAVINGS.SAVINGS_ACCT.BASE.TIERED",
+      "broadly_available": false,
+      "has_lender_website": true,
+      "rate_structure": "base"
+    },
+    {
+      "provider": "QBANK",
+      "product_id": "S70_Bonus",
+      "product_key": "QBANK|S70_Bonus|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver",
+      "product_name": "Bonus Saver",
+      "category": "TRANS_AND_SAVINGS_ACCOUNTS",
+      "rate": "0.0544",
+      "rate_type": "BONUS",
+      "ribbon_normalized": true,
+      "account_type": "savings",
+      "ribbon_deposit_kind": "bonus",
+      "balance_min": "0",
+      "balance_max": "1000000",
+      "feature_set": "basic",
+      "account_class": "non_standard",
+      "rate_index": 3,
+      "last_updated": "2026-12-01T06:10:26.000+10:00",
+      "taxonomy_path": "SAVINGS.SAVINGS_ACCT.BONUS.TIERED",
+      "ongoing_rate": "0.0001",
+      "broadly_available": false,
+      "has_lender_website": true,
+      "rate_structure": "bonus"
+    },
+    {
+      "provider": "QBANK",
+      "product_id": "S70_Bonus",
+      "product_key": "QBANK|S70_Bonus|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver",
+      "product_name": "Bonus Saver",
+      "category": "TRANS_AND_SAVINGS_ACCOUNTS",
+      "rate": "0",
+      "rate_type": "BONUS",
+      "ribbon_normalized": true,
+      "account_type": "savings",
+      "ribbon_deposit_kind": "bonus",
+      "balance_min": "1000000.01",
+      "feature_set": "basic",
+      "account_class": "non_standard",
+      "rate_index": 4,
+      "last_updated": "2026-12-01T06:10:26.000+10:00",
+      "taxonomy_path": "SAVINGS.SAVINGS_ACCT.BONUS.TIERED",
+      "ongoing_rate": "0.0001",
+      "broadly_available": false,
+      "has_lender_website": true,
+      "rate_structure": "bonus"
+    }
+  ],
+  "detail": {
+    "displayIdentity": {
+      "name": "Bonus Saver",
+      "provider": "QBANK",
+      "productCategory": "TRANS_AND_SAVINGS_ACCOUNTS"
+    },
+    "links": {
+      "overview": "https://www.qbank.com.au/products/accounts/savings-accounts/bonus-saver/",
+      "eligibility": "https://www.qbank.com.au/who-can-join/",
+      "fees": "https://www.qbank.com.au/rates-fees/",
+      "terms": "https://www.qbank.com.au/terms-conditions/"
+    },
+    "description": "Be rewarded with bonus interest for regular saving",
+    "eligibility": [
+      {
+        "label": "OTHER",
+        "info": "You must be a member. Membership is open to current or former employees of police, ambulance, firies, health workers, emergency services, correctional services and government employees as well as their family members."
+      }
+    ],
+    "standardized": {
+      "schemaVersion": 2,
+      "productKey": "QBANK|S70_Bonus|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver",
+      "identity": {
+        "provider": "QBANK",
+        "productId": "S70_Bonus",
+        "productCategory": "TRANS_AND_SAVINGS_ACCOUNTS",
+        "name": "Bonus Saver",
+        "accountClass": "non_standard",
+        "dataset": "Savings",
+        "lastUpdated": "2026-12-01T06:10:26.000+10:00",
+        "isTailored": false,
+        "description": "Be rewarded with bonus interest for regular saving"
+      },
+      "links": {
+        "overview": "https://www.qbank.com.au/products/accounts/savings-accounts/bonus-saver/",
+        "eligibility": "https://www.qbank.com.au/who-can-join/",
+        "fees": "https://www.qbank.com.au/rates-fees/",
+        "terms": "https://www.qbank.com.au/terms-conditions/",
+        "productPageUrl": "https://www.qbank.com.au/products/accounts/savings-accounts/bonus-saver/"
+      }
+    }
+  }
+}
