@@ -15,7 +15,6 @@ from jsonschema.exceptions import ValidationError
 
 from ar_local_ingest_schedule import DAILY_INGEST_TZ
 from cdr_atomic import atomic_write_bytes
-from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
 from cdr_contracts import canonical_json_bytes, parse_rate_string, product_uid, rate_uid
 from cdr_observation_db import validate_observation_inputs, verify_observation_database
 from cdr_product_accounting import validate_product_accounting
@@ -167,6 +166,10 @@ def _rate_projections(
     evidence_by_uid: Mapping[str, str],
     observation_date: str,
 ) -> list[dict[str, Any]]:
+    # The trusted restore bundle reads existing observations and deliberately
+    # excludes producer-side disclosure classification.
+    from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
+
     output = []
     for raw in rows:
         if not isinstance(raw, Mapping):
