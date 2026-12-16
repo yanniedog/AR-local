@@ -9,6 +9,9 @@ from __future__ import annotations
 from app_payload_secure_upload import secure_upload, publication_key, validate_upload_paths, decode_public_bytes
 from release_transport import OVERHEAD
 
+from datetime import date as calendar_date
+from functools import lru_cache
+
 import gzip
 import hashlib
 import json
@@ -119,6 +122,11 @@ def _standard_best_for_day(
     return best, aliases, sections, excluded
 
 
+@lru_cache(maxsize=MAX_HISTORY_DATES)
+def _day_number(day: str) -> int:
+    return calendar_date.fromisoformat(day).toordinal()
+
+
 def _moves(series: List[Optional[float]], dates: List[str]) -> List[Dict[str, Any]]:
     events: List[Dict[str, Any]] = []
     previous: Optional[float] = None
@@ -128,7 +136,8 @@ def _moves(series: List[Optional[float]], dates: List[str]) -> List[Dict[str, An
             # reappearance when the actual change could have happened earlier.
             previous = None
             continue
-        if previous is not None and abs(value - previous) > _MOVE_EPSILON:
+        if (previous is not None and abs(value - previous) > _MOVE_EPSILON
+                and _day_number(dates[index]) - _day_number(dates[index - 1]) == 1):
             events.append(
                 {
                     "date": dates[index],
