@@ -73,7 +73,7 @@ def watched():
 def fetch(url):
     parsed = urlsplit(url)
     if (url not in watched() or parsed.scheme != "https" or parsed.port or parsed.username is not None
-            or not re.fullmatch(r"[a-z0-9.-]+\.au", parsed.hostname or "")):
+            or not re.fullmatch(r"(?:[a-z0-9.-]+\.au|www\.judo\.bank|brokenhill\.bank|move\.bank)", parsed.hostname or "")):
         raise ValueError("unreviewed reference")
     request = Request(url, headers={"User-Agent": "AustralianRates/1.0 (public disclosure check)",
                                     "Cache-Control": "no-cache", "Accept-Encoding": "identity"})

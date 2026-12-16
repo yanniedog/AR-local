@@ -48,7 +48,7 @@ from app_payload_common import (
     _load_json,
 )
 from app_payload_details import build_details
-from app_payload_decision_facts import attach_decision_facts
+from app_payload_decision_facts import MEASUREMENT_VERSION, attach_decision_facts
 from app_payload_detail_standardize import apply_detail_standardization
 from app_payload_publish import publish_payload
 from app_payload_packaging import asset as _asset, finish_manifest
@@ -407,6 +407,7 @@ def _compute_payload(
             "core": {"schema_version": SCHEMA_VERSION, "run_date": run_date,
                      "sections": sections, "coverage": coverage},
             "details": {"schema_version": SCHEMA_VERSION, "detail_schema_version": 2,
+                        "decision_measurement_version": MEASUREMENT_VERSION,
                         "run_date": run_date, "products": details_products},
             "run_date": run_date,
             "counts": latest.get("banks_counts") or banks.get("counts") or {},
@@ -453,6 +454,7 @@ def _compute_payload(
     details = {
         "schema_version": SCHEMA_VERSION,
         "detail_schema_version": 2,
+        "decision_measurement_version": MEASUREMENT_VERSION,
         "run_date": run_date,
         "products": details_products,
     }
