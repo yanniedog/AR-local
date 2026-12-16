@@ -38835,3 +38835,34 @@ exclusive claim. The service exited 75 before the publisher ran. The timer
 remained enabled with the next firing at 04:20. No pending file or ingest
 lock was present. Preserve ownership and verify a subsequent automatic
 check after release. Recheck the active commit before any intervention.
+
+## Entry `HANDOFF-20261217T085141+1100` — Unattended check after queue release
+
+Previous HANDOFF-20261217T035214+1100. 16 December 21:51:41 UTC. PASS.
+Codex for jkoka verified the 17 December publication under the same
+ARL-OPS-001 v1.5 control record. The independent candidate for `519fc920`
+stopped before activation. The first canary timed out and the second
+stopped at the memory guard. Both recorded clean process groups.
+Preserve those failures separately. The clean production checkout remained
+`/srv/ar-local/AR-local` at `6fac8197ed912aa34d3ef1e3f414a52af6246302`.
+
+At 08:29 the source, 14 publication controls, compatible queue, recovery
+guard and matching raw Drive receipt verified. The daily watchdog showed
+no pending publication or attention category. At 08:32 the dashboard
+passed `npm run verify:pi` including series history. AR-app 1.0.551
+verified the same public 17 December manifest with the three previously
+recorded coverage warnings. The separate historical CLI compares an
+explicit older edition with the latest date and its freshness window.
+Keep that diagnostic limitation distinct from live release evidence.
+
+After the exclusive jobs ended, the 08:50 timer admitted job
+`1a3171b8974a4c15abcf44d13b9a8cf7`. It returned `current` at 08:50:02
+with exit 0. The timer remained enabled for 09:20, the queue was empty
+and the pending file and ingest lock were absent. No manual reset occurred.
+
+Resume normal observation. Check `systemctl list-timers 'ar-local-*'`
+before the 18 December 01:00 run. Preserve the 00:30–03:30 quiet period.
+Continue checking independent archive receipts, provider exceptions and
+rolling-release capacity. Use the guarded procedure for any new release.
+Stop on identity drift, missing evidence or occupied ownership. Do not
+recapture or delete historical assets to force a successful publication.
