@@ -237,6 +237,7 @@ def _github_capacity_alert_status(report: dict[str, Any], *, healthy: bool) -> s
             title,
             "CAPACITY_PRESSURE",
             healthy=healthy,
+            reminder_seconds=ALERT_COOLDOWN_SECONDS,
         )
         outcome = deliver(store)
         # An unchanged alert is absent from the pending batch. An unrelated
@@ -247,8 +248,16 @@ def _github_capacity_alert_status(report: dict[str, Any], *, healthy: bool) -> s
         revision = row.get("revision")
         if row.get("active") is not (not healthy) or type(revision) is not int or revision <= 0:
             return "FAILED"
-        if row.get("delivered_revision") == revision and type(row.get("issue_number")) is int and row["issue_number"] > 0:
+        number = row.get("issue_number")
+        delivered = row.get("delivered_revision")
+        if type(delivered) is not int or not 0 <= delivered <= revision:
+            return "FAILED"
+        report["github_revision"] = {"required": revision, "delivered": delivered}
+        if delivered == revision and type(number) is int and number > 0:
+            report["github_revision"]["issue"] = number
             return "DELIVERED"
+        if outcome.get("category") == "GITHUB_TOKEN_MISSING_OR_INVALID":
+            report["github_delivery_error"] = "GITHUB_TOKEN_MISSING_OR_INVALID"
         # A concurrent transition can supersede a successful HTTP request.
         if _github_capacity_outcome(outcome, healthy=healthy) == "DELIVERED":
             return "QUEUED"
@@ -320,6 +329,10 @@ def _maybe_notify(
         if send_error:
             email_error = send_error
 
+    report["email_delivery"] = ("SENT" if email_sent else "FAILED" if configured or email_error else "NOT_CONFIGURED")
+    if email_error:
+        report["email_error_class"] = email_error
+
     # Always reconcile the durable GitHub incident on active capacity pressure,
     # including when SMTP succeeds, so prior fallback issues do not go stale.
     if not email_sent:
@@ -389,7 +402,8 @@ def main(argv: list[str] | None = None) -> int:
     state_path = (args.state or _state_path()).expanduser().resolve()
     report, delivered = _sample_and_notify(data_root, state_path, args.notify)
     keys = ("status", "filesystem", "growth_bytes_per_day_p90", "runway_days", "policy",
-            "warning_target_bytes", "shortfall_bytes", "notification", "github_delivery")
+            "warning_target_bytes", "shortfall_bytes", "notification", "github_delivery",
+            "github_revision", "github_delivery_error", "email_delivery", "email_error_class")
     print(json.dumps({key: report[key] for key in keys if key in report}, sort_keys=True))
     return 0 if delivered else 1
 

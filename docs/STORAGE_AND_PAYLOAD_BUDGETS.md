@@ -23,6 +23,19 @@ stale restore/freeze/stage trees remains a separate Jan-gated ops action.
 
 No retained CDR evidence may be retired until a byte-verified, independently restorable, off-Pi object-locked copy exists. Storage pressure is handled by adding capacity or verified tiering, not silent deletion. Temporary build/cache cleanup must remain separately allowlisted and must never traverse retained run evidence.
 
+The GitHub fallback refreshes the existing capacity issue after 24 hours of
+continued pressure, measured from its acknowledged delivery. The refresh
+advances the latest failure time and preserves the original transition time.
+An outstanding revision stays pending until the monitor or the independent
+issue watchdog delivers it. Check the required and delivered revisions in
+`github_revision`, the channel statuses and the issue itself. An issue update
+does not prove that a subscriber received an email.
+
+Before activation compare the installed capacity service with the reviewed
+unit, including the shared spool and environment file paths. Never print the
+credential values. Verify SMTP and GitHub separately. A failed SMTP attempt
+can coexist with a successful GitHub update. Preserve the existing timer.
+
 ### Verified archival and capacity planning
 
 Run `python3 pi_archive_inventory.py --data-root <data-root>` under shared queue admission.
