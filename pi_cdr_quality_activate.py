@@ -364,7 +364,7 @@ def canary_worker(args) -> dict:
     }
     expected_products = build_details(exported_products)
     apply_detail_standardization(exported_products, expected_products, hint_sections)
-    attach_decision_facts(expected_products, hint_sections)
+    attach_decision_facts(expected_products, hint_sections, run_date)
     if canonical_digest(details["products"]) != canonical_digest(expected_products):
         raise ValueError("candidate payload product details differ from verified source")
     canary_phase(operation, "06-final-inventory")
