@@ -1,4 +1,5 @@
 """Use compact field extracts from 15 and 16 December retained pricing records."""
+import hashlib
 import json
 from pathlib import Path
 
@@ -26,14 +27,27 @@ def _compare(old, new):
     return previous_day_attribution({earlier["run_date"]: [earlier]}, _day(new, "2026-12-16"))
 
 
-def test_relocations_preserve_raw_coverage_and_out_of_scope_is_not_a_withdrawal():
+def _identity(item):
+    raw = json.dumps([item["dataset"], item["provider"], item["product_id"]],
+                     ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def test_relocations_preserve_each_mapping_and_prior_category_never_excuses_an_absence():
     old, new = zip(*EXTRACT["pairs"])
     result = _compare([_product(p) for p in (*old, EXTRACT["excluded"])], [_product(p) for p in new])
     assert len(result["relocated"]) == 37
-    assert {r["sha256"] for r in result["relocated"]} == {r["sha"] for r in old}
-    assert len(result["out_of_scope"]) == 1
-    assert result["out_of_scope"][0]["category"] == "BUY_NOW_PAY_LATER"
-    assert not result["unconfirmed"]
+    assert {(r["previous_identity"], r["current_identity"], r["previous_provider"], r["current_provider"],
+             r["product_id"], r["dataset"], r["holder"], r["current_holder"], r["sha256"])
+            for r in result["relocated"]} == {
+        (_identity(x), _identity(y), x["provider"], y["provider"], x["product_id"], x["dataset"],
+         x["holder"], y["holder"], x["sha"]) for x, y in EXTRACT["pairs"]}
+    plenti = EXTRACT["excluded"]
+    assert "out_of_scope" not in result
+    assert result["unconfirmed"] == [_identity(plenti)]
+    assert result["previous_category_evidence"] == [{
+        "identity": _identity(plenti), "category": "BUY_NOW_PAY_LATER", "holder": plenti["holder"],
+        "endpoint_sha256": hashlib.sha256(plenti["url"].encode()).hexdigest(), "sha256": plenti["sha"]}]
     assert "https:" not in json.dumps(result)
 
 
@@ -54,7 +68,8 @@ def test_incomplete_ambiguous_or_different_references_never_prove_continuity(cha
     else:
         end[0].pop("public_pricing_source_json")
     result = _compare(start, end)
-    assert not result["relocated"] and len(result["unconfirmed"]) == 1
+    assert not result["relocated"] and result["unconfirmed"] == [_identity(x)]
+    assert not result["previous_category_evidence"]
 
 
 def test_ambiguous_inputs_and_nonadjacent_dates_do_not_form_a_pair():

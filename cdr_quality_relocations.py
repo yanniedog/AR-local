@@ -61,15 +61,19 @@ def attribute_absences(previous: dict, current: dict) -> dict:
     """Add evidence without removing a single member from the raw coverage ledger."""
     before, after = previous["products"], current["products"]
     result = {"previous": previous["key"], "current": current["key"], "relocated": [],
-              "out_of_scope": [], "unconfirmed": []}
+              "previous_category_evidence": [], "unconfirmed": []}
     counts = [Counter(_key(p) for p in rows.values()) for rows in (before, after)]
     added = {_key(after[k]): k for k in after.keys() - before.keys()}
     for old in sorted(before.keys() - after.keys()):
         product = before[old]
         key = _key(product)
         new = added.get(key)
+        # History has only the earlier detail. A scope exclusion requires a
+        # fresh, complete current index and the registered provider binding
+        # checked by cdr_observation_scope.verified_scope_exclusions.
         if key and product["capture"]["category"] in OUT_OF_SCOPE_CATEGORIES:
-            result["out_of_scope"].append({"identity": old, **product["capture"]})
+            result["previous_category_evidence"].append({"identity": old, **product["capture"]})
+            result["unconfirmed"].append(old)
         elif (key and new and all(c[key] == 1 for c in counts)
               and _eligible_pair(product, after[new])):
             result["relocated"].append({"previous_identity": old, "current_identity": new,
