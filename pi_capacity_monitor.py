@@ -117,9 +117,12 @@ def capacity_report(
         reasons.append("free_bytes")
     if runway is not None and runway < WARNING_RUNWAY_DAYS:
         reasons.append("runway_days")
+    target = max(WARNING_FREE_BYTES, (growth or 0) * WARNING_RUNWAY_DAYS)
     return {
         "schema_version": 1,
         "checked_at": now.isoformat(),
+        "warning_target_bytes": target,
+        "shortfall_bytes": max(0, target - free_bytes),
         "status": status,
         "reasons": reasons,
         "filesystem": {
@@ -156,6 +159,8 @@ def _carry_delivery(report: dict[str, Any], state: dict[str, Any]) -> None:
         report["last_alert_at"] = state["last_alert_at"]
     if state.get("last_alert_status") in ("warning", "critical"):
         report["last_alert_status"] = state["last_alert_status"]
+    if state.get("github_delivery") in ("DELIVERED", "QUEUED", "FAILED"):
+        report["github_delivery"] = state["github_delivery"]
     prior = state.get("notification")
     if isinstance(prior, dict):
         report["notification"] = {key: prior[key] for key in (
@@ -233,14 +238,30 @@ def _github_capacity_alert_status(report: dict[str, Any], *, healthy: bool) -> s
             "CAPACITY_PRESSURE",
             healthy=healthy,
         )
-        return _github_capacity_outcome(deliver(store), healthy=healthy)
+        outcome = deliver(store)
+        # An unchanged alert is absent from the pending batch. An unrelated
+        # failure must not invalidate an existing receipt for this revision.
+        row = store.read()["incidents"].get("capacity-runway")
+        if row is None:
+            return "DELIVERED" if healthy else "FAILED"
+        revision = row.get("revision")
+        if row.get("active") is not (not healthy) or type(revision) is not int or revision <= 0:
+            return "FAILED"
+        if row.get("delivered_revision") == revision and type(row.get("issue_number")) is int and row["issue_number"] > 0:
+            return "DELIVERED"
+        # A concurrent transition can supersede a successful HTTP request.
+        if _github_capacity_outcome(outcome, healthy=healthy) == "DELIVERED":
+            return "QUEUED"
+        return "QUEUED" if outcome.get("result") in {"DELIVERY_ALREADY_RUNNING", "QUEUED"} else "FAILED"
     except (OSError, ValueError, TypeError, KeyError):
         return "FAILED"
 
 
 def _github_capacity_alert(report: dict[str, Any], *, healthy: bool) -> bool:
-    """True when the capacity incident itself was delivered or queued."""
-    return _github_capacity_alert_status(report, healthy=healthy) in {"DELIVERED", "QUEUED"}
+    """A queued notification must remain retryable until its receipt arrives."""
+    outcome = _github_capacity_alert_status(report, healthy=healthy)
+    report["github_delivery"] = outcome
+    return outcome == "DELIVERED"
 
 
 def _record_github_failure(
@@ -265,14 +286,19 @@ def _maybe_notify(
     last_status = state.get("last_alert_status")
     last = _timestamp(last_value)
     if report["status"] == "healthy":
-        _github_capacity_alert(report, healthy=True)
+        recovered = _github_capacity_alert(report, healthy=True)
         # Clear reminder cooldown and retry reservation so a same-severity
         # recurrence after recovery can reopen the GitHub incident.
         report.pop("last_alert_at", None)
         report.pop("last_alert_status", None)
         report.pop("notification", None)
-        return True
+        if not recovered:
+            _record_github_failure(report, now, email_error=None)
+        return recovered
     if now.timestamp() - last < ALERT_COOLDOWN_SECONDS and last_status == report["status"]:
+        # A prior email can succeed while the incident revision remains pending.
+        if state.get("github_delivery") in {"QUEUED", "FAILED"}:
+            _github_capacity_alert(report, healthy=False)
         return True
     delivery = report.get("notification", {})
     # Same-severity retry window only; severity changes may update GitHub immediately.
@@ -336,6 +362,8 @@ def _sample_and_notify(data_root: Path, state_path: Path, notify: bool) -> tuple
             total_bytes=usage.total, used_bytes=usage.used, free_bytes=usage.free,
             prior_samples=state.get("samples"), now=now,
         )
+        if hasattr(os, "statvfs"):
+            report["filesystem"]["free_inodes"] = os.statvfs(data_root).f_favail
         _carry_delivery(report, state)
         _write_state(state_path, report)  # Assessment survives delivery failure.
         delivered = True

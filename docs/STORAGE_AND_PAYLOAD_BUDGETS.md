@@ -21,6 +21,38 @@ stale restore/freeze/stage trees remains a separate Jan-gated ops action.
 
 No retained CDR evidence may be retired until a byte-verified, independently restorable, off-Pi object-locked copy exists. Storage pressure is handled by adding capacity or verified tiering, not silent deletion. Temporary build/cache cleanup must remain separately allowlisted and must never traverse retained run evidence.
 
+### Verified archival and capacity planning
+
+Run `python3 pi_archive_inventory.py --data-root <data-root>` under shared queue admission.
+The report inspects known export paths older than 90 Hobart days. It reports logical
+sizes and an optimistic runway. No row grants permission to remove a file.
+A missing growth series means unknown runway. Account for active ingest, retries,
+backups, canary and restore scratch space before allocating storage.
+
+1. Keep the current generation, all rollback checkpoints, active database and WAL
+   sets, manifests, selection records, ledger and historical cache inputs on the Pi.
+   Resolve each candidate to the selected export contract, immutable generation
+   and consuming jobs. Exclude anything required for live reads or still ambiguous.
+2. Preserve the existing daily Drive archive. Replicate each complete recovery set
+   to independently administered off-Pi storage with object lock. Pin generation,
+   source fingerprint, path, size and SHA-256 in a create-only inventory with the
+   storage version, lock mode and independently queried retention expiry. An upload
+   or a Drive receipt alone cannot establish retention.
+3. On an independent case-sensitive host, restore the selected object version to
+   private scratch. Verify the compressed hash, exact manifest, member identities
+   and bytes, SQLite integrity, foreign keys, WAL consistency and export contract
+   using `pi_daily_raw_restore.py`. Retain the verification receipt. Exercise
+   rehydration and replay with identical history and rollback results. Any missing
+   or changed object, expired lock or failed drill keeps the generation local.
+4. Present an itemised dependency review, retrieval times, measured capacity and
+   residual runway deficit for separate operator approval. No automatic eviction
+   is permitted. If the optimistic estimate remains below the warning threshold,
+   plan additional capacity. Keep the incident active until actual measurements recover.
+
+Capacity alerts record the delivery result for their own incident revision. A queued
+revision remains pending even when another notification succeeds. Disk pressure and
+alert outages must never prevent the natural ingest.
+
 ## App transfer budget
 
 Budgets are enforced against the compressed/encrypted bytes declared in `manifest.json` and rechecked against local release assets before publication:
