@@ -15,7 +15,7 @@ function requireMatch(condition) {
 
 async function selection(date, read) {
   // Only use metadata as a claim to check. It never supplies a fetch target.
-  const index = document(await read(BASE + 'app-payload-latest/dates-index.json?_=' + Date.now(), 1024 * 1024));
+  const index = document(await read(BASE + 'app-payload-latest/dates-index.json?_=' + crypto.randomUUID(), 1024 * 1024));
   const dates = index?.dates;
   requireMatch(index?.schema_version === 1 && index.revision_protocol === 1 && Array.isArray(dates)
     && dates.length === index.count && dates.includes(date) && dates[dates.length - 1] === index.latest_date

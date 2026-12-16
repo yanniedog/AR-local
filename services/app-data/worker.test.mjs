@@ -492,6 +492,20 @@ test('missing compatibility files resolve through the selected edition only, wit
   }
 });
 
+test('index recheck bypasses a cached selection even in the same millisecond', async t => {
+  t.mock.method(Date, 'now', () => 1797400000000);
+  const f = await aliasSource({ changeHead: true });
+  const cached = new Map();
+  const origin = async (target, options) => {
+    if (!cached.has(target)) cached.set(target, await f.origin(target, options));
+    return cached.get(target).clone();
+  };
+  assert.equal((await handleRequest(request(f.path), env, context, origin, null)).status, 502);
+  const checks = f.seen.filter(u => u.includes('/dates-index.json?'));
+  assert.equal(checks.length, 2);
+  assert.notEqual(checks[0], checks[1]);
+});
+
 test('alias resolution rejects unbound, switched, ambiguous and malformed evidence', async () => {
   for (const options of [
     { badDigest: true }, { badWire: true }, { changeHead: true },
