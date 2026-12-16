@@ -18,7 +18,7 @@ def _product(item):
 
 
 def _day(rows, day):
-    return dict(**audit_rows(rows, []), key=day, run_date=day)
+    return dict(**audit_rows(rows, []), key=day, run_date=day, binding={"contract_bound": True})
 
 
 def _compare(old, new):
@@ -71,3 +71,44 @@ def test_reference_is_bound_to_sqlite_and_export_comparison():
     changed = dict(original, public_pricing_source_json="{}")
     assert not capture_reference(changed)
     assert product_rows_digest([original]) != product_rows_digest([changed])
+
+
+def test_raw_capture_changes_are_visible_even_when_references_are_identical():
+    original = _product(EXTRACT["pairs"][0][0])
+    invalid = [dict(original, public_pricing_source_json=value) for value in ("{}", "{", "null")]
+    assert all(not capture_reference(row) for row in invalid)
+    assert len({product_rows_digest([row]) for row in invalid}) == len(invalid)
+    edited = dict(original, public_pricing_source_json=original["public_pricing_source_json"] + " ")
+    assert capture_reference(original) == capture_reference(edited)
+    assert product_rows_digest([original]) != product_rows_digest([edited])
+
+
+def test_absent_legacy_field_matches_sqlite_writer_default_only():
+    row = _product(EXTRACT["pairs"][0][0])
+    row.pop("public_pricing_source_json")
+    original = product_rows_digest([row])
+    assert original == product_rows_digest([dict(row, public_pricing_source_json="")])
+    assert original != product_rows_digest([dict(row, public_pricing_source_json=None)])
+    assert original != product_rows_digest([dict(row, public_pricing_source_json="{}")])
+
+
+@pytest.mark.parametrize("binding", [None, {}, {"contract_bound": False}, {"contract_bound": 1}])
+def test_each_source_must_have_verified_contract_binding(binding):
+    x, y = map(_product, EXTRACT["pairs"][0])
+    old, new = _day([x], "2026-12-15"), _day([y], "2026-12-16")
+    previous = {old["run_date"]: [old]}
+    assert previous_day_attribution(previous, dict(new, binding=binding)) == {"status": "current_source_unverified"}
+    previous[old["run_date"]] = [dict(old, binding=binding)]
+    assert previous_day_attribution(previous, new) == {"status": "previous_source_unverified"}
+
+
+def test_competing_or_unselected_current_generations_never_prove_relocations():
+    x, y = map(_product, EXTRACT["pairs"][0])
+    old, new = _day([x], "2026-12-15"), _day([y], "2026-12-16")
+    other = dict(new, key=new["key"] + "-revision")
+    days = {old["run_date"]: [old], new["run_date"]: [new]}
+    assert len(previous_day_attribution(days, new)["relocated"]) == 1
+    days[new["run_date"]] = [new, other]
+    assert previous_day_attribution(days, new) == {"status": "ambiguous_current_generation"}
+    days[new["run_date"]] = [other]
+    assert previous_day_attribution(days, new) == {"status": "current_selection_mismatch"}

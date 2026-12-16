@@ -83,16 +83,30 @@ def attribute_absences(previous: dict, current: dict) -> dict:
     return result
 
 
+def _bound(row):
+    binding = row.get("binding")
+    return isinstance(binding, dict) and binding.get("contract_bound") is True
+
+
 def previous_day_attribution(by_date, current):
-    """A skipped day or competing prior generation must not establish continuity."""
+    """Compare only unique, contract-bound observations on two adjacent dates."""
     if not current:
         return {"status": "no_selection"}
+    if not _bound(current):
+        return {"status": "current_source_unverified"}
+    selected = by_date.get(current["run_date"], [current])
+    if len(selected) != 1:
+        return {"status": "ambiguous_current_generation"}
+    if selected[0] != current:
+        return {"status": "current_selection_mismatch"}
     earlier = [day for day in by_date if day < current["run_date"]]
     if not earlier or (date.fromisoformat(current["run_date"]) - date.fromisoformat(max(earlier))).days != 1:
         return {"status": "no_adjacent_observation"}
     candidates = by_date[max(earlier)]
     if len(candidates) != 1:
         return {"status": "ambiguous_previous_generation"}
+    if not _bound(candidates[0]) or candidates[0].get("run_date") != max(earlier):
+        return {"status": "previous_source_unverified"}
     if any(day.get("ambiguous_capture_identities") for day in (candidates[0], current)):
         return {"status": "duplicate_product_identity"}
     return {"status": "compared", **attribute_absences(candidates[0], current)}

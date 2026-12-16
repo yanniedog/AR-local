@@ -49,6 +49,10 @@ def product_rows_digest(products: list[dict]) -> str:
     for product in products:
         values = {key: str(product.get(key) or "") for key in fields}
         values["details_json"] = json.loads(product.get("details_json") or "null")
+        # The reduced reference intentionally omits most fields and rejects
+        # invalid captures. Match cdr_outputs.row_for_columns for absent
+        # legacy fields while retaining explicit nulls and malformed text.
+        values["pricing_source_digest"] = canonical_digest(product.get("public_pricing_source_json", ""))
         values.update(capture_reference(product))
         rows.append(canonical_digest(values))
     return canonical_digest(sorted(rows))

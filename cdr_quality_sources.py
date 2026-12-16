@@ -22,7 +22,7 @@ from pi_cdr_quality_read_io import dropbehind_required
 # Cached v1 success did not prove that SQLite details matched publication JSON.
 # v3 accepts valid negative RateString values; v4 accounts for evidenced TD reclassification.
 # v5 binds source routing fields before deriving export/public coverage.
-# v7 binds retained CDR source references used by previous-day attribution.
+# v7 binds raw CDR captures and the references used by previous-day attribution.
 AUDIT_VERSION = 7
 
 
