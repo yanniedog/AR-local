@@ -57,6 +57,11 @@ def protected_file(path):
         raise ValueError("staged file too large")
     return body
 
+def unique_fields(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("duplicate staging approval field")
+    return dict(pairs)
+
 def validate_staging(installer, approval_path, approval_digest, account="ar-local-ci"):
     installer = pathlib.Path(installer)
     if installer.name != "install-ci-access.sh":
@@ -64,7 +69,7 @@ def validate_staging(installer, approval_path, approval_digest, account="ar-loca
     approval_body = protected_file(approval_path)
     if not re.fullmatch(r"[0-9a-f]{64}", approval_digest) or hashlib.sha256(approval_body).hexdigest() != approval_digest:
         raise ValueError("independent staging approval hash differs")
-    approval = json.loads(approval_body)
+    approval = json.loads(approval_body, object_pairs_hook=unique_fields)
     if account == "ar-local-watchdog":
         if not isinstance(approval, dict) or approval.pop("account", None) != account:
             raise ValueError("independent watchdog approval required")
@@ -139,16 +144,54 @@ Match User $account
     PermitTTY no
     PermitUserRC no
     AuthorizedKeysCommand none
+    TrustedUserCAKeys none
     AuthorizedKeysFile /etc/ssh/$account-authorized-keys
 Match all
 EOF
 # PermitUserEnvironment is global, not legal in Match. Check the system
 # policy before creating anything. Validate the exact fragment in isolation.
-effective=$(/usr/sbin/sshd -T)
-grep -Fxq 'permituserenvironment no' <<<"$effective" || {
-  echo 'Requires an independently verified PermitUserEnvironment no policy.' >&2
-  exit 2
+# Check global rules before installing any files. Re-read effective account
+# policy after the fragment is in place and before granting access.
+verify_ssh_policy() {
+/usr/bin/python3 -I -S - "$@" <<'SSH_POLICY'
+import subprocess, sys
+
+def require_account_policy(account, effective):
+    required = {
+        "authenticationmethods": "publickey", "pubkeyauthentication": "yes",
+        "passwordauthentication": "no", "kbdinteractiveauthentication": "no",
+        "disableforwarding": "yes", "permittty": "no", "permituserrc": "no",
+        "forcecommand": "none",
+        "authorizedkeyscommand": "none", "trustedusercakeys": "none",
+        "authorizedkeysfile": f"/etc/ssh/{account}-authorized-keys",
+    } if account else {}
+    required["permituserenvironment"] = "no"
+    seen = set()
+    for line in effective.splitlines():
+        name, _, value = line.partition(" ")
+        if name == "subsystem":
+            # In-process file transfer never reaches the account login shell.
+            fields = value.split()
+            if len(fields) < 2 or fields[1].strip("\"'") == "internal-sftp":
+                raise ValueError("unsafe effective SSH subsystem")
+        if name not in required:
+            continue
+        if name in seen or value != required[name]:
+            raise ValueError("unsafe or ambiguous effective SSH setting: " + name)
+        seen.add(name)
+    if seen != required.keys():
+        raise ValueError("incomplete effective SSH policy")
+
+if __name__ == "__main__":
+    account = sys.argv[1] if len(sys.argv) == 2 else None
+    cmd = ["/usr/sbin/sshd", "-T"]
+    if account:
+        cmd += ["-C", f"user={account},host=localhost,addr=127.0.0.1"]
+    policy = subprocess.check_output(cmd, text=True)
+    require_account_policy(account, policy)
+SSH_POLICY
 }
+verify_ssh_policy
 /usr/sbin/sshd -t -f "$tmp/sshd"
 install -o root -g root -m 0555 "$staging/pi_ci_access.py" "/usr/local/sbin/$account-login"
 install -o root -g root -m 0555 "$staging/pi_ci_access.py" "/usr/local/sbin/$account-control"
@@ -159,6 +202,7 @@ install -d -o root -g root -m 0711 "/var/lib/$account"
 install -d -o root -g root -m 0755 "/var/lib/$account/home"
 install -o root -g root -m 0644 "$tmp/sshd" "/etc/ssh/sshd_config.d/80-$account.conf"
 /usr/sbin/sshd -t
+verify_ssh_policy "$account"
 /usr/sbin/useradd --system --user-group --home-dir "/var/lib/$account/home" \
   --no-create-home --shell "/usr/local/sbin/$account-login" "$account"
 if [[ "$account" == ar-local-ci ]]; then

@@ -407,8 +407,54 @@ def test_watchdog_and_deployment_staging_approvals_are_not_interchangeable(stagi
 def test_installer_checks_ssh_config_before_account_or_sudoers_install():
     script = (Path(__file__).resolve().parents[1] / "deploy/pi/install-ci-access.sh").read_text()
     assert 'PermitUserEnvironment no' not in script.split("Match User $account", 1)[1].split("Match all", 1)[0]
-    assert script.index("permituserenvironment no") < script.index('install -o root')
+    assert script.index("\nverify_ssh_policy\n") < script.index('install -o root')
     assert script.index('sshd -t -f "$tmp/sshd"') < script.index('install -o root')
     assert script.index('sshd_config.d/80-$account.conf"') < script.index('/usr/sbin/useradd --system')
     assert '"/etc/ssh/{account}-authorized-keys"' in script
     assert '$account ALL=(root) NOPASSWD: /usr/local/sbin/$account-control ""' in script
+
+
+def test_watchdog_staging_approval_rejects_ambiguous_account(staging_validator):
+    validate, installer, _, approval, _ = staging_validator
+    duplicate = b'{"account":"ar-local-ci","account":"ar-local-watchdog",' + approval.read_bytes()[1:]
+    approval.write_bytes(duplicate)
+    with pytest.raises(ValueError, match="duplicate staging approval"):
+        validate(str(installer), str(approval), digest(duplicate), "ar-local-watchdog")
+
+
+@pytest.mark.parametrize("account", ["ar-local-ci", "ar-local-watchdog"])
+def test_installer_requires_the_effective_account_policy(account):
+    script = (Path(__file__).resolve().parents[1] / "deploy/pi/install-ci-access.sh").read_text()
+    check_at = script.index('verify_ssh_policy "$account"')
+    assert script.index('sshd_config.d/80-$account.conf"') < check_at < script.index("/usr/sbin/useradd --system")
+    source = script.split("<<'SSH_POLICY'\n", 1)[1].split("\nSSH_POLICY", 1)[0]
+    namespace = {"__name__": "test_policy"}
+    exec(compile(source, "installer-effective-policy", "exec"), namespace)
+    check = namespace["require_account_policy"]
+    allowed = (
+        "authenticationmethods publickey\npubkeyauthentication yes\n"
+        "passwordauthentication no\nkbdinteractiveauthentication no\n"
+        "disableforwarding yes\npermittty no\npermituserrc no\n"
+        "permituserenvironment no\nforcecommand none\n"
+        "authorizedkeyscommand none\ntrustedusercakeys none\n"
+        f"authorizedkeysfile /etc/ssh/{account}-authorized-keys\n"
+    )
+    allowed += "subsystem sftp /usr/lib/openssh/sftp-server\n"
+    check(account, allowed)
+    check(None, allowed)
+    for rule in ("subsystem sftp internal-sftp", "subsystem copy internal-sftp -d /", "subsystem sftp"):
+        for role in (None, account):
+            with pytest.raises(ValueError, match="effective SSH subsystem"):
+                check(role, allowed + rule)
+    other = "ar-local-watchdog" if account == "ar-local-ci" else "ar-local-ci"
+    for policy in (
+        allowed.replace(account, other),
+        allowed.replace("trustedusercakeys none", "trustedusercakeys /etc/ssh/site-ca"),
+        allowed.replace("permittty no", "permittty yes"),
+        allowed.replace("disableforwarding yes\n", ""),
+        allowed.replace("forcecommand none", "forcecommand internal-sftp"),
+        allowed.replace("authorizedkeyscommand none", "authorizedkeyscommand /usr/local/bin/key"),
+        allowed + "permittty no\n",
+    ):
+        with pytest.raises(ValueError, match="effective SSH"):
+            check(account, policy)

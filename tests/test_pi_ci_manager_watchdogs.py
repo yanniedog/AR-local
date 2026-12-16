@@ -160,6 +160,9 @@ def test_restricted_ci_maps_ssh_transport_255_to_exit_ssh(monkeypatch, capsys):
     assert "Restricted Pi verification failed" in err
     assert "EXIT_SSH=3" in err
     assert "CI_PI_ACCESS.md" in err
+    assert "ar-local-watchdog for watchdog checks" in err
+    assert "ar-local-ci for deployments" in err
+    assert "Workflow User=ar-local-ci" not in err
 
 
 def test_restricted_ci_protocol_errors_stay_verify_fail(monkeypatch):

@@ -215,7 +215,14 @@ Before key cutover, verify the effective OpenSSH policy for both users including
 the global `PermitUserEnvironment no`, root-controlled distinct authorized key
 paths, no additional authentication route, no forwarding and no supplementary
 groups. The installer rejects existing key paths and checks the Match fragment
-before creating the account. Inspect the effective sudo rules and confirm that
+before creating the account. It also checks the effective policy for a local
+connection using the named account. A missing drop-in, an unexpected key path,
+a certificate authority or an overriding command blocks account creation.
+The installer refuses any in-process SFTP subsystem because it would skip
+the account shell. Do not alter unrelated SSH services to satisfy this check.
+Before enabling credentials, prove a real SFTP subsystem request is denied.
+Test the actual runner address and all applicable network and group rules
+separately before cutover. Inspect the effective sudo rules and confirm that
 the watchdog can never run the deployment control. Test exact status output,
 failed plan checks, failed activation and the same denied shell, PTY, transfer
 and forwarding cases as above. Verify the Tailscale rules independently.
