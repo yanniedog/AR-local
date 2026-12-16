@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "reviewed": "2026-12-16",
+  "reviewBy": "2027-02-14",
+  "rules": {
+    "Hume Bank|S2V1|TRANS_AND_SAVINGS_ACCOUNTS|Clancy Koala": {
+      "overview": "https://www.humebank.com.au/savings/clancy-koala-account/",
+      "url": "https://www.humebank.com.au/savings/clancy-koala-account/",
+      "deposit": 1000,
+      "withdrawals": 0,
+      "cutoff": "lastDay1700"
+    },
+    "Hume Bank|S15V1|TRANS_AND_SAVINGS_ACCOUNTS|Reward Saver": {
+      "overview": "https://www.humebank.com.au/savings/reward-saver-account/",
+      "url": "https://www.humebank.com.au/savings/reward-saver-account/",
+      "deposit": 1000,
+      "withdrawals": 0,
+      "cutoff": "lastDay1700"
+    },
+    "Horizon Bank|S15_S150001|TRANS_AND_SAVINGS_ACCOUNTS|SUPER SAVERS": {
+      "overview": "https://horizonbank.com.au/savings/youth-accounts/super-saver/",
+      "url": "https://horizonbank.com.au/savings/youth-accounts/super-saver/",
+      "deposit": 200,
+      "withdrawals": 0
+    },
+    "Horizon Bank|S17_S170001|TRANS_AND_SAVINGS_ACCOUNTS|YOUTH REWARD SAVER": {
+      "overview": "https://horizonbank.com.au/savings/youth-accounts/youth-reward-saver/",
+      "url": "https://horizonbank.com.au/savings/youth-accounts/youth-reward-saver/",
+      "deposit": 1000,
+      "withdrawals": 0
+    },
+    "Laboratories Credit Union|S34_SAVVY_SAVER_ACCOUNT|TRANS_AND_SAVINGS_ACCOUNTS|Savvy Saver": {
+      "overview": "https://lcu.com.au/product/savvy-saver-account/",
+      "url": "https://lcu.com.au/product/savvy-saver-account/",
+      "deposit": 20000,
+      "withdrawals": 0
+    },
+    "gmcu|Advantage_Saver|TRANS_AND_SAVINGS_ACCOUNTS|Advantage Saver": {
+      "overview": "https://www.gmcu.com.au/banking/savings-accounts/view-all-savings-accounts",
+      "url": "https://www.gmcu.com.au/banking/savings-accounts/view-all-savings-accounts",
+      "deposit": 2000,
+      "withdrawals": 0
+    },
+    "Geelong Bank|S50|TRANS_AND_SAVINGS_ACCOUNTS|Young Achiever Savings": {
+      "overview": "https://geelongbank.com.au/savings-loans/savings-investment-accounts/young-achievers-savings-account/",
+      "url": "https://geelongbank.com.au/savings-loans/savings-investment-accounts/young-achievers-savings-account/",
+      "depositRequired": true,
+      "withdrawals": 0
+    },
+    "Geelong Bank|S80|TRANS_AND_SAVINGS_ACCOUNTS|iSaver": {
+      "overview": "https://geelongbank.com.au/savings-loans/savings-investment-accounts/isaver-account/",
+      "url": "https://geelongbank.com.au/savings-loans/savings-investment-accounts/isaver-account/",
+      "deposit": 20000,
+      "cap": 25000000
+    },
+    "Bank of us|Save_up|TRANS_AND_SAVINGS_ACCOUNTS|Save up": {
+      "overview": "https://bankofus.com.au/bank-accounts",
+      "url": "https://bankofus.com.au/save-up",
+      "deposit": 5000,
+      "withdrawals": 0
+    },
+    "Bank of us|SpringLoad|TRANS_AND_SAVINGS_ACCOUNTS|Spring Load": {
+      "overview": "https://bankofus.com.au/bank-accounts",
+      "url": "https://bankofus.com.au/spring-load",
+      "withdrawals": 5,
+      "transfersIncluded": true
+    },
+    "Bank of us|Stash_n_Splash|TRANS_AND_SAVINGS_ACCOUNTS|Stash n Splash": {
+      "overview": "https://bankofus.com.au/bank-accounts",
+      "url": "https://bankofus.com.au/stash-n-splash",
+      "withdrawals": 5,
+      "transfersIncluded": true
+    },
+    "bankWAW|WAW_Star_Saver|TRANS_AND_SAVINGS_ACCOUNTS|Star Saver": {
+      "overview": "https://www.bankwaw.com.au/Save/For-Your-Kids/Star-Saver",
+      "url": "https://www.bankwaw.com.au/save/for-your-kids/star-saver",
+      "deposit": 2000,
+      "withdrawals": 0
+    },
+    "bankWAW|WAW_Bonus_Saver|TRANS_AND_SAVINGS_ACCOUNTS|WAW Bonus Saver": {
+      "overview": "https://www.wawcu.com.au/Save/For-You/Bonus-Saver",
+      "url": "https://www.bankwaw.com.au/save/for-you/bonus-saver",
+      "deposit": 25000,
+      "withdrawals": 0
+    },
+    "bankWAW|WAW_Youth_Saver|TRANS_AND_SAVINGS_ACCOUNTS|WAW Youth Saver": {
+      "overview": "https://www.bankwaw.com.au/Save/For-You/Youth-Saver",
+      "url": "https://www.bankwaw.com.au/save/for-you/youth-saver",
+      "deposit": 5000,
+      "withdrawals": 0
+    },
+    "Police Credit Union Ltd|Beans_Savings_Account|TRANS_AND_SAVINGS_ACCOUNTS|Beans Savings Account": {
+      "overview": "https://www.policecu.com.au/product-type/savings-and-investment-accounts/",
+      "url": "https://dr.policecu.com.au/PCUDocuments/Savings_and_Investment_Interest_Rates.pdf",
+      "deposit": 1000,
+      "withdrawals": 0,
+      "cutoff": "lastBusinessBeforeProcessing"
+    },
+    "Police Credit Union Ltd|Focus_Saver_Account|TRANS_AND_SAVINGS_ACCOUNTS|Focus Saver Account": {
+      "overview": "https://www.policecu.com.au/product-type/savings-and-investment-accounts/",
+      "url": "https://dr.policecu.com.au/PCUDocuments/Savings_and_Investment_Interest_Rates.pdf",
+      "deposit": 20000,
+      "withdrawals": 0,
+      "minimumBalance": 20000,
+      "cutoff": "lastBusinessBeforeProcessing"
+    },
+    "Woolworths Team Bank|S26|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver Account": {
+      "overview": "https://woolworthsteambank.com.au/savings/",
+      "url": "https://woolworthsteambank.com.au/bonus-saver-account/",
+      "deposit": 10000,
+      "withdrawals": 0,
+      "cap": 10000000
+    },
+    "MyState Bank|f2c94853-abb7-4c8e-ae43-66427d186380|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver": {
+      "overview": "https://mystate.com.au/bank-accounts/saving-accounts/bonus-saver-account/",
+      "url": "https://mystate.com.au/bank-accounts/saving-accounts/bonus-saver-account/",
+      "deposit": 2000,
+      "cap": 50000000,
+      "linkedVisa": 5,
+      "internalExit": true,
+      "terms": "https://mystate.com.au/wp-content/uploads/terms_savings_nlo.pdf"
+    },
+    "First Option Bank|BONUS_SAVER|TRANS_AND_SAVINGS_ACCOUNTS|Bonus Saver": {
+      "overview": "https://firstoptionbank.com.au/accounts/",
+      "url": "https://firstoptionbank.com.au/wp-content/uploads/2026/11/1009-Deposit-Rate-Schedule-v2026.12-December.pdf",
+      "deposit": 100,
+      "withdrawals": 1
+    },
+    "First Option Bank|KIDS_BONUS_SAVER|TRANS_AND_SAVINGS_ACCOUNTS|KIDS BONUS SAVER": {
+      "overview": "https://firstoptionbank.com.au/accounts/",
+      "url": "https://firstoptionbank.com.au/wp-content/uploads/2026/11/1009-Deposit-Rate-Schedule-v2026.12-December.pdf",
+      "deposit": 500,
+      "withdrawals": 0,
+      "maxAge": 17
+    },
+    "First Option Bank|SAVINGSPLUSBONUS|TRANS_AND_SAVINGS_ACCOUNTS|SAVINGS + BONUS": {
+      "overview": "https://firstoptionbank.com.au/term-deposits/",
+      "url": "https://firstoptionbank.com.au/wp-content/uploads/2026/11/1009-Deposit-Rate-Schedule-v2026.12-December.pdf",
+      "deposit": 10000,
+      "withdrawals": 0
+    }
+  },
+  "libraries": {
+    "Darling Downs Bank": {
+      "Mortgage": "https://www.ddbank.com.au/rates-and-fees/home-loan-interest-rates/",
+      "deposit": "https://www.ddbank.com.au/app/uploads/2026/12/INF_0053-Conditions-of-Use-03_12_2026.pdf"
+    },
+    "Arab Bank Australia Limited": {
+      "all": "https://www.arabbank.com.au/about/pds-fees"
+    },
+    "Australian Military Bank": {
+      "all": "https://australianmilitarybank.com.au/disclosuredocuments/"
+    },
+    "Police Bank": {
+      "all": "https://www.policebank.com.au/important-documents"
+    },
+    "Great Southern Bank": {
+      "all": "https://www.greatsouthernbank.com.au/help-and-contact/managing-your-accounts/fees"
+    },
+    "Mortgage House": {
+      "Mortgage": "https://mortgagehouse.com.au/compare-loans/"
+    }
+  }
+}
