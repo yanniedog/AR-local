@@ -65,7 +65,13 @@ def _invoke(document, *, validate=False):
 
 
 def compile_ready(catalogue):
-    return _invoke(catalogue)
+    from app_payload_bank_history_projection import project_ready
+
+    try:
+        prepared = project_ready(catalogue, validate_original=_invoke)
+    except (TypeError, ValueError, KeyError, OverflowError) as error:
+        raise ValueError("Ready history semantic compilation/validation failed; invalid history projection") from error
+    return _invoke(prepared)
 
 
 def encode_envelope(catalogue, *, run_date, core_sha256):

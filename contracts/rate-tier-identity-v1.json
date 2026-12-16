@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "legacyObservationFields": [
+    "rate",
+    "comparison_rate",
+    "ongoing_rate",
+    "last_updated",
+    "rate_index",
+    "exact_alert_eligible",
+    "bank_rate_tier"
+  ],
+  "lvrInterval": "^lvr_(=|>=|>)?([0-9]+(?:\\.[0-9]+)?)(?:-([0-9]+(?:\\.[0-9]+)?))?%$",
+  "descriptorFields": [
+    "provider", "product_id", "product_key", "product_name", "category", "rate_type",
+    "repayment_type", "loan_purpose", "term", "term_months", "lvr_tier", "ribbon_normalized", "security_purpose",
+    "ribbon_repayment_type", "ribbon_rate_structure", "ribbon_fixed_term", "account_type", "ribbon_deposit_kind",
+    "balance_min", "balance_max", "interest_payment", "feature_set", "account_class", "taxonomy_path", "currency",
+    "rate_structure", "lvr_min", "lvr_min_inclusive", "lvr_max", "lvr_max_inclusive"
+  ],
+  "observationFields": [
+    "rate",
+    "comparison_rate",
+    "ongoing_rate",
+    "last_updated",
+    "rate_index",
+    "exact_alert_eligible",
+    "bank_rate_tier",
+    "balance_scope_evidence",
+    "broadly_available",
+    "has_lender_website",
+    "rate_structure",
+    "lvr_min",
+    "lvr_min_inclusive",
+    "lvr_max",
+    "lvr_max_inclusive"
+  ]
+}
