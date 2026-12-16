@@ -1,0 +1,105 @@
+"""Daily, read-only audit of the selected public edition using the standard library."""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import re
+from collections import Counter
+from datetime import date, datetime
+from pathlib import Path
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+from app_payload_decision_facts import decision_inventory, disclosure_counts
+
+MIB = 1024 * 1024
+
+
+def _fetch(path, limit):
+    url = "https://ar-app-data.jkokavec.workers.dev/v1/release/" + path
+    req = Request(url, headers={"User-Agent": "AustralianRates/1.0", "Cache-Control": "no-cache",
+                                "Accept-Encoding": "identity"})
+    with urlopen(req, timeout=60) as response:
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("oversized edition asset")
+    return raw
+
+
+def _asset(tag, kind, item, read):
+    name = item["name"]
+    size = item["bytes"]
+    limit = MIB if kind == "core" else 12 * MIB
+    if (not re.fullmatch(kind + r"-\d{4}-\d\d-\d\d-[0-9a-f]{12}\.json\.gz", name)
+            or type(size) is not int or not 0 < size <= limit):
+        raise ValueError("unexpected asset descriptor")
+    raw = read(f"{tag}/{name}", size)
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != item["sha256"]:
+        raise ValueError(f"{kind} digest or size mismatch")
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        plain = stream.read(192 * MIB + 1)
+    if len(plain) > 192 * MIB:
+        raise ValueError("oversized expanded asset")
+    return json.loads(plain)
+
+
+def selected_edition(read=_fetch):
+    index = json.loads(read("app-payload-latest/dates-index.json", 8 * MIB))
+    day = date.fromisoformat(index["latest_date"]).isoformat()
+    head = index["revision_heads"][day]
+    revision = head["revision"]
+    if type(revision) is not int or not 1 <= revision <= 999999:
+        raise ValueError("invalid revision")
+    tag = f"app-payload-{day}-r{revision:06d}"
+    raw = read(tag + "/manifest.json", 65536)
+    if hashlib.sha256(raw).hexdigest() != head["manifest_sha256"]:
+        raise ValueError("manifest digest mismatch")
+    manifest = json.loads(raw)
+    if manifest["tag"] != tag or manifest["run_date"] != day:
+        raise ValueError("manifest identity mismatch")
+    core, details = (_asset(tag, k, manifest["files"][k], read) for k in ("core", "details"))
+    if core["run_date"] != day or details["run_date"] != day:
+        raise ValueError("mixed publication dates")
+    return head["manifest_sha256"], core, details
+
+
+def audit(core, details):
+    sections, products = core["sections"], details["products"]
+    if not products or any(not sections[k]["rates"] for k in ("Savings", "Mortgage", "TD")):
+        raise ValueError("empty edition population")
+    missing = Counter(r["product_key"] for s in sections.values() for r in s["rates"]
+                      if r.get("product_key") not in products)
+    facts = dict(decision_inventory(products, sections))
+    drift = [k for k, v in products.items() if "decisionFacts" in v and v["decisionFacts"] != facts[k]]
+    providers = core["coverage"]["provider_observations"]
+    summary = {"date": core["run_date"], **disclosure_counts(facts.values()),
+               "providers": Counter(p["state"] for p in providers),
+               "missingDetailRows": sum(missing.values()),
+               "publishedInventories": sum("decisionFacts" in p for p in products.values()),
+               "inconsistentInventories": len(drift)}
+    return {"summary": summary, "unresolvedProviders": [p for p in providers if p["state"] != "complete"],
+            "missingDetails": missing, "inconsistent": drift, "inventory": facts}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    digest, core, details = selected_edition()
+    report = audit(core, details)
+    report["manifestSha256"] = digest
+    args.output.write_text(json.dumps(report, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps(report["summary"], indent=2))
+    if core["run_date"] != datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat():
+        raise SystemExit("No current Hobart edition. Audit retained for selected date.")
+    if report["missingDetails"] or report["inconsistent"]:
+        raise SystemExit("Incomplete or inconsistent row mapping. Inspect the inventory.")
+    if report["unresolvedProviders"] or report["summary"]["missingFields"]:
+        print("::warning::Unresolved disclosures or providers. Inventory is not full financial coverage.")
+
+
+if __name__ == "__main__":
+    main()

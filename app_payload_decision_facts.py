@@ -1,0 +1,144 @@
+"""Source-addressable coverage and savings signals. Never a qualification policy.
+
+Keep original disclosure occurrences and conflicting values. Numeric hints are
+review data only. In particular, neither 'deposit' nor 'external' proves that
+repeated transfers qualify. No network, clock, previous editions or AI inputs.
+"""
+from __future__ import annotations
+
+import html
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from urllib.parse import urlsplit
+
+# Match amounts only next to a deposit verb. A tier cap, balance, fee or
+# interest percentage elsewhere in the clause must not become a deposit.
+_MONEY = r"(?:aud\s*)?\$\s*(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d{1,2}))?(?![\w%]|[.,]\d|\s*(?:k|m|million)\b)"
+_DEPOSIT = [
+    re.compile(r"\bdeposit(?:s|ed|ing)?\s+(?:(?:of|at least|totalling|a minimum of|minimum)\s+){0,3}" + _MONEY),
+    re.compile(_MONEY + r"\s+(?:or more\s+)?(?:is\s+)?deposit(?:s|ed)?\b"),
+]
+_SIGNALS = {
+    "external": r"\b(?:external|another bank|other financial institution|non[- ]\w+.{0,32}\b(?:account|bank))\b",
+    "growth": r"\b(?:grow(?:th|s|ing)?|increas(?:e|es|ed|ing)|higher than|net deposits?)\b",
+    "withdrawals": r"\b(?:withdraw\w*|debit balances?|no debits?|no transfers? out)\b",
+    "salary": r"\b(?:salary|wages?|payroll|pension)\b",
+    "newFunds": r"\b(?:new (?:funds|money)|fresh funds|new to (?:the )?bank)\b",
+    "linked": r"\b(?:linked|everyday|transaction account|spendme|go account)\b",
+    "purchases": r"\b(?:purchases?|transactions?|card payments?|direct debits?|bpay)\b",
+    "restricted": r"\b(?:exclud\w*|except|not eligible|do(?:es)? not count|must remain|lock(?:ed)?|notice)\b",
+}
+_FEE_GROUPS = {
+    "open": r"\b(?:opening|establishment|application|origination|setup|set up)\b",
+    "move": r"\b(?:transfer|transfers|withdrawal|withdrawals|transaction|transactions|payment|payments)\b",
+    "switch": r"\b(?:switch|switching|refinanc\w*|portability|conversion)\b",
+    "close": r"\b(?:closing|close|closure|exit|discharge|break|termination)\b",
+    "keep": r"\b(?:monthly|annual|maintenance|service|keeping|periodic|ongoing)\b",
+}
+
+
+def _text(value):
+    if not isinstance(value, str):
+        return ""
+    return " ".join(unicodedata.normalize("NFKC", html.unescape(value)).casefold().split())
+
+
+def _web(value):
+    if not isinstance(value, str) or any(ch.isspace() for ch in value):
+        return False
+    try:
+        url = urlsplit(value)
+        return bool(url.scheme == "https" and url.hostname and not url.username and not url.password)
+    except ValueError:
+        return False
+
+
+def _fee_index(detail):
+    groups = defaultdict(list)
+    for index, fee in enumerate(detail.get("fees") or []):
+        label = " ".join(_text(fee.get(k)).replace("_", " ") for k in ("label", "name"))
+        matched = [key for key, pattern in _FEE_GROUPS.items() if re.search(pattern, label)]
+        for group in matched or ["other"]:
+            groups[group].append(index)
+        if (fee.get("amountStatus") != "fixed" or fee.get("discounts") or fee.get("info")
+                or fee.get("currency") != "AUD" or len(matched) != 1):
+            groups["review"].append(index)
+    return dict(groups)
+
+
+def _coverage(detail):
+    """'observed' means that data exists, never that all obligations are known."""
+    standard = detail.get("standardized") or {}
+    documents = standard.get("documents") or []
+    links = detail.get("links") or {}
+    coverage = {}
+    for field in ("eligibility", "constraints", "fees", "features"):
+        entries = detail.get(field) or []
+        coverage[field] = "observed" if any(e for e in entries if isinstance(e, dict)) else "missing"
+    for field, relation in (("terms", "terms"), ("pricing", "fees")):
+        if _web(links.get(relation)):
+            coverage[field] = "linked"
+        elif _web((standard.get("links") or {}).get(relation)) or any(
+                d.get("relation") == relation and _web(d.get("url")) for d in documents):
+            coverage[field] = "document"
+        else:
+            coverage[field] = "missing"
+    conditions = (detail.get("rateConditions") or {}).get("entries") or []
+    coverage["conditions"] = "observed" if conditions else "missing"
+    return coverage
+
+
+def _bonus(row, detail, duplicate):
+    # Even an apparently identical tier must not borrow a sibling's clause.
+    index = row.get("rate_index")
+    scoped = type(index) is int and index > 0 and not duplicate
+    entries = (detail.get("rateConditions") or {}).get("entries") or []
+    related = [(n, e) for n, e in enumerate(entries)
+               if scoped and e.get("rateFamily") == "deposit" and e.get("rateIndex") == index]
+    unresolved = not scoped or any(e.get("tierSourcePointer") for _, e in related)
+    sources = [("term", _text(row.get("term")))]
+    sources.extend((n, _text(e.get("text"))) for n, e in related if not e.get("tierSourcePointer"))
+    texts = {s for _, s in sources if s}
+    amounts = sorted({int(m[1].replace(",", "")) * 100 + int((m[2] or "").ljust(2, "0"))
+                      for text in texts for pattern in _DEPOSIT for m in pattern.finditer(text)})
+    signals = [key for key, pattern in _SIGNALS.items() if any(re.search(pattern, t) for t in texts)]
+    state = ("unscoped" if unresolved else "conflict" if len(amounts) > 1 else
+             "missing" if not texts else "review")
+    return {"rateIndex": index if type(index) is int else None, "state": state,
+            "sources": [ref for ref, s in sources if s], "depositCents": amounts,
+            "signals": signals}
+
+
+def decision_inventory(products, sections):
+    """One result per detail, one bonus assessment per published bonus row."""
+    savings = defaultdict(list)
+    for row in sections.get("Savings", {}).get("rates", []):
+        savings[row.get("product_key")].append(row)
+    for key, detail in products.items():
+        rows = savings.get(key, [])
+        occurrences = Counter(r.get("rate_index") for r in rows)
+        bonus = [_bonus(row, detail, occurrences[row.get("rate_index")] != 1) for row in rows
+                 if _text(row.get("rate_type")) == "bonus" or _text(row.get("ribbon_deposit_kind")) == "bonus"]
+        coverage = _coverage(detail)
+        if coverage["conditions"] == "missing" and any(b["sources"] for b in bonus):
+            coverage["conditions"] = "row"
+        yield key, {"version": 1, "coverage": coverage, "feeRefs": _fee_index(detail), "bonus": bonus}
+
+
+def attach_decision_facts(products, sections):
+    for key, inventory in decision_inventory(products, sections):
+        products[key]["decisionFacts"] = inventory
+
+
+def disclosure_counts(inventories):
+    gaps, statuses = Counter(), Counter()
+    total = mentions = 0
+    for facts in inventories:
+        total += 1
+        gaps.update(k for k, state in facts["coverage"].items() if state == "missing")
+        for bonus in facts["bonus"]:
+            statuses[bonus["state"]] += 1
+            mentions += bool(bonus["depositCents"])
+    return {"products": total, "missingFields": gaps, "bonusRows": sum(statuses.values()),
+            "bonusStatus": statuses, "depositMentions": mentions}

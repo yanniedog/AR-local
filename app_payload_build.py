@@ -50,6 +50,7 @@ from app_payload_common import (
     _load_json,
 )
 from app_payload_details import build_details
+from app_payload_decision_facts import attach_decision_facts
 from app_payload_detail_standardize import apply_detail_standardization
 from app_payload_publish import publish_payload
 
@@ -424,6 +425,11 @@ def _compute_payload(
 
     details_products = build_details(products)
     apply_detail_standardization(products, details_products, sections)
+    attach_decision_facts(details_products, sections)
+    if not archive_snapshot:
+        from app_payload_decision_facts import disclosure_counts
+        inventory = disclosure_counts(p["decisionFacts"] for p in details_products.values())
+        print(f"[app_payload] disclosure inventory {run_date}: {json.dumps(inventory, sort_keys=True)}", flush=True)
 
     if archive_snapshot:
         # Retention is bound only to this verified source, including unselected
