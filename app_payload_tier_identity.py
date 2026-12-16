@@ -53,11 +53,16 @@ def scalar_scope(row):
             and cdr.get("maximumKind") == ("unknown" if cdr["maximum"] == "0" else "inclusive"))
 
 
+def product_reference(row):
+    """Use the same key for provider grouping and duplicate position checks."""
+    return str(row.get("product_key") or row.get("product_id") or "")
+
+
 def reused_occurrences(rows):
     """Position is edition-local. A reused position cannot establish a move."""
     seen, repeated = set(), set()
     for row in rows:
-        key = (row.get("product_key"), row.get("rate_index"))
+        key = (product_reference(row), row.get("rate_index"))
         if not key[0] or type(key[1]) is not int:
             continue
         if key in seen:
@@ -67,7 +72,7 @@ def reused_occurrences(rows):
 
 
 def comparable(row, repeated):
-    product, index = row.get("product_key"), row.get("rate_index")
+    product, index = product_reference(row), row.get("rate_index")
     if index is not None and (type(index) is not int or index < 1):
         return False
     return scalar_scope(row) and (not repeated or (product, index) not in repeated)

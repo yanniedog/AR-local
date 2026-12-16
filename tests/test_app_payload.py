@@ -351,22 +351,6 @@ def test_build_history_assets_includes_behaviour(tmp_path):
     assert hike["confidence"] == "insufficient"  # n = 1, early ledger
 
 
-def test_daily_events_require_adjacent_observations_in_the_same_section(tmp_path):
-    runs = tmp_path / "runs"
-
-    def quote(rate):
-        return {"provider": "Alpha", "dataset": "Savings", "product_key": "A|1",
-                "rate_family": "deposit", "rate": rate}
-
-    _write_history_day(runs, "2026-06-25", [quote("0.0400")])
-    _write_history_day(runs, "2026-06-27", [quote("0.0500")])
-    _write_history_day(runs, "2026-06-28", [dict(quote("0.0510"), dataset="TD")])
-    _write_history_day(runs, "2026-06-29", [quote("0.0600")])
-    exports = _write_history_day(runs, "2026-06-30", [quote("0.0650")])
-    _, history = _history_assets_from(exports, "2026-06-30")
-    assert [event["date"] for event in history["events"]] == ["2026-06-30"]
-
-
 def test_build_history_assets_bank_series_and_events(tmp_path):
     runs = tmp_path / "runs"
 

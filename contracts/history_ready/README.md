@@ -9,6 +9,20 @@ The retained fixture must reproduce exactly with only the compiler receipt chang
 Production activation requires the compatible reader and protected release evidence.
 The earlier candidate entries below describe historical pins.
 
+### Eligibility and unsupported scope
+
+The current core and original evidence retain conflicting balance evidence.
+Only balance scopes reconstructable from the two scalar endpoints can
+participate in v1 historical tiers. An unrepresentable row is excluded from
+the historical catalogue and exact moves for that date, with exact alerts
+disabled. The gap remains until an extended reader can preserve nested
+balance semantics. The archived source and original observation remain intact.
+
+Mortgage history keeps explicit LVR endpoints in the source catalogue when
+they differ from the label. The ready projection translates those endpoints
+to the existing interval syntax before the signed compiler groups cohorts.
+An invalid interval blocks preparation. The input catalogue is unchanged.
+
 ### Protected Android readback and catalogue replay
 
 [Build 600](https://github.com/yanniedog/AR-app/actions/runs/49787703094)

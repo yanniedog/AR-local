@@ -82,19 +82,51 @@ def test_explicit_eligibility_survives_export_projection_and_enrichment(tmp_path
     assert current["exact_rate_moves"]["Mortgage"] == {}
 
 
+def _calendar_rows():
+    """Unmodified core rows from three pinned releases, with a single unrelated Savings observation."""
+    return json.loads((Path(__file__).parent / "fixtures/td-calendar-20261210.json").read_bytes())
+
+
+def _expected_event():
+    return {"date": "2026-12-10", "section": "TD", "provider": "Beyond Bank Australia",
+            "dir": "hike", "moved": 1, "total": 1, "avg_bps": 15.0}
+
+
+def test_daily_events_require_adjacent_observations_in_the_same_section(tmp_path):
+    from tests.test_app_payload import _history_assets_from, _write_history_day
+
+    first, middle, last = _calendar_rows()
+    for name, middle_section, expected in (("missing", None, []), ("other", "Savings", []),
+                                            ("observed", "TD", [_expected_event()])):
+        runs = tmp_path / name / "runs"
+        for day, section in ((first, "TD"), (middle, middle_section), (last, "TD")):
+            if section:
+                # Public cores separate the dataset at section level. Reattach
+                # the export columns without inventing prices or product labels.
+                row = dict(day[section], dataset=section, rate_family="deposit")
+                exports = _write_history_day(runs, day["date"], [row])
+        _, history = _history_assets_from(exports, last["date"])
+        observed = [first, middle, last] if middle_section else [first, last]
+        assert history["run_dates"] == [day["date"] for day in observed]
+        assert history["events"] == expected
+
+
 def test_duplicate_offers_and_reused_positions_break_exact_history():
     from app_payload_bank_rates import attach_history
 
-    days = ["2026-09-25", "2026-09-26"]
-    row = _published_row("TD")
-    old = dict(row, rate="0.052")
+    import pytest
+    days = ["2026-12-09", "2026-12-10"]
+    _, before, after = _calendar_rows()
+    old, row = before["TD"], after["TD"]
 
     def moves(current, prior):
         core = _core("TD", current)
         attach_history(core, [(days[0], {"TD": prior}), (days[1], {"TD": [row]})], days)
         return core["exact_rate_moves"]["TD"]
 
-    assert moves([row], [old])
+    assert moves([row], [old]) == {
+        row["product_key"]: {1: [days[0], 0.0565, days[1], pytest.approx(0.058, abs=1e-15)]}
+    }
     assert not moves([row, dict(row, rate_index=2)], [old])
     assert not moves([row, dict(row, term="P6M")], [old])
     assert not moves([row], [old, dict(old, currency="USD")])
@@ -105,18 +137,37 @@ def test_provider_events_compare_only_unique_winning_tiers():
     from app_payload_mobile import _provider_events, _section_day
     from cdr_ribbon_normalize import normalized_rate_value
 
-    row = _published_row("TD")
+    _, before, after = _calendar_rows()
+    row = after["TD"]
     provider = row["provider"]
-    old = _section_day([dict(row, rate="0.052")], "TD", normalized_rate_value)
+    old = _section_day([before["TD"]], "TD", normalized_rate_value)
     previous = {provider: old[provider]["best_by_product"]}
 
     def events(rows):
         observed = _section_day(rows, "TD", normalized_rate_value)
         assert len(observed[provider]["values"]) == len(rows)
-        return _provider_events("2026-09-26", "TD", previous, observed)
+        return _provider_events(after["date"], "TD", previous, observed)
 
-    assert events([dict(row, rate_index=2)])
+    assert events([dict(row, rate_index=2)]) == [_expected_event()]
     assert not events([dict(row, interest_payment="monthly")])
     assert not events([row, dict(row, interest_payment="monthly", rate_index=2)])
-    assert not events([row, dict(row, rate="0.051", rate_index=2)])
-    assert not events([row, dict(row, rate="0.051", interest_payment="monthly")])
+    assert not events([row, dict(row, rate=before["TD"]["rate"], rate_index=2)])
+    assert not events([row, dict(row, rate=before["TD"]["rate"], interest_payment="monthly")])
+
+
+def test_product_id_only_winner_cannot_reuse_an_occurrence():
+    from app_payload_mobile import _section_day
+    from cdr_ribbon_normalize import normalized_rate_value
+
+    _, before, after = _calendar_rows()
+    row = after["TD"]
+    del row["product_key"]
+    assert row["product_id"] and row["rate_index"]
+    second = dict(row, interest_payment="monthly", rate=before["TD"]["rate"])
+    provider = row["provider"]
+    bucket = _section_day([row, second], "TD", normalized_rate_value)[provider]
+    assert len(bucket["values"]) == 2 and not bucket["best_by_product"]
+    second["rate_index"] = row["rate_index"] + 1
+    expected = _section_day([row], "TD", normalized_rate_value)[provider]["best_by_product"]
+    assert list(expected.values()) == [0.058]
+    assert _section_day([row, second], "TD", normalized_rate_value)[provider]["best_by_product"] == expected

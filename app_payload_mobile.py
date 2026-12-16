@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import bank_behaviour
 import rba_decisions
 from app_payload_contracts import ALL_PRODUCTS_COHORT
-from app_payload_tier_identity import comparable, project_core_rate, reused_occurrences, tier_signature
+from app_payload_tier_identity import comparable, product_reference, project_core_rate, reused_occurrences, tier_signature
 
 VALID_SECTIONS = ("Mortgage", "Savings", "TD")
 _WS = re.compile(r"\s+")
@@ -168,7 +168,7 @@ def _median(ordered: List[float]) -> float:
     return ordered[mid] if count % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 def _history_point(rows, section, normalized_rate_value):
-    keys = [str(row.get("product_key") or row.get("product_id") or "") for row in rows]
+    keys = [product_reference(row) for row in rows]
     percent_style = {
         key for key, row in zip(keys, rows) if key and float(row.get("rate") or 0) > 1
     }
@@ -207,7 +207,7 @@ def _section_day(rows, section, normalized_rate_value):
     """Keep all observed summaries, but compare only uniquely identifiable winners."""
     repeated = reused_occurrences(rows)
     products = {}
-    keys = [str(row.get("product_key") or row.get("product_id") or "") for row in rows]
+    keys = [product_reference(row) for row in rows]
     percent_style = set()
     for key, row in zip(keys, rows):
         if key:

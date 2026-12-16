@@ -193,3 +193,57 @@ def test_ready_cannot_override_routing_or_join_eager_files(tmp_path, fault):
         manifest[NAMESPACE]["file"][fault] = "https://example.invalid" if fault == "url" else "../escape"
     with pytest.raises(ValueError):
         list(iter_payload_assets(manifest))
+
+
+@pytest.mark.parametrize("bounds, expected", [
+    (dict(lvr_min=65, lvr_min_inclusive=True), "lvr_>=65%"),
+    (dict(lvr_min=65.5, lvr_min_inclusive=False, lvr_max=68, lvr_max_inclusive=False), "lvr_>65.5-<68%"),
+    (dict(lvr_max=49.5), "lvr_>0-<=49.5%"),
+    (dict(lvr_min=0.5, lvr_max=0.75), "lvr_>=0.5-<=0.75%"),
+    (dict(lvr_min=65, lvr_max=65), "lvr_>=65-<=65%"),
+])
+def test_ready_cohort_uses_exact_lvr_bounds_without_rewriting_source(bounds, expected):
+    from app_payload_bank_history_ready_asset import compile_ready, _invoke
+    from tests.test_app_payload_bank_catalogue import FIXTURE, packed
+    catalogue = packed(json.loads(FIXTURE.read_bytes())["observations"])
+    tier = catalogue["sections"]["Mortgage"][0]
+    tier["row"].update(lvr_tier="lvr_60-70%", **bounds)
+    original = copy.deepcopy(catalogue)
+    ready = compile_ready(catalogue)
+    assert catalogue == original
+    assert any(c[0] == tier["row"]["provider"] and c[1][3] == expected for c in ready["sections"]["Mortgage"])
+    _invoke(ready, validate=True)
+
+
+@pytest.mark.parametrize("bad", [
+    dict(lvr_max=60, lvr_min=70), dict(lvr_min_inclusive=True),
+    dict(lvr_max=65, lvr_min=65, lvr_max_inclusive=False), dict(lvr_min=True),
+    dict(lvr_min=65, lvr_min_inclusive="yes"), dict(lvr_max=101), dict(lvr_max=0),
+])
+def test_ready_cohort_never_falls_back_to_a_conflicting_label(bad):
+    from app_payload_bank_history_ready_asset import compile_ready
+    from tests.test_app_payload_bank_catalogue import FIXTURE, packed
+    catalogue = packed(json.loads(FIXTURE.read_bytes())["observations"])
+    catalogue["sections"]["Mortgage"][0]["row"].update(lvr_tier="lvr_60-70%", **bad)
+    with pytest.raises(ValueError, match="mortgage interval"):
+        compile_ready(catalogue)
+
+
+def test_signed_compiler_rejects_negative_catalogue_and_both_ready_price_paths():
+    from app_payload_bank_history_ready_asset import compile_ready, _invoke
+    from tests.test_app_payload_bank_catalogue import FIXTURE, packed
+    catalogue = packed(json.loads(FIXTURE.read_bytes())["observations"])
+    catalogue["sections"]["Mortgage"][0]["spans"][0][2][0] = -0.01
+    with pytest.raises(ValueError, match="compilation/validation failed"):
+        compile_ready(catalogue)
+    original = json.loads((Path(__file__).parent / "fixtures/history-ready-real.json").read_bytes())
+    for path in ("products", "sections"):
+        ready = copy.deepcopy(original)
+        if path == "products":
+            ready[path]["Mortgage"][0][1][0][2] = -0.01
+        else:
+            for event in ready[path]["Mortgage"][0][5]:
+                for delta in event[1]:
+                    delta[0] = -0.01
+        with pytest.raises(ValueError, match="compilation/validation failed"):
+            _invoke(ready, validate=True)
