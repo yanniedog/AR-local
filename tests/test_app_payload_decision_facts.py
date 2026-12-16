@@ -89,6 +89,39 @@ def test_fee_coverage_reuses_existing_references_without_mutating_evidence():
     assert detail == old
 
 
+def test_savings_fee_names_exclude_unrelated_services_without_losing_original_references():
+    names = [
+        "Foreign Currency Conversion Fee", "Foreign cheque conversion", "INTERNATIONAL_CONVERSION_FEE",
+        "Optional Overdraft Facility Application Fee", "Sweep Establishment Fee", "Mortgage Discharge Fee",
+        "Auto transfer dishonour fee", "Manual Trace Fee", "Overseas Withdrawal", "Paper Statement Fee",
+        "Conversion fee", "Periodic Pmt Establishment Fee", "Telegraphic transfer", "Visa card switch fee",
+        "Account opening fee", "Domestic electronic transfer", "Switching_fee", "Account closure fee",
+        "ACCOUNT_KEEPING_FEE",
+        "Automatic Funds Transfer - for Each Subsidiary Account - Establishment Fee",
+        "Overdrawn Account Management Fee", "TELEGPRAPHIC_TRANSFER_FEE", "TELE_TRANSFER",
+    ]
+    detail = {"fees": [{"name": name, "label": "TRANSACTION"} for name in names]}
+    attach_decision_facts({KEY: detail}, {"Savings": {"rates": [{"product_key": KEY}]}})
+    groups = detail["decisionFacts"]["feeRefs"]
+    assert groups == {"open": [14], "move": [15], "switch": [16], "close": [17], "keep": [18],
+                      "other": [*range(14), *range(19, len(names))], "review": list(range(len(names)))}
+    assert names == [fee["name"] for fee in detail["fees"]]
+
+
+def test_family_specific_fees_require_unambiguous_product_scope():
+    sections = {"Mortgage": {"rates": [{"product_key": "loan"}, {"product_key": "ambiguous"}]},
+                "TD": {"rates": [{"product_key": "td"}, {"product_key": "ambiguous"}]}}
+    names = ["LOAN_ESTABLISHMENT_FEE", "Discharge fee", "Loan conversion", "Early withdrawal break costs"]
+    details = {key: {"fees": [{"name": n} for n in names]} for key in ("loan", "td", "ambiguous", "no rate")}
+    attach_decision_facts(details, sections)
+    assert details["loan"]["decisionFacts"]["feeRefs"]["open"] == [0]
+    assert details["loan"]["decisionFacts"]["feeRefs"]["close"] == [1, 3]
+    assert details["loan"]["decisionFacts"]["feeRefs"]["switch"] == [2]
+    assert details["td"]["decisionFacts"]["feeRefs"]["close"] == [3]
+    for key in ("ambiguous", "no rate"):
+        assert details[key]["decisionFacts"]["feeRefs"]["other"] == list(range(4))
+
+
 def test_legacy_audit_reports_original_failure_groups_without_inventing_provider_counts():
     root = Path(__file__).resolve().parents[1] / "docs/evidence/backup-observation-20260911/publication"
     core, details = (json.loads(gzip.decompress((root / f"v1-{kind}.json.gz").read_bytes()))

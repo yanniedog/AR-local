@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from app_payload_decision_facts import decision_inventory, disclosure_counts
+from cdr_atomic import atomic_write_json
 
 MIB = 1024 * 1024
 
@@ -70,9 +71,18 @@ def audit(core, details):
     sections, products = core["sections"], details["products"]
     if not products or any(not sections[k]["rates"] for k in ("Savings", "Mortgage", "TD")):
         raise ValueError("empty edition population")
-    missing = Counter(r["product_key"] for s in sections.values() for r in s["rates"]
-                      if r.get("product_key") not in products)
-    facts = dict(decision_inventory(products, sections))
+    missing, unkeyed = Counter(), []
+    mapped = {section: {"rates": []} for section in sections}
+    for section, data in sections.items():
+        for index, row in enumerate(data["rates"]):
+            key = row.get("product_key") if isinstance(row, dict) else None
+            if not isinstance(key, str) or not key.strip():
+                unkeyed.append({"section": section, "rowIndex": index})
+            elif key not in products:
+                missing[key] += 1
+            else:
+                mapped[section]["rates"].append(row)
+    facts = dict(decision_inventory(products, mapped))
     # Legacy editions omit this extension entirely. Once present, every
     # product must carry its own inventory, including those with no rates.
     published = sum("decisionFacts" in p for p in products.values())
@@ -85,12 +95,12 @@ def audit(core, details):
     summary = {"date": core["run_date"], **disclosure_counts(facts.values()),
                "providers": Counter(p["state"] for p in providers) if providers else None,
                "providerFailureGroups": len(failures),
-               "missingDetailRows": sum(missing.values()),
+               "missingDetailRows": sum(missing.values()) + len(unkeyed),
                "publishedInventories": published,
                "inconsistentInventories": len(drift)}
     return {"summary": summary, "providerFailures": failures,
             "unresolvedProviders": [p for p in providers if p["state"] != "complete"] if providers else None,
-            "missingDetails": missing, "inconsistent": drift, "inventory": facts}
+            "missingDetails": missing, "unkeyedRows": unkeyed, "inconsistent": drift, "inventory": facts}
 
 
 def main():
@@ -100,11 +110,11 @@ def main():
     digest, core, details = selected_edition()
     report = audit(core, details)
     report["manifestSha256"] = digest
-    args.output.write_text(json.dumps(report, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+    atomic_write_json(args.output, report)
     print(json.dumps(report["summary"], indent=2))
     if core["run_date"] != datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat():
         raise SystemExit("No current Hobart edition. Audit retained for selected date.")
-    if report["missingDetails"] or report["inconsistent"]:
+    if report["summary"]["missingDetailRows"] or report["inconsistent"]:
         raise SystemExit("Incomplete or inconsistent row mapping. Inspect the inventory.")
     if report["unresolvedProviders"] != [] or report["providerFailures"] or report["summary"]["missingFields"]:
         print("::warning::Unresolved disclosures or providers. Inventory is not full financial coverage.")

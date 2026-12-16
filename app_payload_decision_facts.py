@@ -31,13 +31,25 @@ _SIGNALS = {
     "purchases": r"\b(?:purchases?|transactions?|card payments?|direct debits?|bpay)\b",
     "restricted": r"\b(?:exclud\w*|except|not eligible|do(?:es)? not count|must remain|lock(?:ed)?|notice)\b",
 }
-_FEE_GROUPS = {
-    "open": r"\b(?:opening|establishment|application|origination|setup|set up)\b",
-    "move": r"\b(?:transfer|transfers|withdrawal|withdrawals|transaction|transactions|payment|payments)\b",
-    "switch": r"\b(?:switch|switching|refinanc\w*|portability|conversion)\b",
-    "close": r"\b(?:closing|close|closure|exit|discharge|break|termination)\b",
-    "keep": r"\b(?:monthly|annual|maintenance|service|keeping|periodic|ongoing)\b",
+# Financial actions require a scoped fee name. CDR categories such as
+# TRANSACTION, PERIODIC and UPFRONT include many unrelated services.
+_ACCOUNT_FEES = {
+    "open": r"\b(?:account (?:opening|establishment|setup|set up)|opening (?:an? )?account|opening fee)\b",
+    "move": r"\b(?:transfers?|rtgs|osko|payid|npp payment|direct entry payments?)\b",
+    "switch": r"\bswitch(?:ing)?(?:fee)?\b",
+    "close": r"\b(?:account (?:closing|closure|termination|exit)|clos(?:e|ing) (?:an? )?account|closure fee)\b",
+    "keep": r"\b(?:account (?:keeping|maintenance|management|service)|(?:annual|monthly) (?:account|service|package) fees?)\b",
 }
+_LOAN_FEES = {
+    "open": r"\b(?:establishment|origination|application fee)\b",
+    "switch": r"\b(?:refinanc\w*|portability|loan conversion)\b",
+    "close": r"\b(?:discharge|break costs?|early termination|exit fee)\b",
+}
+_UNRELATED_SERVICE = re.compile(
+    r"\b(?:fx|foreign|overseas|international|currency|swift|tele(?:graphic|gpraphic)?|tt|cheques?|cards?|visa|"
+    r"atm|eftpos|sweep|overdraft|overdrawn|trace|dishonou?r\w*|disput\w*|rejected|failed|reversal|"
+    r"recall|cancellation|investigation|registrations?|statements?|insurance|replacement|"
+    r"further advance|split loan|application form|subsidiary account)\b")
 
 
 def _text(value):
@@ -56,11 +68,28 @@ def _web(value):
         return False
 
 
-def _fee_index(detail):
+def _fee_groups(fee, sections):
+    # Normalize separators only for matching. Keep the original names,
+    # qualifiers, category, fee methods and pointers in the underlying data.
+    name = re.sub(r"[\W_]+", " ", _text(fee.get("name"))).strip()
+    if not name or _UNRELATED_SERVICE.search(name):
+        return []
+    loan = sections == {"Mortgage"}
+    if not loan and re.search(r"\b(?:loans?|mortgage|mtg|redraw|refinanc\w*)\b", name):
+        return []
+    groups = [k for k, pattern in _ACCOUNT_FEES.items() if re.search(pattern, name)]
+    if loan:
+        groups.extend(k for k, pattern in _LOAN_FEES.items() if k not in groups and re.search(pattern, name))
+    if sections == {"TD"} and re.search(r"\b(?:break(?:ing)?|early (?:termination|withdrawal|redemption))\b", name):
+        if "close" not in groups:
+            groups.append("close")
+    return groups
+
+
+def _fee_index(detail, sections):
     groups = defaultdict(list)
     for index, fee in enumerate(detail.get("fees") or []):
-        label = " ".join(_text(fee.get(k)).replace("_", " ") for k in ("label", "name"))
-        matched = [key for key, pattern in _FEE_GROUPS.items() if re.search(pattern, label)]
+        matched = _fee_groups(fee, sections)
         for group in matched or ["other"]:
             groups[group].append(index)
         if (fee.get("amountStatus") != "fixed" or fee.get("discounts") or fee.get("info")
@@ -115,8 +144,13 @@ def _bonus(row, detail, duplicate):
 def decision_inventory(products, sections):
     """One result per detail, one bonus assessment per published bonus row."""
     savings = defaultdict(list)
-    for row in sections.get("Savings", {}).get("rates", []):
-        savings[row.get("product_key")].append(row)
+    families = defaultdict(set)
+    for section, book in sections.items():
+        for row in book.get("rates", []):
+            key = row.get("product_key")
+            families[key].add(section)
+            if section == "Savings":
+                savings[key].append(row)
     for key, detail in products.items():
         rows = savings.get(key, [])
         occurrences = Counter(r.get("rate_index") for r in rows)
@@ -125,7 +159,7 @@ def decision_inventory(products, sections):
         coverage = _coverage(detail)
         if coverage["conditions"] == "missing" and any(b["sources"] for b in bonus):
             coverage["conditions"] = "row"
-        yield key, {"version": 1, "coverage": coverage, "feeRefs": _fee_index(detail), "bonus": bonus}
+        yield key, {"version": 1, "coverage": coverage, "feeRefs": _fee_index(detail, families[key]), "bonus": bonus}
 
 
 def attach_decision_facts(products, sections):
