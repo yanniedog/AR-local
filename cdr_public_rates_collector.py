@@ -117,22 +117,58 @@ def _pending_product(context: dict) -> dict:
             "freshness": freshness, "sourceEvidence": evidence}
 
 
+# Increment whenever the retained-source pricing interpretation changes.
+COMPILE_RULES = "public-cdr-2-exclude-lending-loadings"
+
+
+def _compile_input(store, entry, checkpoint):
+    checkpoint()
+    context = json.loads(entry["context_json"])
+    record = inner_record(json.loads(store.read_blob(entry["source_sha256"])))
+    checkpoint()
+    item = compile_record(record, provider_name=context["providerName"], section=context["section"],
+        source_url=context["sourceUrl"], source_sha256=entry["source_sha256"],
+        product_key=context["productKey"], pointer=context["pointer"], provider_id=context["providerId"])
+    checkpoint()
+    return item
+
+
+def _pin_compile_rules(store, generation, checkpoint):
+    def current():
+        return store.db.execute(
+            "SELECT version FROM public_rate_compile_rules WHERE ingest_id=?", (generation,)
+        ).fetchone()
+
+    if current() is None:
+        # Prior to version pins, verify already compiled records from retained
+        # bytes once. Never overwrite immutable results from an earlier job.
+        rows = store.db.execute(
+            "SELECT i.*, o.source_sha256, v.discovery_json FROM public_rate_compile_inputs i "
+            "JOIN observations o USING(observation_id) JOIN public_rate_product_versions v USING(observation_id) "
+            "WHERE i.ingest_id=? ORDER BY i.observation_id", (generation,))
+        for entry in rows:
+            item = _compile_input(store, entry, checkpoint)
+            stored = dict(store.db.execute(
+                "SELECT programme_id,body_sha256 FROM public_rate_programme_versions WHERE observation_id=?",
+                (entry["observation_id"],)))
+            expected = {p["programmeId"]: byte_digest(canonical_json(p).encode()) for p in item["programmes"]}
+            if stored != expected or entry["discovery_json"] != canonical_json(item["product"]):
+                raise BudgetDeferred("public_rate_new_generation_required")
+        with store.db:
+            store.db.execute("INSERT OR IGNORE INTO public_rate_compile_rules VALUES (?,?)",
+                             (generation, COMPILE_RULES))
+    if current()[0] != COMPILE_RULES:
+        raise BudgetDeferred("public_rate_new_generation_required")
+
+
 def _compile_pending(store: EvidenceStore, generation: str, checkpoint) -> None:
     public = PublicRateStore(store)
+    _pin_compile_rules(store, generation, checkpoint)
     rows = store.db.execute("SELECT i.*,o.source_sha256 FROM public_rate_compile_inputs i JOIN observations o USING(observation_id) "
         "WHERE i.ingest_id=? AND NOT EXISTS (SELECT 1 FROM public_rate_product_versions v WHERE v.observation_id=i.observation_id) "
         "ORDER BY i.observation_id", (generation,))
     for entry in rows:
-        checkpoint()
-        context = json.loads(entry["context_json"])
-        body = store.read_blob(entry["source_sha256"])
-        record = inner_record(json.loads(body))
-        checkpoint()
-        item = compile_record(record, provider_name=context["providerName"], section=context["section"],
-            source_url=context["sourceUrl"], source_sha256=entry["source_sha256"],
-            product_key=context["productKey"], pointer=context["pointer"], provider_id=context["providerId"])
-        checkpoint()
-        public.record_compiled(entry["observation_id"], item)
+        public.record_compiled(entry["observation_id"], _compile_input(store, entry, checkpoint))
 
 
 def _replay_pending_checks(store, generation, checkpoint):

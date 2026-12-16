@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Optional
 from urllib.parse import urlparse
 
+from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 
 from .models import (
@@ -113,6 +114,8 @@ def _pricing_status(record: Mapping[str, Any]) -> PricingStatus:
         for rate in value:
             if not isinstance(rate, Mapping) or rate.get("rate") in (None, ""):
                 invalid += 1
+                continue
+            if key == "lendingRates" and is_lending_loading(rate):
                 continue
             if key == "depositRates" and is_withdrawal_penalty_disclosure(record, rate):
                 continue
