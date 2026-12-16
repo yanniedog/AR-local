@@ -7,6 +7,7 @@ import json
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Optional
 
+from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 
 from .classification import classify_product
@@ -190,6 +191,7 @@ def _rates(
             for source_index, item in enumerate(record.get(key) or [])
             if isinstance(item, Mapping)
             and not (family == "deposit" and is_withdrawal_penalty_disclosure(record, item))
+            and not (family == "lending" and is_lending_loading(item))
         ]
         identities = rate_identity_statuses(
             product, (item for _, item in indexed_rows), family
