@@ -28,6 +28,7 @@ from ar_local_pi_runtime import data_state_root
 from ar_local_ingest_schedule import maintenance_closes_at, maintenance_window_open, MAINTENANCE_WINDOW_LABEL
 from cdr_atomic import atomic_write_json
 from cdr_recovery_queue import request_key as _request_key
+from cdr_recovery_policy import provider_delay, schedule_details
 from cdr_observation_selection import captured_identities, provider_directories, selected_observation
 from cdr_recovery_legacy import legacy_recovery_requests, terminal_index_failure
 from cdr_reuse_identity import captured_provider_directories
@@ -324,8 +325,7 @@ def _due_requests(requests: list[dict], history: list[dict], now: datetime,
     for provider, rows in by_provider.items():
         attempts = [row for row in probes if row.get("provider_dir") == provider]
         last = max((_timestamp(row["reserved_at"]) for row in attempts), default=None)
-        wait_seconds = min(7200, 900 * 2 ** min(max(0, len(attempts) - 1), 3))
-        if last is not None and (now - last).total_seconds() < wait_seconds:
+        if last is not None and now - last < provider_delay(rows, len(attempts)):
             continue
         ordered = sorted(rows, key=lambda row: (counts[row["request_key"]], row["request_key"]))
         for position, selected in enumerate(ordered if multiple_per_provider else ordered[:1]):
@@ -357,12 +357,15 @@ def _schedule_health(requests: list[dict], history: list[dict], now: datetime) -
     probes = [row for row in history if row["kind"] == "probe"]
     captures = [row for row in history if row["kind"] == "capture"]
     next_times = []
-    for provider in {row["provider_dir"] for row in requests}:
+    details = schedule_details(requests, probes)
+    for provider, item in details.items():
         attempts = [row for row in probes if row.get("provider_dir") == provider]
         last = max((_timestamp(row["reserved_at"]) for row in attempts), default=None)
-        wait_seconds = min(7200, 900 * 2 ** min(max(0, len(attempts) - 1), 3))
-        next_times.append(max(now, last + timedelta(seconds=wait_seconds)) if last else now)
+        due = max(now, last + timedelta(seconds=item["cooldown_seconds"])) if last else now
+        item["next_probe_at_utc"] = due.isoformat()
+        next_times.append(due)
     return {
+        "provider_recovery": details,
         "queued_request_sample_count": len(requests),
         "probe_reservations_today": len(probes),
         "capture_reservations_today": len(captures),
