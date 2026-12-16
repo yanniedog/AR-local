@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import urlsplit
 
 from app_payload_contracts import is_date_time
+from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION, is_withdrawal_penalty_disclosure
 from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns_for_bank_rate_row
 from cdr_product_facts import clean_fact_rows
@@ -387,7 +388,11 @@ def append_bank_details(
                 "details_json": "{}",
             }
             from cdr_public_rates_legacy import legacy_disposition
-            if family == "deposit" and is_withdrawal_penalty_disclosure(rec, item):
+            if family == "lending" and is_lending_loading(item):
+                # Keep the original ordinal and source facts for audits. A blank
+                # price also excludes this row from readers of legacy exports.
+                rate_row.update(rate="", comparison_rate="", public_rate_disposition="adjustment")
+            elif family == "deposit" and is_withdrawal_penalty_disclosure(rec, item):
                 rate_row["rate"] = ""
                 rate_row["public_rate_disposition"] = WITHDRAWAL_PENALTY_DISPOSITION
             else:
