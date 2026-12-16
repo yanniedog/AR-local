@@ -5,6 +5,7 @@ import json
 from typing import Any, Dict, List
 
 from app_payload_common import compact
+from app_payload_offer_evidence import offer_evidence
 from app_payload_feature_facts import feature_facts, source_documents
 from app_payload_criteria import criteria_facts
 from cdr_clean_export import official_product_links
@@ -178,6 +179,7 @@ def build_details(products: List[Dict[str, Any]], *, include_source_documents: b
             record = {}
         if not isinstance(record, dict):
             record = {}
+        conditions = _rate_conditions(product)
         entry = compact(
             {
                 "displayIdentity": _display_identity(product, record),
@@ -191,7 +193,8 @@ def build_details(products: List[Dict[str, Any]], *, include_source_documents: b
                     criteria_facts(record, key) if include_criteria else []),
                 "eligibility": _detail_items(record, "eligibility", "eligibilityType"),
                 "constraints": _detail_items(record, "constraints", "constraintType"),
-                "rateConditions": _rate_conditions(product),
+                "rateConditions": conditions,
+                "offerEvidence": offer_evidence(product, conditions),
                 "links": _detail_links(record),
                 # Preserve scoped citations; the existing packaging budget
                 # rejects oversized payloads instead of truncating evidence.

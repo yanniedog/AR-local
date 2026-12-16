@@ -61,6 +61,11 @@ PRODUCT_CRITERIA_PROJECTION_SOURCES = {
     **PUBLIC_PRICING_PROJECTION_SOURCES,
     'app_payload_details.py': '1278f314e49bf21becf452446161e91051ad77527409da0a25d1e915542b5277',
 }
+# Offer references are a sibling of fees. Keep all older receipt pairs.
+OFFER_EVIDENCE_PROJECTION_SOURCES = {
+    **PRODUCT_CRITERIA_PROJECTION_SOURCES,
+    'app_payload_details.py': '652554f6085e9291fe46a440257181c68bcb5413bd44367026511fa7e3d4d608',
+}
 DIRECT_FIELDS = frozenset(('amount', 'currency', 'additionalValue', 'balanceRate', 'transactionRate',
                           'accruedRate', 'accrualFrequency', 'feeCap', 'feeCapPeriod', 'feeMethodUType',
                           'fixedAmount', 'variable', 'rateBased', 'discounts'))
@@ -73,7 +78,7 @@ def verify_projection():
                 for name in PROJECTION_SOURCES}
     reviewed = (PROJECTION_SOURCES, CURRENT_PROJECTION_SOURCES, SOURCE_LABEL_PROJECTION_SOURCES,
                 FEATURE_EVIDENCE_PROJECTION_SOURCES, PUBLIC_PRICING_PROJECTION_SOURCES,
-                PRODUCT_CRITERIA_PROJECTION_SOURCES)
+                PRODUCT_CRITERIA_PROJECTION_SOURCES, OFFER_EVIDENCE_PROJECTION_SOURCES)
     if not any(observed == identity for identity in reviewed):
         raise ValueError('fee_projection_changed_requires_review')
     return observed
