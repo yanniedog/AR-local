@@ -173,7 +173,11 @@ def test_invalid_occurrence_cannot_disambiguate_a_product(tmp_path, history, day
     assert issue["observation"] == day
 
 
-@pytest.mark.parametrize("bad_member", [gzip.compress(b"{}")[:-4], b"\x1f\x8b\x08" + bytes(7) + b"\x07"])
+@pytest.mark.parametrize("bad_member", [
+    # Collection in separate processes must produce identical bytes and node IDs.
+    pytest.param(gzip.compress(b"{}", mtime=0)[:-4], id="truncated-trailer"),
+    pytest.param(b"\x1f\x8b\x08" + bytes(7) + b"\x07", id="invalid-block"),
+])
 def test_unreadable_gzip_after_digest_check_is_input_failure(tmp_path, history, monkeypatch, capsys, bad_member):
     root, pin = _mirror(tmp_path, history)
     monkeypatch.setattr(sys, "argv", ["replay", str(root), "--index-sha256", pin, "--edition", LATEST + "=1"])
