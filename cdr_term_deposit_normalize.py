@@ -30,7 +30,7 @@ _PAYMENT_STATEMENT = re.compile(
 )
 _PAYMENT_PROSE = re.compile(
     r"\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)"
-    r"|(?:paid|payable)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|at maturity))\b"
+    r"|(?:paid|payable|credited)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|(?:at|on) maturity))\b"
 )
 _INCOME_PLUS_MONTHLY_DISCLOSURE = "make a regular income on your savings with interest paid monthly."
 _INVESTMENT_PLUS_DISCLOSURE = (
@@ -288,8 +288,7 @@ def _payment_statement(text: str, item: Mapping[str, Any]) -> Optional[str]:
         if item.get("applicationType") == "MATURITY":
             return "at_maturity"
         if item.get("applicationType") == "PERIODIC":
-            return PAYMENT_FREQUENCY_CADENCES.get(item.get("applicationFrequency")) if isinstance(
-                item.get("applicationFrequency"), str) else None
+            return PAYMENT_FREQUENCY_CADENCES.get(item.get("applicationFrequency"))
     if text == _DEFERRED_INTEREST:
         order = _duration_order("P12M", term)
         if order is not None and order >= 0 and item.get("applicationType") == "MATURITY":
@@ -316,11 +315,14 @@ def _payment_statement(text: str, item: Mapping[str, Any]) -> Optional[str]:
 
 
 def _corroborated_statement(text: str, item: Mapping[str, Any], app_type: str, frequency: str) -> Optional[str]:
-    label = _payment_statement(text, item)
     term = item.get("additionalValue")
-    if "applicationFrequency" in item and not isinstance(item["applicationFrequency"], str):
+    if not isinstance(item.get("applicationType"), str) or not isinstance(term, str) or not term.isascii():
         return None
-    if not label or not isinstance(term, str) or not _iso_duration_parts(term):
+    if "applicationFrequency" in item and not (isinstance(item["applicationFrequency"], str)
+                                              and item["applicationFrequency"].isascii()):
+        return None
+    label = _payment_statement(text, item)
+    if not label or not _iso_duration_parts(term):
         return None
     if label == "at_maturity":
         if app_type == "maturity" and "applicationFrequency" not in item:

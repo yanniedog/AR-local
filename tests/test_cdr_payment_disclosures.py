@@ -69,3 +69,17 @@ def test_conflicting_tiers_and_term_changes_prevent_inferred_cadence():
 def test_identical_wording_does_not_authorise_extra_conditions():
     check_both([({**c["fields"], "additionalInfo": c["fields"]["additionalInfo"] + " Unless otherwise agreed."},
                  "unknown") for c in CASES])
+
+
+def test_malformed_structured_values_and_short_tier_disclosures_block_inference():
+    offers = {c["expected"]: c["fields"] for c in CASES if c["provider"] == "Auswide Bank Ltd"}
+    monthly, maturity = offers["monthly"], offers["at_maturity"]
+    check_both([(row, "unknown") for row in (
+        {**maturity, "applicationType": ["MATURITY"]},
+        {**monthly, "applicationType": ["PERIODIC"]},
+        {**monthly, "applicationFrequency": ["P1M"]},
+        {**maturity, "additionalValue": "P\u0660\u0661D"},
+        {**monthly, "tiers": [{"additionalInfo": "Paid on maturity"}]},
+        {**monthly, "tiers": [{"additionalInfo": "Credited quarterly"}]},
+        {**maturity, "tiers": [{"additionalInfo": "Credited monthly"}]},
+    )])
