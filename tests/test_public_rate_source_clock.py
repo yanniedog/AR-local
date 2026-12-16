@@ -87,7 +87,7 @@ def test_pending_product_without_a_check_receipt_omits_missing_times(tmp_path, r
     assert "checkedAt" not in pending["sourceEvidence"]
 
 
-def test_queued_legacy_context_cannot_grant_verification_on_replay(tmp_path, retained):
+def test_queued_legacy_context_cannot_grant_verification_on_replay(tmp_path, retained, monkeypatch):
     source, record, case = retained
     _, context = copied_source(tmp_path, retained, case["asOf"])
     context.update(checkedAt=case["asOf"], productId=case["programme"]["productId"],
@@ -100,10 +100,29 @@ def test_queued_legacy_context_cannot_grant_verification_on_replay(tmp_path, ret
             store.db.execute("INSERT INTO ingest_capture_attempts VALUES (?,?,?,?)",
                              ("legacy-queued", case["asOf"], case["asOf"], "{}"))
             store.db.execute("INSERT INTO public_rate_compile_inputs VALUES (?,?,?)", (observation, "legacy-queued", original))
-        _compile_pending(store, "legacy-queued", lambda: None)
+        # Simulate the earlier compiler which had no rules table. Preserve
+        # the append-only evidence store throughout this interrupted job.
+        with monkeypatch.context() as legacy:
+            legacy.setattr("cdr_public_rates_collector._pin_compile_rules", lambda *_: None)
+            _compile_pending(store, "legacy-queued", lambda: None)
         stored = json.loads(store.db.execute("SELECT discovery_json FROM public_rate_product_versions").fetchone()[0])
         assert stored["freshness"]["state"] == "unknown" and "lastSuccessAt" not in stored["freshness"]
         assert store.db.execute("SELECT context_json FROM public_rate_compile_inputs").fetchone()[0] == original
+        from cdr_public_rates_budget import BudgetDeferred
+        # A suspended job predating the pin is eligible after exact replay.
+        with monkeypatch.context() as changed:
+            def revised(*args, **kwargs):
+                item = compile_record(*args, **kwargs)
+                item["programmes"] = []
+                item["product"]["name"] += " (changed)"
+                return item
+            changed.setattr("cdr_public_rates_collector.compile_record", revised)
+            with pytest.raises(BudgetDeferred, match="new_generation_required"):
+                _compile_pending(store, "legacy-queued", lambda: None)
+        _compile_pending(store, "legacy-queued", lambda: None)
+        monkeypatch.setattr("cdr_public_rates_collector.COMPILE_RULES", "incompatible")
+        with pytest.raises(BudgetDeferred, match="new_generation_required"):
+            _compile_pending(store, "legacy-queued", lambda: None)
 
 
 def legacy_compiled(store):
