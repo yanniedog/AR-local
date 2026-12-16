@@ -24,6 +24,11 @@ def test_failure_class_does_not_turn_unavailable_or_ambiguous_sources_into_withd
     assert failure_class({"status": "conflicting_product_identity"}) == "identity"
     assert failure_class({"status": 422, "failure_category": "upstream_schema_invalid"}) == "schema"
     assert failure_class({"status": 599}) == "transport"
+    boq = {"status": 500, "failure_category": "upstream_schema_invalid"}
+    assert failure_class(boq) == "schema"
+    assert provider_delay([boq], 2) == timedelta(hours=2)
+    assert failure_class({"status": 429, "failure_category": "transient_upstream"}) == "throttled"
+    assert failure_class({"status": 500, "failure_category": "access_denied"}) == "other"
     assert provider_delay([{"status": 404}, {"status": 502}], 2) == timedelta(minutes=30)
     assert provider_delay([{"status": 404}], 1) == timedelta(minutes=15)
     assert provider_delay([{"status": 429}], 8) == timedelta(hours=2)

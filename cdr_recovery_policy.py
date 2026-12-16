@@ -10,18 +10,24 @@ def failure_class(row: dict) -> str:
     # the body hash of a local error envelope or a temporarily empty page.
     category = row.get("failure_category")
     status = str(row.get("status", ""))
-    if category == "transport" or status == "599":
-        return "transport"
-    if category == "transient_upstream" or status in {"500", "502", "503", "504"}:
-        return "gateway"
-    if category == "endpoint_not_found" or status == "404":
-        return "endpoint"
     if status == "conflicting_product_identity":
         return "identity"
     if category == "upstream_schema_invalid":
         return "schema"
+    if category == "endpoint_not_found":
+        return "endpoint"
+    if category == "transport":
+        return "transport"
+    if category and category != "transient_upstream":
+        return "other"
     if status == "429":
         return "throttled"
+    if category == "transient_upstream" or status in {"500", "502", "503", "504"}:
+        return "gateway"
+    if status == "599":
+        return "transport"
+    if status == "404":
+        return "endpoint"
     return "other"
 
 
