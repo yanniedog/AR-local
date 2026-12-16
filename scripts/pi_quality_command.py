@@ -250,14 +250,46 @@ def submit(r, expires, token):
     budget(r, datetime.now(HOBART), expires)
     args = queue_args(r)
     claim(r, token)
-    if r.mode == "seal-cache":
-        return args
-    # The queue wrapper handles SIGTERM and reaps the unit. Record an exact
-    # identity so cleanup can distinguish this submission from a reused PID.
-    with claim_path(r).with_suffix(".pid").open("x", encoding="ascii") as pid:
-        pid.write(str(os.getpid()) + "\n")
-    require(not os.path.lexists(cancellation_path(r)))
     return args
+
+
+def queue_submission(r, args):
+    # The queue wrapper only translates INT and TERM into systemd cleanup.
+    # Keep a server-side parent to relay SSH hangups during wait and execution.
+    cancelled = False
+
+    def mark_cancelled(*_):
+        nonlocal cancelled
+        cancelled = True
+
+    previous = {s: signal.signal(s, mark_cancelled)
+                for s in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
+    try:
+        if cancelled:
+            return 143
+        child = subprocess.Popen(args, stdin=subprocess.DEVNULL, env=ENV, start_new_session=True)
+        try:
+            if r.mode == "canary":
+                with claim_path(r).with_suffix(".pid").open("x", encoding="ascii") as f:
+                    f.write(str(child.pid) + "\n")
+                require(not os.path.lexists(cancellation_path(r)))
+            while not cancelled:
+                try:
+                    rc = child.wait(timeout=0.25)
+                    return rc if rc >= 0 else 128 - rc
+                except subprocess.TimeoutExpired:
+                    continue
+            return 143
+        finally:
+            if child.poll() is None:
+                # Never send SIGKILL to the submitter. Its own cancellation
+                # deadline supervises the monitored unit and descendants.
+                child.terminate()
+                rc = child.wait()
+                require(rc in (0, 130, 143, -signal.SIGTERM))
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def stop_submitter(r):
@@ -308,6 +340,8 @@ def main(argv):
         wire, token = bounded_input().split("\n")
         r = parse(wire)
         args = submit(r, admitted(r), token)
+        if r.mode in ("canary", "seal-cache"):
+            return queue_submission(r, args)
         if r.mode == "stop":
             subprocess.run(args + ["child"], check=True, env=ENV, timeout=40)
             stop_submitter(r)

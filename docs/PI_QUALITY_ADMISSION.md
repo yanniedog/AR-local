@@ -86,6 +86,10 @@ request digest. Only the matching stop with that token can cancel the job.
 Keep the same installation and grant in place through cleanup, even after
 expiry. On missing proof or a mismatched receipt, retain ownership and have
 the existing operator reconcile the queue, process and child unit.
+The server relays SSH hangups to the detached queue submitter and waits
+for its cleanup. Cache sealing reopens and validates private staging before
+an atomic no-replace promotion. Retain interrupted staging for review.
+A failed attempt cannot occupy the final name.
 
 ## Admission and acceptance
 

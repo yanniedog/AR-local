@@ -192,3 +192,81 @@ def test_dispatch_parameters_round_trip_without_ssh(tmp_path, cache):
     for changes in ({"PY": "/tmp/python3"}, {"OPID": "gh-1-2\nPATH=test"},
                     {"GITHUB_SHA": "f"*40}, {"CONFIRM": ""}, {"VCACHE_SHA": "incomplete"}):
         assert subprocess.run(["bash", "-c", script], env={**env, **changes}).returncode != 0
+
+
+@pytest.mark.parametrize("phase", ["queued", "working"])
+@pytest.mark.parametrize("kind", ["canary", "seal-cache"])
+def test_ssh_hangup_relays_term_and_reaps_submitter(monkeypatch, tmp_path, phase, kind):
+    # Exercise the registered handler without delivering signals on Windows.
+    import signal
+    from types import SimpleNamespace
+    monkeypatch.setattr(q, "claim_path", lambda r: tmp_path / r.operation)
+    calls, handlers = [], {}
+
+    def register(signum, callback):
+        handlers[signum] = callback
+        return None
+
+    signals = SimpleNamespace(SIGHUP=1, SIGTERM=signal.SIGTERM, SIGINT=signal.SIGINT, signal=register)
+    monkeypatch.setattr(q, "signal", signals)
+
+    class Submitter:
+        pid = 329
+
+        def wait(self, timeout=None):
+            if timeout:
+                calls.append(phase)
+                handlers[1]()
+                raise subprocess.TimeoutExpired("submit", timeout)
+            calls.append("reaped")
+            return 143
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            calls.append("TERM")
+
+    def launch(args, **kwargs):
+        assert args == q.queue_args(request)
+        assert kwargs == dict(start_new_session=True, env=q.ENV, stdin=subprocess.DEVNULL)
+        return Submitter()
+
+    request = REQUEST if kind == "canary" else replace(REQUEST, mode=kind, minutes="-", profile="-")
+    monkeypatch.setattr(q.subprocess, "Popen", launch)
+    assert q.queue_submission(request, q.queue_args(request)) == 143
+    assert calls == [phase, "TERM", "reaped"]
+    assert not any(handlers.values())
+    if kind == "canary":
+        assert (tmp_path / "gh-73-1.pid").read_text() == "329\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Pi atomic publication uses Linux renameat2")
+def test_seal_retry_never_replaces_prior_cache(tmp_path):
+    import sys
+    if sys.platform != "linux":
+        pytest.skip("Requires Linux")
+    snippet = WORKER.read_text().split("import ctypes, os, pathlib, sys, tempfile\n", 1)[1].split("\nPY\n", 1)[0]
+    cmd = [sys.executable, "-I", "-B", "-", str(tmp_path), str(tmp_path / "source"),
+           str(tmp_path / "sealed"), REQUEST.target]
+    script = "import ctypes, os, pathlib, sys, tempfile\n" + snippet
+    # Force a verification interruption in staging, then exercise the same
+    # destination with a successful proof and a conflicting second writer.
+    stub = tmp_path / "cdr_quality_cache.py"
+    stub.write_text(
+        'def seal_cache(source, operation, cache, expected_commit, *, attest_closed):\n'
+        '    cache.mkdir()\n    m = cache / "manifest.json"\n    m.write_bytes(b"first")\n'
+        '    return dict(result="SEALED", manifest=str(m), sha256="a"*64)\n'
+        'class VerifiedAuditCache:\n'
+        '    def __init__(self, *args, **kwargs): raise ValueError("interrupted")\n'
+        '    def close(self): pass\n')
+    def run():
+        return subprocess.run(cmd, input=script, text=True, capture_output=True, timeout=10)
+    final = tmp_path / "sealed" / "manifest.json"
+    assert run().returncode != 0 and not final.parent.exists()
+    stub.write_text(stub.read_text().replace('raise ValueError("interrupted")', 'pass'))
+    ok = run()
+    assert ok.returncode == 0, ok.stderr
+    assert f"VERIFIED_CACHE={final}\n" in ok.stdout and final.read_bytes() == b"first"
+    stub.write_text(stub.read_text().replace("first", "second"))
+    assert run().returncode != 0 and final.read_bytes() == b"first"

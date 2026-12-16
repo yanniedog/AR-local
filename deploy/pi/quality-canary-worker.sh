@@ -135,10 +135,33 @@ if [ "$MODE" = seal-cache ]; then
   test -z "$status"
   unit="$(child_unit)"
   test -n "$unit" && test "$unit" != MISMATCH && stopped "$unit" || exit 1
-  nice -n 10 "$PY" -B "$C/cdr_quality_cache.py" --source "$C" --operation "$OP" \
-    --output "$OUT" --expected-commit "$COMMIT" --attest-closed-protected-run
-  echo "VERIFIED_CACHE=$OUT/manifest.json"
-  echo "VERIFIED_CACHE_SHA256=$(sha256sum "$OUT/manifest.json" | cut -d' ' -f1)"
+  # Interrupted staging directories remain private and cannot block a retry.
+  nice -n 10 "$PY" -I -B - "$C" "$OP" "$OUT" "$COMMIT" <<'PY'
+import ctypes, os, pathlib, sys, tempfile
+source, operation, output = map(pathlib.Path, sys.argv[1:4])
+sys.path.insert(0, str(source))
+from cdr_quality_cache import VerifiedAuditCache, seal_cache
+
+def publish(directory, destination):
+    # Linux renameat2 RENAME_NOREPLACE also rejects an empty existing directory.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(-100, os.fsencode(directory), -100, os.fsencode(destination), 1):
+        raise OSError(ctypes.get_errno(), "cache promotion failed")
+
+stage = pathlib.Path(tempfile.mkdtemp(prefix=".quality-cache-stage-", dir=output.parent))
+cache = stage / "cache"
+result = seal_cache(source, operation, cache, sys.argv[4], attest_closed=True)
+if result["result"] != "SEALED" or result["manifest"] != str(cache / "manifest.json"):
+    raise SystemExit(1)
+proof = VerifiedAuditCache(cache / "manifest.json", result["sha256"], source_root=source)
+proof.close()
+publish(cache, output)
+stage.rmdir()
+print("VERIFIED_CACHE=" + str(output / "manifest.json"))
+print("VERIFIED_CACHE_SHA256=" + result["sha256"])
+PY
   exit 0
 fi
 
