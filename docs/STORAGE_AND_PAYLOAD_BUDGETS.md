@@ -95,9 +95,13 @@ Older clients ignore it. Incomplete editions, missing compiler support or
 unsupported projections retain full-details loading. No provider wording or
 product identifiers are copied to the manifest.
 
-Generate `contracts/browse-compiler.cjs` with AR-app's
-`node mobile/scripts/export-browse-compiler.cjs <output>`. Review the emitted
-SHA against both repos before changing the pin. Rerun the producer and Android
+Run AR-app's `node mobile/scripts/export-browse-compiler.cjs <output>` with
+`contracts/browse-compiler.cjs` as the destination. Keep the generated sibling
+`contracts/browse-pages.cjs` alongside it. The producer concatenates the LF
+bytes in that order, checks the combined SHA-256 and runs a private temporary
+copy of those exact bytes. A missing part disables the optional projection.
+A hash mismatch fails packaging. Review the emitted SHA against both repos
+before changing the pin. Rerun the producer and Android
 parity checks after changing any eligibility rules. The decoded limits are
 enforced during packaging, before writing any release files. A highly
 compressible edition still has to fit the phone's processing budget.

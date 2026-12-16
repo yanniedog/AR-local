@@ -32,6 +32,46 @@ def edition(tmp_path, *, missing=False, quarantine=False):
                     tag="app-payload-latest", counts={})
 
 
+def test_compiler_parts_match_android_pin():
+    sources = [part.read_bytes() for part in browse.COMPILER_PARTS]
+    assert all(0 < len(source.splitlines()) <= 1000 for source in sources)
+    assert hashlib.sha256(b"".join(sources)).hexdigest() == browse.COMPILER_SHA
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_missing_part_falls_back_but_drift_fails_closed(tmp_path, monkeypatch, index):
+    parts = list(browse.COMPILER_PARTS)
+    parts[index] = tmp_path / parts[index].name
+    monkeypatch.setattr(browse, "COMPILER_PARTS", parts)
+    monkeypatch.setattr(browse.shutil, "which", lambda _: "node")
+    monkeypatch.setattr(browse.subprocess, "run", lambda *_a, **_k: pytest.fail("unchecked compiler ran"))
+    assert "browse_v1" not in edition(tmp_path / "missing")
+    parts[index].write_bytes(b"")
+    with pytest.raises(ValueError, match="reviewed Android rules"):
+        edition(tmp_path / "drift")
+    assert not (tmp_path / "drift" / "manifest.json").exists()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node required for projection compilation")
+def test_only_verified_compiler_snapshot_runs(tmp_path, monkeypatch):
+    parts = [Path(shutil.copy(part, tmp_path)) for part in browse.COMPILER_PARTS]
+    monkeypatch.setattr(browse, "COMPILER_PARTS", parts)
+    run = browse.subprocess.run
+    snapshots = []
+
+    def replace_sources_then_run(args, **kwargs):
+        for part in parts:
+            part.write_bytes(b"")
+        snapshot = Path(args[3])
+        snapshots.append(snapshot)
+        assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == browse.COMPILER_SHA
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(browse.subprocess, "run", replace_sources_then_run)
+    assert edition(tmp_path / "package")["browse_v1"]["page_bits"] == "1b00"
+    assert len(snapshots) == 1 and not snapshots[0].exists()
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for projection compilation")
 def test_compact_gate_uses_android_rules_and_binds_both_assets(tmp_path):
     manifest = edition(tmp_path)

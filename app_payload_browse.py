@@ -8,8 +8,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
-COMPILER = Path(__file__).parent / "contracts" / "browse-compiler.cjs"
+COMPILER_PARTS = tuple(
+    Path(__file__).parent / "contracts" / name
+    for name in ("browse-compiler.cjs", "browse-pages.cjs")
+)
 COMPILER_SHA = "bfed28bb13f8df755d299ffad8e3422112c186436af7f76b68fe1a0e32e03318"
 MAX_PRODUCTS = 16384
 MAX_CORE_DECODED = 48 * 1024 * 1024
@@ -33,9 +37,13 @@ process.stdout.write(JSON.stringify(require(compiler)(core, details)));
 def compile_browse(core_wire: bytes, details_wire: bytes, files: dict) -> dict | None:
     """No partial gates. Unsupported hosts/editions retain the full-details path."""
     node = shutil.which("node")
-    if not node or not COMPILER.is_file():
+    if not node:
         return None
-    if hashlib.sha256(COMPILER.read_bytes()).hexdigest() != COMPILER_SHA:
+    try:
+        source = b"".join(part.read_bytes() for part in COMPILER_PARTS)
+    except FileNotFoundError:
+        return None
+    if hashlib.sha256(source).hexdigest() != COMPILER_SHA:
         raise ValueError("Browse compiler does not match the reviewed Android rules")
     for kind, wire in (("core", core_wire), ("details", details_wire)):
         entry = files[kind]
@@ -44,11 +52,15 @@ def compile_browse(core_wire: bytes, details_wire: bytes, files: dict) -> dict |
         if len(wire) != entry["bytes"] or hashlib.sha256(wire).hexdigest() != entry["sha256"]:
             raise ValueError(f"Browse {kind} differs from the packaged asset")
     try:
-        output = subprocess.run(
-            [node, "-e", _RUN, str(COMPILER.resolve()), str(len(core_wire)),
-             str(MAX_CORE_DECODED), str(MAX_DETAILS_DECODED)],
-            input=core_wire + details_wire, capture_output=True, check=True, timeout=90,
-        ).stdout
+        # Run exactly the checked bytes. Neither source path is opened again.
+        with tempfile.TemporaryDirectory(prefix="ar-browse-") as temporary:
+            compiler = Path(temporary).resolve() / "browse-compiler.cjs"
+            compiler.write_bytes(source)
+            output = subprocess.run(
+                [node, "-e", _RUN, str(compiler), str(len(core_wire)),
+                 str(MAX_CORE_DECODED), str(MAX_DETAILS_DECODED)],
+                input=core_wire + details_wire, capture_output=True, check=True, timeout=90,
+            ).stdout
     except (OSError, subprocess.SubprocessError):
         print("[app_payload] browse index unavailable, using full details", file=sys.stderr)
         return None
