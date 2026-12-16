@@ -41,8 +41,10 @@ def trusted_file(path, expected):
     if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_nlink != 1
             or meta.st_mode & 0o6022 or meta.st_size > 256 * 1024):
         raise ValueError
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+    source = path.read_bytes()
+    if hashlib.sha256(source).hexdigest() != expected:
         raise ValueError
+    return source
 
 
 def check_identity():
@@ -82,13 +84,14 @@ def serve(argv, env, stream):
     days, login_sha, report_sha = parse(argv, env)
     check_identity()
     trusted_file(LOGIN, login_sha)
-    trusted_file(REPORT, report_sha)
+    report = trusted_file(REPORT, report_sha)
     if stream.isatty() or stream.read(1) != b"":
         raise ValueError
     host_summary()
     return subprocess.run(
-        ["/usr/bin/python3", "-ISB", str(REPORT), DATA, days],
-        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ENV, cwd="/",
+        # Execute the sealed local bytes even if the installed path is replaced.
+        ["/usr/bin/python3", "-ISB", "-", DATA, days],
+        input=report, stderr=subprocess.DEVNULL, env=ENV, cwd="/",
         timeout=150, check=False,
     ).returncode
 

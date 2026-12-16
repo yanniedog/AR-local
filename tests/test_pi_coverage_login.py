@@ -53,19 +53,19 @@ def test_pin_and_no_stdin_before_reading_status(monkeypatch):
 def test_only_fixed_unprivileged_child_and_no_retry(monkeypatch, rc):
     calls = []
     monkeypatch.setattr(login, "check_identity", lambda: None)
-    monkeypatch.setattr(login, "trusted_file", lambda path, pin: None)
+    monkeypatch.setattr(login, "trusted_file", lambda path, pin: b"verified source")
     monkeypatch.setattr(login, "host_summary", lambda: None)
 
     def run(args, **kwargs):
         calls.append(args)
-        assert kwargs["stdin"] == login.subprocess.DEVNULL
+        assert kwargs["input"] == b"verified source"
         assert kwargs["env"] == login.ENV and kwargs["cwd"] == "/"
         assert kwargs["timeout"] == 150 and "shell" not in kwargs
         return SimpleNamespace(returncode=rc)
 
     monkeypatch.setattr(login.subprocess, "run", run)
     assert login.serve(REQUEST, {"PYTHONPATH": "never"}, io.BytesIO()) == rc
-    assert calls == [["/usr/bin/python3", "-ISB", str(login.REPORT), "/srv/ar-local/data", "14"]]
+    assert calls == [["/usr/bin/python3", "-ISB", "-", "/srv/ar-local/data", "14"]]
 
 
 @pytest.mark.parametrize("failure", ("pin", "parent", "owner", "linked", "write", "symlink", None))
@@ -88,7 +88,7 @@ def test_installed_custody(monkeypatch, tmp_path, failure):
             with pytest.raises(ValueError):
                 login.trusted_file(f, "0" * 64 if failure == "pin" else digest)
         else:
-            login.trusted_file(f, digest)
+            assert login.trusted_file(f, digest) == b"content"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux account and group checks")
@@ -150,3 +150,32 @@ def test_status_limits_service_properties_and_drops_untrusted_output(monkeypatch
     assert capsys.readouterr().out.splitlines() == [
         "DISK_AVAILABLE_BYTES 81920", "UNIT Result failed", "HOST_STATE_INCOMPLETE",
     ]
+
+
+def test_missing_population_does_not_claim_an_empty_result(tmp_path):
+    root = tmp_path / "2026-11-13"
+    exports = root / "_exports"
+    exports.mkdir(parents=True)
+    (exports / "ingest-status.json").write_bytes((ROOT / "tests/fixtures/coverage-report-20261113.json").read_bytes())
+    assert report.day_report(root)[0]["population"] == "NOT_CHECKED"
+    (exports / "provider-population-report.json").write_text(
+        '{"run_date":"2026-11-12","provider_population":{"status":"unknown","findings":[]}}'
+    )
+    assert report.day_report(root)[0]["population"] == "NOT_CHECKED"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux directory handles")
+def test_listing_requires_read_permission_only_on_final_directory(monkeypatch, tmp_path):
+    original = os.open
+    calls = []
+
+    def opened(path, flags, **kwargs):
+        calls.append((path, flags))
+        return original(path, flags, **kwargs)
+
+    (tmp_path / "runs").mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(report.os, "open", opened)
+        assert report.run_names(tmp_path / "runs") == []
+    assert all(flags & os.O_PATH for _, flags in calls[:-1])
+    assert calls[-1][0] == "." and not calls[-1][1] & os.O_PATH

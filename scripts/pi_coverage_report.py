@@ -23,7 +23,7 @@ def readonly_fd(path, *, directory=False):
     path = os.path.abspath(path)
     if sys.platform != "linux":
         return os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
     current = os.open("/", flags)
     try:
         parts = path.strip("/").split("/")
@@ -32,7 +32,7 @@ def readonly_fd(path, *, directory=False):
             os.close(current)
             current = child
         if directory:
-            return os.dup(current)
+            return os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current)
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=current)
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -67,16 +67,6 @@ def load(path, limit=4 << 20):
         return None
     except ValueError:
         return None
-
-
-def find(root, names, depth=4):
-    hits = {}
-    for cur, dirs, files in os.walk(root, onerror=DENIED.append):
-        if len(os.path.relpath(cur, root).split(os.sep)) >= depth and cur != root:
-            dirs[:] = []
-        for name in names.intersection(files):
-            hits.setdefault(name, []).append(os.path.join(cur, name))
-    return hits
 
 
 def count(value):
@@ -207,23 +197,20 @@ def shape(node):
             for k, v in list(node.items())[:60]}
 
 
-def day_report(root, *, include_population=True):
-    hits = find(root, {"provider-population-report.json"}) if include_population else {}
+def day_report(root):
     status = load(os.path.join(root, "_exports", "ingest-status.json"), 64 << 20)
     if status is None:
         status = load(os.path.join(root, "banks", "ingest-status.json"), 64 << 20)
     report = status_report(status) if status is not None else journal_report(os.path.join(root, "banks", "failures.jsonl"))
     report["source"] = "ingest-status" if status is not None else "primary-journal"
-    population = []
-    for path in sorted(hits.get("provider-population-report.json", []))[:2]:
-        value = load(path)
-        block = value.get("provider_population") if isinstance(value, dict) else None
-        if isinstance(block, dict):
-            findings = block.get("findings")
-            findings = findings if isinstance(findings, list) else []
-            population.append((safe(block.get("status")), [safe(f.get("provider"), 64)
-                               for f in findings[:12] if isinstance(f, dict)]))
-    report["population"] = population
+    value = load(os.path.join(root, "_exports", "provider-population-report.json"))
+    block = value.get("provider_population") if isinstance(value, dict) else None
+    report["population"] = "NOT_CHECKED"
+    if isinstance(block, dict) and value.get("run_date") == os.path.basename(root):
+        findings = block.get("findings")
+        if isinstance(findings, list) and isinstance(block.get("status"), str):
+            report["population"] = [(safe(block["status"]), [safe(f.get("provider"), 64)
+                                     for f in findings[:12] if isinstance(f, dict)])]
     return report, status
 
 
@@ -241,7 +228,7 @@ def main(argv=None):
     by_provider = collections.defaultdict(dict)
     unknown = False
     for day in dates:
-        report, status = day_report(os.path.join(runs, day), include_population=False)
+        report, status = day_report(os.path.join(runs, day))
         unknown |= report["total"] is None
         print("DAY", day, "failure_rows=%s" % (report["total"] if report["total"] is not None else "UNKNOWN"),
               "reported_total=%s" % report["reported_total"],
