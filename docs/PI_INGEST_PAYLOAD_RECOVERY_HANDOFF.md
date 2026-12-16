@@ -38639,3 +38639,199 @@ the old fixed size message. Its 16 MiB limit now catches the specific
 size exception and preserves unrelated errors. The focused rerun passed
 122 checks with one platform skip. Recheck the expanded tests and the new
 head before guarded closeout. The Pi remains on the preceding release.
+
+## Entry `HANDOFF-20261216T091607+1100` — Qualification after #1287
+
+Previous HANDOFF-20261216T085852+1100. At 09:16:07 Hobart on 16 December
+2026 (15 December 22:16:07 UTC), Codex for jkoka recorded RUNNING. The
+following checkpoints transcribe the operator log in Hobart time (UTC+11).
+All use ARL-OPS-001 v1.5 at `9094a8e115958fcaf2cb36525736bd5e297e6b04`,
+controlled SHA-256 `a512b7424de16dabf7d0b71db00539b4b0b653d1239749bceda6b27e05bd7ada`
+and LF file SHA-256 `f83e32f11f409bdae401dd8d736d11d93e1f190d72f8f7631bec18ff263a7684`.
+The operator requested publication repair, green gates, squash and Pi deployment.
+The production checkout is `/srv/ar-local/AR-local`. D-027, D-029, the
+shared queue, rollback checks and independent Drive receipts remain in force.
+
+The Windows rerun passed 447 checks with six platform skips. Required checks
+and feedback passed before guarded squash of #1270, #1272, #1286, #1271 and
+#1287. All 27 review threads closed. The clean candidate was
+`6fac8197ed912aa34d3ef1e3f414a52af6246302` with the same tree as the
+reviewed #1287 head. Keep clean production at
+`a08e5e1d43a24840c1c2dd039f9f51e76e3773bb` until full qualification.
+
+## Entry `HANDOFF-20261216T114717+1100` — Cold audit timeout
+
+Previous HANDOFF-20261216T091607+1100. 16 December 00:47:17 UTC. FAIL.
+The 150-minute run `pub-6fac8197ed91-20261216091549` timed out with
+clean process-group exit. Preserve the resource receipt SHA-256
+`7a52823ba8e157c0c7daa7ca0be6144138afeca72a1dbafc216927f578c20ffe`.
+The predecessor stayed in service. Require a new complete canary.
+
+## Entry `HANDOFF-20261216T140950+1100` — D-027 canary
+
+Previous HANDOFF-20261216T114717+1100. 16 December 03:09:50 UTC. PASS.
+Only the 223 completed audits entered the verified cache at
+`/srv/ar-local/quality-audit-cache-pub-6fac8197ed91-20261216091549/manifest.json`
+(SHA-256 `56c2e4dbfd887120964b8d7a9357f7feae054142d1345b246df1fe0fc3e5101b`).
+The second run rechecked the sources. The suite recorded 11,522 cases,
+64 skips and zero errors or failures. The retained replay used
+`obs-2026-12-16-adfd6c6b4db55121`. AR-app 1.0.541 verified the private
+candidate with the full 305-provider register. Coverage warnings remained.
+The operation directory for this and the following activation is
+`/srv/ar-local/quality-operation-pub-6fac8197ed91-20261216114803`.
+`canary.json` was 3,263,414 bytes with SHA-256
+`a5d28ad185200db3821df970edb42f58bb9b58583210b75cd46514b0c2250709`.
+Require the seal, dry run and exclusive activation before switching.
+
+## Entry `HANDOFF-20261216T141310+1100` — Competing health check
+
+Previous HANDOFF-20261216T140950+1100. 16 December 03:13:10 UTC. BLOCKED.
+Despite a READY dry run, transaction `321f2aa427db4fdda4cde1828a5b170b`
+stopped before switching while runtime health was active. Timers were
+restored. Require fresh idle, ownership and source checks under the same
+unexpired seal. Preserve the first transaction.
+
+## Entry `HANDOFF-20261216T142044+1100` — Activation
+
+Previous HANDOFF-20261216T141310+1100. 16 December 03:20:44 UTC. PASS.
+After fresh preflight, transaction `6605138ecee64bb1ad7dc99ab15a00ce`
+activated the exact candidate at 14:19:51. Protected data stayed unchanged.
+Timers, dashboard and the independent live deployment verifier passed.
+In the operation directory, `activation.json` (3,269,486 bytes) has SHA-256
+`241233c1e7a09dd3a045969b1c51b222093e2ef5c220e323916bc8d93e5a4d50`.
+`activation-6605138ecee64bb1ad7dc99ab15a00ce/result.json` (1,775 bytes)
+has SHA-256 `9e1ffc000557c6fb8f18e7d12955e1dc2910bb06c6eab4d28212c7b147edc691`.
+`npm run verify:pi` and Chrome at `http://ar-local-pi5/` subsequently
+verified the dashboard, including the 90-day Mortgage drill-down. The
+historical 7 October source remained absent. Retry activation was separate.
+
+## Entry `HANDOFF-20261216T142524+1100` — Retry unit readback
+
+Previous HANDOFF-20261216T142044+1100. 16 December 03:25:24 UTC. ROLLED_BACK.
+Claim `28d79ab8842c42a4aab4353fbf68d7e9` restored the original absence of
+the unit pair after systemd returned multiple EnvironmentFiles lines.
+Require each exact entry and option flag, a disabled install and a real
+queued trial before enabling the timer.
+
+## Entry `HANDOFF-20261216T145704+1100` — Original 15 December capture
+
+Previous HANDOFF-20261216T142524+1100. 16 December 03:57:04 UTC. PASS.
+The verified disabled install completed at 14:25:48. Service invocation
+`2d95d3f033f24e88b9def03878e8c584` under queue sequence 751 completed
+at 14:54:22 with `verified_repair` for `obs-2026-12-15-0e2dfaabf4175242`.
+Revision 1 filled the index gap. Verify the remaining dated selections
+one source at a time without advancing the timer.
+
+## Entry `HANDOFF-20261216T163238+1100` — Dated publications
+
+Previous HANDOFF-20261216T145704+1100. 16 December 05:32:38 UTC. PASS.
+Guarded attempts published compatible second revisions for 16, 13 and
+14 December in that order. The 12 December retry verified and reused
+revision 1. All five original source identities and export contracts
+matched. No capture, waiver or asset removal occurred. The rolling head
+remained 16 December. The 16:29:41 current check, public bytes, AR-app
+1.0.542 and all 49 index selections from 29 October verified. The queue,
+lock and pending state were clear. Require native trial evidence and
+installed-unit checks before enabling the retry.
+
+## Entry `HANDOFF-20261216T165211+1100` — Automatic retry
+
+Previous HANDOFF-20261216T163238+1100. 16 December 05:52:11 UTC. PASS.
+After checking the trial in the system journal, the operator enabled
+`ar-local-payload-retry.timer` under exclusive admission at 16:32.
+The installed service and timer respectively have SHA-256
+`cb45d39172b465a75d7bf64ae00e24738559bcc08afffc34314d73297674da92` and
+`069f9eafe536949441061845bd58f4d96b9774eba38d37c2dd9b51cf82073a46`.
+The first automatic service returned `current` at 16:50:02 without an upload.
+Require a separate natural run and independent archive receipt.
+
+## Entry `HANDOFF-20261217T010047+1100` — Scheduled capture
+
+Previous HANDOFF-20261216T165211+1100. 16 December 14:00:47 UTC. RUNNING.
+After 22:00, 00:25 and 00:58 preflights, the 17 December natural service
+started at 01:00:01 with sole queue ownership, sequence 792, invocation
+`02fc8cc1a6b84697ba0b751d16cd6f96`. Bounded observation only during
+00:30–03:30. Preserve the selected source and avoid concurrent retries.
+
+## Entry `HANDOFF-20261217T021720+1100` — Natural publication
+
+Previous HANDOFF-20261217T010047+1100. 16 December 15:17:20 UTC. PASS.
+Capture finalized at 01:22:44 as `obs-2026-12-17-cd68d13bb2d5e74c`.
+Under `/srv/ar-local/data/state`, `2026-12-17.done.json` (4,103 bytes)
+has SHA-256 `aee3279d28aed45d5a44636b5ca15e875f457842d306cf84e7219e044a6bff64`.
+The finalized ledger event digest was
+`86beb62300030d8a933b9397960e35e9f633af40bf77d194f6bacb750d284d25`.
+The 3,128,105-byte file at
+`export-contracts-v2/2026-12-17/obs-2026-12-17-cd68d13bb2d5e74c.json`
+had file SHA-256 `aca4523ef0b689880a4cdc9129e738f1c50550a0508a72e0269473ad9f5ecb9f`.
+Its contract digest was
+`d120498109c2f0e8aea5ea769edab6b6dcfd7f8363310748397b65409e9f745c`.
+Coverage remained partial. Of 305 registered providers, 44 were unavailable,
+255 completed, four were partial and two failed. Three populations remained
+unverified. The capture yielded 3,570 products and 33,678 eligible rates.
+
+The daily service exited successfully at 02:11:09. No pending intent,
+ingest lock or queue job remained at 02:17:20. The dashboard was active.
+Revision 1 at `app-payload-2026-12-17-r000001/manifest.json` matched SHA-256
+`b9f45ac3ad8bfd6fb7bb107f817511853c708d9b13f4a317861e9d88f68571a1`.
+The rolling index SHA-256 was
+`3e888d9670fb041d0e591392177b26dd632754d338a528072ffff0b007b712cd`.
+The v2 selector SHA-256 was
+`bb927c442dc79b43056558a441a85aef7e274702411f50f25b48e2ae21a63470`.
+The base, product history and economic outlook matched. The Drive result
+remained open.
+
+## Entry `HANDOFF-20261217T030618+1100` — Independent Drive receipt
+
+Previous HANDOFF-20261217T021720+1100. 16 December 16:06:18 UTC. PASS.
+The scheduled archive ran from 02:29:27 to 03:02:24. The 03:02:05 record
+for the same generation in `/var/lib/ar-local-day-archives/meta/raw-progress.jsonl`
+was 572 bytes including newline, SHA-256
+`481f207b5a05acdebf815b0a478f54f78f1345b583a78fb49c8c9a35347f7d85`.
+It confirmed captured journals and raw bank files. The verified archive
+`2026-12-17.tar.zst` was 326,291,366 bytes, SHA-256
+`887fdaaf8d394aa8caa8b3840194007ed58324838f2f85ac222f90fda83e2330`.
+Keep the recovery copy and the original receipts. Verify post-window
+health and the next scheduled retry before closing.
+
+## Entry `HANDOFF-20261217T033202+1100` — Post-window readback
+
+Previous HANDOFF-20261217T030618+1100. 16 December 16:32:02 UTC. PASS
+for the publication recovery. Codex for jkoka rechecked the deployed
+`6fac8197ed912aa34d3ef1e3f414a52af6246302` tree, marker, activation seal,
+result and installed retry unit hashes. The watchdog reported a current
+publication with no pending work or attention. AR-app 1.0.545 and 1.0.546
+verified the latest public core (732,685 bytes) and details (9,525,589
+bytes). Catalogue identity, bank response coverage and selected history
+sources still carried warnings. The selected immutable manifests and dated
+aliases agreed for all 50 days from 29 October. Six earlier gaps on 14 May,
+26 June and 7–10 October remain outside the repair window.
+
+At 836 of 1,000 assets, the rolling release could fit 14 more batches of
+11 new assets. This estimate depends on future batch sizes. All 450 v1
+descriptors for those 50 dates resolved to immutable revision routes.
+The two current v2 descriptors still use rolling URLs. Preserve all prior
+assets. Require independently verified old-client and service compatibility
+before migrating either route. Keep dedicated hosted SSH operations on hold
+until their separate server-side restrictions are verified.
+
+The 03:31 idle check stopped on a separate exclusive canary for `519fc920`,
+queue sequence 793. No takeover or conflicting work. Leave the checkout
+and remote main intact through that owner's terminal decision. Check
+`systemctl status ar-local-payload-retry.timer` and
+`journalctl -u ar-local-payload-retry.service -n 30` after the 03:50 firing.
+A busy queue can delay it. Confirm the service reaches a terminal result,
+then recheck production identity, the daily timer and pending state. Any
+future mutation needs fresh admission, source and rollback checks with
+cleanup before 00:30. Preserve the next 01:00 ingest and 00:30–03:30 quiet
+period. Stop on drift or ambiguous ownership and preserve the evidence.
+
+## Entry `HANDOFF-20261217T035214+1100` — Retry deferred at admission
+
+Previous HANDOFF-20261217T033202+1100. 16 December 16:52:14 UTC. BLOCKED
+at the queue. The 03:50 timer fired. Job `f8cc6180cef34d739c595bc0c90bce58`
+reported `running-conflict` and then `wait-timeout` under the existing
+exclusive claim. The service exited 75 before the publisher ran. The timer
+remained enabled with the next firing at 04:20. No pending file or ingest
+lock was present. Preserve ownership and verify a subsequent automatic
+check after release. Recheck the active commit before any intervention.
