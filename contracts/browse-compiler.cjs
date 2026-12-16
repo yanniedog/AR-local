@@ -945,6 +945,7 @@ modules["./rateClassification"] = {};
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.isNonStandard = isNonStandard;
+exports.conditionalDepositKind = conditionalDepositKind;
 exports.isConditionalDepositRate = isConditionalDepositRate;
 exports.isBroadlyAvailable = isBroadlyAvailable;
 const accountClass_1 = require("./accountClass");
@@ -957,16 +958,21 @@ function isNonStandard(row) {
         return true;
     return (0, accountClass_1.isKnownNonStandardProduct)(row);
 }
-function isConditionalDepositRate(row) {
-    if (row.category === 'RESIDENTIAL_MORTGAGES' || row.taxonomy_path === 'HOME_LOAN' || row.taxonomy_path?.startsWith('HOME_LOAN.'))
-        return false;
-    for (const field of [row.ribbon_deposit_kind, row.rate_structure, row.ribbon_rate_structure]) {
+function conditionalDepositKind(row) {
+    const tokens = typeof row.taxonomy_path === 'string' ? row.taxonomy_path.toLowerCase().split('.') : [];
+    if (row.category === 'RESIDENTIAL_MORTGAGES' || tokens[0] === 'home_loan')
+        return null;
+    for (const field of [row.ribbon_deposit_kind, row.rate_structure, row.ribbon_rate_structure, ...tokens]) {
         const value = typeof field === 'string' ? field.toLowerCase().trim() : '';
-        if (value === 'bonus' || value === 'introductory' || value === 'intro')
-            return true;
+        if (value === 'bonus')
+            return 'bonus';
+        if (value === 'introductory' || value === 'intro')
+            return 'intro';
     }
-    const pathTokens = (row.taxonomy_path ?? '').toUpperCase().split('.');
-    return pathTokens.some((token) => token === 'BONUS' || token === 'INTRO' || token === 'INTRODUCTORY');
+    return null;
+}
+function isConditionalDepositRate(row) {
+    return conditionalDepositKind(row) !== null;
 }
 function isBroadlyAvailable(row, detail) {
     if (!row)
