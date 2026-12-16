@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import math
 import os
@@ -52,6 +51,7 @@ from app_payload_details import build_details
 from app_payload_decision_facts import MEASUREMENT_VERSION, attach_decision_facts
 from app_payload_detail_standardize import apply_detail_standardization
 from app_payload_publish import publish_payload
+from app_payload_packaging import asset as _asset, finish_manifest
 
 def _find_banks_json(exports_dir: Path, run_date: str) -> Path:
     # Require the banks.json that matches latest.json's run_date. Never substitute a
@@ -91,35 +91,6 @@ def _core_with_logo_budget(core, available_bytes):
 
     fitted, wire, _report = fit_core_to_budget(core, available_bytes)
     return fitted, wire
-
-
-def _asset(
-    out_dir: Path,
-    kind: str,
-    run_date: str,
-    gz: bytes,
-    release_base: str,
-    enc_key: Optional[bytes] = None,
-) -> Dict[str, Any]:
-    # Content-addressed name (kind-<run_date>-<sha12>.json.gz[.enc]): a new/corrected
-    # payload gets a NEW filename, so uploading it never overwrites an asset the
-    # previously published manifest still references. Old manifests stay internally
-    # consistent until the new manifest.json is published last. Encryption uses a
-    # plaintext-derived nonce, so encrypted bytes are equally rebuild-stable.
-    data = payload_crypto.encrypt_asset(gz, enc_key) if enc_key else gz
-    sha = hashlib.sha256(data).hexdigest()
-    suffix = ".json.gz.enc" if enc_key else ".json.gz"
-    name = f"{kind}-{run_date}-{sha[:12]}{suffix}"
-    (out_dir / name).write_bytes(data)
-    entry: Dict[str, Any] = {
-        "name": name,
-        "bytes": len(data),
-        "sha256": sha,
-        "url": f"{release_base}/{name}",
-    }
-    if enc_key:
-        entry["enc"] = {"alg": payload_crypto.ALG, "key_id": payload_crypto.key_id(enc_key)}
-    return entry
 
 
 # --------------------------------------------------------------------------- #
@@ -623,7 +594,8 @@ def _package(
     release_base = f"https://github.com/{repo}/releases/download/{tag}"
     from app_payload_bank_history_asset import ASSET_KIND, NAMESPACE, critical_core, encode_envelope
     catalogue = core.get(NAMESPACE)
-    from app_payload_core_budget import core_budget_manifest_entry, fit_core_to_budget
+    from app_payload_core_budget import core_budget_manifest_entry, fit_core_to_budget, gzip_core
+    from app_payload_browse import MAX_CORE_DECODED, MAX_DETAILS_DECODED
     from app_payload_network_budget import CORE_MAX_BYTES
     from payload_crypto import ASSET_ENC_OVERHEAD
 
@@ -633,11 +605,13 @@ def _package(
         critical_core(core),
         CORE_MAX_BYTES,
         transfer_overhead=ASSET_ENC_OVERHEAD if enc_key else 0,
+        max_decoded=MAX_CORE_DECODED,
     )
+    details_wire = gzip_core(details, max_decoded=MAX_DETAILS_DECODED)
     out_dir.mkdir(parents=True, exist_ok=True)
     files: Dict[str, Any] = {
         "core": _asset(out_dir, "core", run_date, core_wire, release_base, enc_key),
-        "details": _asset(out_dir, "details", run_date, _gzip_bytes(details), release_base, enc_key),
+        "details": _asset(out_dir, "details", run_date, details_wire, release_base, enc_key),
     }
     if is_rolling_tag(tag) and search_index and search_index.get("products"):
         files["search_index"] = _asset(
@@ -737,21 +711,10 @@ def _package(
         from app_payload_bank_history_packed_asset import add_packed_asset
         add_ready_asset(manifest, catalogue, out_dir, release_base, enc_key, _asset)
         add_packed_asset(manifest, catalogue, out_dir, release_base, enc_key, _asset)
-    manifest_text = json.dumps(manifest, indent=2, ensure_ascii=False)
-    from app_payload_network_budget import validate_payload_network_budget
-
-    transfer_report = validate_payload_network_budget(
-        manifest,
-        manifest_bytes=len(manifest_text.encode("utf-8")),
-        asset_root=out_dir,
+    return finish_manifest(
+        manifest, out_dir, core_wire, details_wire,
+        include_browse=details.get("detail_schema_version") == 2 and not enc_key,
     )
-    print(
-        "[app_payload] transfer budget "
-        f"critical_core={transfer_report['journeys']['critical_core']} "
-        f"current_standard_home={transfer_report['journeys']['current_standard_home']}"
-    )
-    (out_dir / "manifest.json").write_text(manifest_text, encoding="utf-8")
-    return manifest
 
 
 def iter_valid_export_dates(
