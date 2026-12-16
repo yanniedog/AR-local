@@ -23,6 +23,7 @@ import zlib
 from typing import Any, Mapping, MutableMapping
 
 from app_payload_provider_avatar import provider_avatar
+from app_payload_wire_order import grouped_products
 
 # Soft target: published core with moves retained should stay well under this
 # fraction of CORE_MAX_BYTES on ordinary publish days (synthesis P0.4).
@@ -30,14 +31,18 @@ CORE_UTILIZATION_TARGET = 0.80
 
 
 def gzip_core(obj: Any, *, max_decoded: int | None = None) -> bytes:
-    raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    if max_decoded is not None and len(raw) > max_decoded:
-        raise ValueError(f"Decoded mobile payload bytes {len(raw)} exceed {max_decoded}")
     # Use the same encoder for early and late detail packaging. Legacy
     # documents and search indexes can have list-shaped products.
     products = obj.get("products") if isinstance(obj, Mapping) else None
-    if isinstance(products, Mapping) and any(
-            isinstance(item, Mapping) and "offerEvidence" in item for item in products.values()):
+    has_evidence = isinstance(products, Mapping) and any(
+        isinstance(item, Mapping) and "offerEvidence" in item for item in products.values()
+    )
+    if has_evidence:
+        obj = {**obj, "products": grouped_products(products, products)}
+    raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if max_decoded is not None and len(raw) > max_decoded:
+        raise ValueError(f"Decoded mobile payload bytes {len(raw)} exceed {max_decoded}")
+    if has_evidence:
         # Short matches across high-entropy hashes and long disclosure text
         # inflated the combined edition. Filter those matches and use smaller
         # deflate blocks, keeping the same single-member gzip contract.
