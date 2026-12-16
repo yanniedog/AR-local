@@ -66,11 +66,16 @@ def test_legacy_and_failure(tmp_path, body, problem):
 HARNESS = r"""
 set -euo pipefail
 STATE_WORK=private M=meta LEVEL=19 THREADS=3
-mkdir private meta
+mkdir private meta state
 fail() { echo "FAILED $*"; exit 1; }
 log() { echo "$*"; }
 check_window() { echo "WINDOW"; }
-check_activity() { if [ "$case" = busy ] && [ "$attempt" = 2 ]; then fail busy; fi; }
+check_activity() {
+  if [ "$case" = busy ] && [ "$attempt" = 2 ]; then fail busy; fi
+  if [ "$case" = added ] && [ -f "private/attempt-$attempt.tar.zst" ]; then
+    echo new > "state/new-$attempt"
+  fi
+}
 tar() {
   if [ "$1" = --compare ]; then
     cat >/dev/null
@@ -103,12 +108,13 @@ zstd() {
     ("ar-state", "churn", 0), ("ar-state", "differ", 0), ("ar-state", "busy", 0),
     ("ar-state", "compare_error", 0), ("ar-state", "corrupt", 0),
     ("ar-state", "fatal", 0), ("ar-state", "compression", 0), ("ar-state", "decompress", 0),
-    ("ar-state", "warn", 0), ("ar-state", "socket", 0),
+    ("ar-state", "added", 0), ("ar-state", "warn", 0), ("ar-state", "socket", 0),
     ("ar-code", "churn", 0), ("ar-runs-last7", "churn", 0), ("os-boot-tar", "churn", 0),
     ("os-rootfs", "churn", 0), ("os-rootfs", "warn", 0), ("os-rootfs", "socket", 1),
 ])
 def test_pack(tmp_path, name, case, expected):
-    command = SCRIPT[SCRIPT.index("pack() {"):SCRIPT.index("# ---- boot:")]
+    command = SCRIPT[SCRIPT.index("state_inventory() {"):SCRIPT.index("# ---- boot:")]
+    command = command.replace("/srv/ar-local/data", '"$PWD"')
     command = HARNESS + "\n" + command + '\npack "$name" accepted\n'
     shell = Path("/bin/bash")
     if os.name == "nt":
@@ -127,6 +133,8 @@ def test_pack(tmp_path, name, case, expected):
         if name == "ar-state":
             assert not (tmp_path / "accepted").exists()
     assert result.stdout.count("BEGIN ") <= 2
+    if case == "added":
+        assert result.stdout.count("BEGIN ") == 2
     if case in {"busy", "fatal", "corrupt", "compression", "decompress", "compare_error"}:
         assert result.stdout.count("BEGIN ") == 1
 
@@ -157,9 +165,9 @@ def test_round_trip_and_real_state_mismatch(tmp_path):
     state.mkdir()
     data = state / "status"
     data.write_text("immutable initial bytes", encoding="utf-8")
-    capture = SCRIPT[SCRIPT.index("pack() {"):SCRIPT.index("# ---- boot:")]
+    capture = SCRIPT[SCRIPT.index("state_inventory() {"):SCRIPT.index("# ---- boot:")]
     capture = capture.replace("/srv/ar-local/data", '"$PWD"')
-    for mode in ("clean", "changed"):
+    for mode in ("clean", "changed", "added"):
         command = """
 set -euo pipefail
 LEVEL=19 THREADS=1
@@ -169,6 +177,9 @@ fail() { echo "FAILED $*"; exit 1; }
 log() { echo "$*"; }
 check_window() { :; }
 check_activity() {
+    if [ "$mode" = added ] && [ -e "$STATE_WORK/attempt-$attempt.tar.zst" ]; then
+        echo adding > "state/new-$attempt"
+    fi
     if [ "$mode" = changed ] && [ -e "$STATE_WORK/attempt-$attempt.tar.zst" ]; then
         echo "appending $attempt" >> state/status
     fi
@@ -180,6 +191,6 @@ check_activity() {
         )
         assert result.returncode == (0 if mode == "clean" else 1), (result.stdout, result.stderr)
         assert (tmp_path / f"{mode}.tar.zst").exists() == (mode == "clean")
-        if mode == "changed":
+        if mode != "clean":
             assert result.stdout.count("BEGIN ") == 2
             assert "no clean comparison" in result.stdout

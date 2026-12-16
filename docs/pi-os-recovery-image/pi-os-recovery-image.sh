@@ -120,6 +120,13 @@ for repo in /srv/ar-local/AR-local /srv/ar-local/australianrates; do
   [ -d "$repo/.git" ] && echo "$repo $(git -C "$repo" rev-parse HEAD 2>/dev/null)" >> "$M/git-heads.txt"
 done
 
+# tar --compare does not see new entries that are absent from the archive.
+# Compare both path sets and inode metadata including nanosecond change times.
+state_inventory() {
+  (cd /srv/ar-local/data && find state -printf '%y %D %i %T@ %C@ %p\0' | sort -z) > "$1" \
+    || fail "cannot inventory application state"
+}
+
 pack() {  # pack <name> <output> <tar args...>
   local name=$1 out=$2; shift 2
   local start=$SECONDS level=$LEVEL attempt=1 limit=1 err candidate
@@ -138,6 +145,7 @@ pack() {  # pack <name> <output> <tar args...>
     if [ "$name" = ar-state ]; then
       candidate="$STATE_WORK/attempt-$attempt.tar.zst"
       err="$STATE_WORK/attempt-$attempt.stderr"
+      state_inventory "$STATE_WORK/before-$attempt"
     fi
     log "BEGIN $name attempt=$attempt"
     set +e
@@ -172,12 +180,17 @@ pack() {  # pack <name> <output> <tar args...>
       st=("${PIPESTATUS[@]}")
       set -e
       [ "${st[0]}" = 0 ] || fail "$name comparison decompression failed"
-      if [ "${st[1]}" = 1 ] && [ "$attempt" -lt "$limit" ]; then
+      state_inventory "$STATE_WORK/after-$attempt"
+      local different=0
+      cmp -s "$STATE_WORK/before-$attempt" "$STATE_WORK/after-$attempt" || different=$?
+      [ "$different" -le 1 ] || fail "application state inventory comparison failed"
+      if [ "${st[1]}" -le 1 ] && [ "$attempt" -lt "$limit" ] \
+          && { [ "${st[1]}" = 1 ] || [ "$different" = 1 ]; }; then
         log "RETRY $name changed before comparison"
         attempt=$((attempt + 1))
         continue
       fi
-      [ "${st[1]}" = 0 ] && [ ! -s "$STATE_WORK/compare-$attempt.log" ] \
+      [ "${st[1]}" = 0 ] && [ "$different" = 0 ] && [ ! -s "$STATE_WORK/compare-$attempt.log" ] \
         || fail "$name no clean comparison with live state"
       mv "$candidate" "$out"
       cp "$err" "$M/$name.tar.stderr"

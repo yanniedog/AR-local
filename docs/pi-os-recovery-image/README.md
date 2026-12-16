@@ -11,7 +11,8 @@ guarantee that an ingest finished or that the files form an atomic snapshot.
   sockets on the root volume can produce warnings. A failed compressor,
   unexpected warning or incomplete directory inventory stops the job.
 * State uses fast compression. Compare the extracted stream with the source
-  using GNU tar before admitting the archive. If tar detects a change during
+  using GNU tar. Compare the tree before and after capture, including new
+  paths and inode changes that tar cannot see. If a change occurs during
   capture or comparison, attempt one fresh capture after repeating the
   window and activity checks. Keep rejection logs and bytes outside the
   upload directory. A second disagreement fails the transfer.
@@ -32,7 +33,10 @@ guarantee that an ingest finished or that the files form an atomic snapshot.
 
 This change does not install or start anything. Qualify both scripts together
 under the shared queue and production locks, with the six-hour service
-deadline and the cleanup reserve. Retain the installed recovery route and
+deadline and the cleanup reserve. The legacy activity check refuses every
+active shared job or daily lock, including the caller. A separately reviewed
+adapter must establish sole ownership before queued activation. Do not
+disable these checks or start the installed timer to test this branch. Retain the installed recovery route and
 previous copies. Exercise failure, repeated alert, delivery and recovery in
 the approved environment before relying on the checker. No additional timer
 is needed.
