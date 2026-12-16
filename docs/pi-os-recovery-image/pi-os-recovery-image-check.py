@@ -21,6 +21,8 @@ def verdict(status=STATUS, *, now=None):
         return "OS_IMAGE_STATUS_UNREADABLE"
     if not isinstance(row, dict):
         return "OS_IMAGE_STATUS_UNREADABLE"
+    if row.get("result") == "RUNNING":
+        return "OS_IMAGE_INCOMPLETE"
     if row.get("result") == "FAILED":
         return "OS_IMAGE_RUN_FAILED"
     if "result" in row or row.get("credentials_on_drive") is not False:
@@ -56,6 +58,38 @@ def verdict(status=STATUS, *, now=None):
     return "OS_IMAGE_STALE" if age > timedelta(days=MAX_AGE_DAYS) else None
 
 
+def observe_transfer(store, status=STATUS):
+    started = datetime.now(timezone.utc)
+    problem = verdict(status)
+    # Compare inside the incident store lock. A late reader may not clear a
+    # newer failure or reopen a recovered incident with a stale sample.
+    store.observe("os-recovery-image", TITLE, problem or "OS_IMAGE_RUN_FAILED",
+                  healthy=problem is None, observation_at=started,
+                  recovery_started_at=started if problem is None else None,
+                  record_failure=problem is not None)
+    return problem
+
+
+def observe_when_idle(store, status=STATUS):
+    # The daily check can overlap the six-hour service. Only report an
+    # interrupted capture if the worker no longer owns its directory lock.
+    import fcntl
+    import os
+
+    try:
+        directory = os.open(status.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return observe_transfer(store, status)
+    try:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "OS_IMAGE_ACTIVE"
+        return observe_transfer(store, status)
+    finally:
+        os.close(directory)
+
+
 def main():
     for code in ("/srv/ar-local/AR-local", "/srv/ar-local/alert-component-cbb75df1-20261102/code"):
         if Path(code, "pi_github_alerts.py").is_file():
@@ -63,9 +97,8 @@ def main():
             break
     from pi_github_alerts import configured_store, deliver
 
-    problem = verdict()
     store = configured_store()
-    store.observe("os-recovery-image", TITLE, problem or "OS_IMAGE_RUN_FAILED", healthy=problem is None)
+    problem = observe_when_idle(store)
     delivery = deliver(store)
     print(json.dumps({"problem": problem, "delivery": delivery}, default=str))
     return 0 if delivery.get("result") == "DELIVERED" else 1

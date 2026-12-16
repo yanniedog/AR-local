@@ -22,6 +22,9 @@ fail() { failure_reason=$*; exit 1; }
 
 [ "$(id -u)" = 0 ] || { echo "must run as root" >&2; exit 2; }
 mkdir -p "$WORK"; chmod 755 "$WORK"
+# Hold the directory descriptor until EXIT cleanup, including the private credential.
+exec 9<"$WORK"
+flock -w 5 -x 9 || { echo "image worker already active or lock unavailable" >&2; exit 1; }
 failure_reason="unexpected command failure"
 shared_owner=
 finish() {
@@ -43,6 +46,11 @@ finish() {
 }
 trap 'finish "$?"' EXIT
 trap 'failure_reason="terminated"; exit 143' TERM
+
+# An uncatchable termination must leave no earlier success at the status path.
+printf '{"date":"%s","result":"RUNNING","at":"%s"}\n' "$STAMP" "$(date -Is)" > "$WORK/.last-result.tmp"
+chmod 644 "$WORK/.last-result.tmp"
+mv -f "$WORK/.last-result.tmp" "$WORK/last-result.json"
 
 # Stay clear of the protected ingest window (00:30-03:30) and of queued/live AR-local work.
 check_window() {
@@ -80,21 +88,95 @@ shared_owner=$(stat -c %u:%g:%a "$SHARED_RCLONE_CONFIG")
 install -m 600 "$SHARED_RCLONE_CONFIG" "$WORK/.rclone-private.conf"
 export RCLONE_CONFIG="$WORK/.rclone-private.conf"
 REMOTE="${AR_LOCAL_DAY_ARCHIVE_REMOTE%/*}/monthly-os-recovery/$STAMP-$(hostname)"
-if existing=$(rclone lsf "$REMOTE/_meta" --files-only --include /COMPLETE.json); then
-  if [ -n "$existing" ]; then
-    [ "$existing" = COMPLETE.json ] || fail "ambiguous remote completion markers"
-    [ -f "$SET/.readback-ok" ] || fail "existing image requires separate verification"
+check_inventory() {
+  /usr/bin/python3 -I -S - "$SET" "$STAMP" "$(hostname)" "$REMOTE" "$(date -Is)" "$1" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+_, root, stamp, host, remote, completed, mode = sys.argv
+folder = Path(root)
+sums = (folder / "_meta/SHA256SUMS").read_bytes()
+# Only os/ and arlocal/ are listed in SHA256SUMS. The Drive comparison
+# covers _meta/ separately. Reject a missing path even if another replaced it.
+expected = {
+    "arlocal/srv-ar-local-code.tar.zst", "arlocal/srv-ar-local-data-runs-last7.tar.zst",
+    "arlocal/srv-ar-local-data-state.tar.zst", "os/boot-firmware.tar.zst",
+    "os/nvme0n1-first-4MiB.bin.zst", "os/nvme0n1.sfdisk",
+    "os/nvme0n1p1-boot-firmware.img.zst", "os/rootfs-nvme0n1p2.tar.zst",
+}
+for line in sums.decode("ascii").splitlines():
+    digest, sep, name = line.partition("  ")
+    if not sep or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest) or name not in expected:
+        raise SystemExit("unexpected archive inventory")
+    if not (folder / name).is_file() or (folder / name).stat().st_size == 0:
+        raise SystemExit("empty or missing archive")
+    if mode != "inspect":
+        with (folder / name).open("rb") as source:
+            hashed = hashlib.sha256()
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                hashed.update(block)
+            if hashed.hexdigest() != digest:
+                raise SystemExit("archive bytes differ from inventory")
+    expected.remove(name)
+if expected:
+    raise SystemExit("incomplete archive inventory")
+if mode == "inspect":
+    raise SystemExit(0)
+if mode == "retry":
+    previous = json.loads((folder / "_meta/COMPLETE.json").read_bytes())
+    if (previous.get("scope") != "monthly-os-recovery-v2" or previous.get("date") != stamp
+            or previous.get("host") != host or previous.get("remote") != remote
+            or previous.get("sha256sums_sha256") != hashlib.sha256(sums).hexdigest()):
+        raise SystemExit("receipt differs from local inventory")
+    raise SystemExit(0)
+if mode != "commit":
+    raise SystemExit("unknown inventory action")
+receipt = {
+    "scope": "monthly-os-recovery-v2", "date": stamp, "host": host, "remote": remote,
+    "compressed_bytes": sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()),
+    "sha256sums_sha256": hashlib.sha256(sums).hexdigest(), "completed_at": completed,
+    "state_compared": True, "tar_exit_zero": True,
+    "verified": "rclone check --download", "credentials_on_drive": False,
+}
+with (folder / "_meta/COMPLETE.json").open("x", encoding="utf-8") as target:
+    json.dump(receipt, target, sort_keys=True)
+PYTHON
+}
+
+verify_drive() {
+  rclone check "$SET" "$REMOTE" --download --log-file "$WORK/rclone-check-$STAMP.log" --log-level NOTICE \
+    || fail "Drive copy does not match local set"
+}
+
+# Inspect the date directory itself. A missing marker never means a fresh date.
+inspect_drive() {
+  local listing markers
+  if listing=$(rclone lsf "$REMOTE" --recursive --files-only); then
+    markers=$(printf '%s\n' "$listing" | awk '$0 == "_meta/COMPLETE.json" { n++ } END { print n+0 }')
+    [ "$markers" = 1 ] || fail "partial or ambiguous Drive set requires review"
+    [ -f "$WORK/$STAMP.readback-ok" ] || fail "existing image requires separate verification"
+    cmp -s "$WORK/$STAMP.readback-ok" "$SET/_meta/COMPLETE.json" || fail "local receipt differs"
     rclone cat "$REMOTE/_meta/COMPLETE.json" | cmp -s "$SET/_meta/COMPLETE.json" - \
       || fail "remote marker differs from local receipt or local receipt missing"
-    cp "$SET/_meta/COMPLETE.json" "$WORK/.last-result.tmp"
-    chmod 644 "$WORK/.last-result.tmp"
+    check_window
+    check_activity
+    check_inventory retry
+    check_window
+    check_activity
+    verify_drive
+    check_window
+    check_activity
+    install -m 644 "$SET/_meta/COMPLETE.json" "$WORK/.last-result.tmp"
     mv -f "$WORK/.last-result.tmp" "$WORK/last-result.json"
-    log "set $STAMP already recorded on Drive"
+    log "set $STAMP reverified on Drive"
     exit 0
+  else
+    [ "$?" = 3 ] || fail "cannot inspect Drive set"
   fi
-else
-  [ "$?" = 3 ] || fail "cannot inspect Drive set"
-fi
+}
+inspect_drive
 
 avail=$(df --output=avail -B1 "$WORK" | tail -1)
 [ "$avail" -gt $((40 * 1024 * 1024 * 1024)) ] || fail "less than 40 GiB free for staging"
@@ -123,13 +205,55 @@ done
 # tar --compare does not see new entries that are absent from the archive.
 # Compare both path sets and inode metadata including nanosecond change times.
 state_inventory() {
-  (cd /srv/ar-local/data && find state -printf '%y %D %i %T@ %C@ %p\0' | sort -z) > "$1" \
+  (cd /srv/ar-local/data && [ -d state ] && [ ! -L state ] &&
+    find state -printf '%y %D %i %T@ %C@ %p\0' | sort -z) > "$1" \
     || fail "cannot inventory application state"
+  grep -zq '^f ' "$1" || fail "application state has no regular files"
+}
+
+validate_archive() {
+  local name=$1 candidate=$2 err=$3
+  # GNU tar can also warn and return zero (for example a skipped socket).
+  # Only ephemeral sockets on the live OS filesystem are outside this set.
+  if [ -s "$err" ]; then
+    [ "$name" = os-rootfs ] || fail "$name tar warnings"
+    if grep -vE '^tar: .+: socket ignored$' "$err" > /dev/null; then
+      fail "$name unexpected tar warnings"
+    else
+      [ "$?" = 1 ] || fail "$name unreadable tar warning log"
+    fi
+  fi
+  zstd -t -q --long=27 "$candidate" || fail "$name archive failed its integrity test"
+}
+
+compare_state() {
+  local candidate=$1 attempt=$2 limit=$3 name=ar-state
+  local -a st
+  check_window
+  check_activity
+  set +e
+  zstd -dcq --long=27 "$candidate" | tar --compare --file=- --xattrs --acls --numeric-owner \
+    -C /srv/ar-local/data > "$STATE_WORK/compare-$attempt.log" 2>&1
+  st=("${PIPESTATUS[@]}")
+  set -e
+  [ "${st[0]}" = 0 ] || fail "$name comparison decompression failed"
+  state_inventory "$STATE_WORK/after-$attempt"
+  local different=0
+  cmp -s "$STATE_WORK/before-$attempt" "$STATE_WORK/after-$attempt" || different=$?
+  [ "$different" -le 1 ] || fail "application state inventory comparison failed"
+  if [ "${st[1]}" -le 1 ] && [ "$attempt" -lt "$limit" ] \
+      && { [ "${st[1]}" = 1 ] || [ "$different" = 1 ]; }; then
+    log "RETRY $name changed before comparison"
+    retry_state=1
+    return 0
+  fi
+  [ "${st[1]}" = 0 ] && [ "$different" = 0 ] && [ ! -s "$STATE_WORK/compare-$attempt.log" ] \
+    || fail "$name no clean comparison with live state"
 }
 
 pack() {  # pack <name> <output> <tar args...>
   local name=$1 out=$2; shift 2
-  local start=$SECONDS level=$LEVEL attempt=1 limit=1 err candidate
+  local start=$SECONDS level=$LEVEL attempt=1 limit=1 err candidate retry_state
   local -a st
   # Minimise the time spent reading mutable state. Keep any rejected attempt
   # private, outside the uploaded set, and never retry a compressor failure.
@@ -160,38 +284,14 @@ pack() {  # pack <name> <output> <tar args...>
       continue
     fi
     [ "${st[0]}" = 0 ] || fail "$name tar_rc=${st[0]}"
-    # GNU tar can also warn and return zero (for example a skipped socket).
-    # Only ephemeral sockets on the live OS filesystem are outside this set.
-    if [ -s "$err" ]; then
-      [ "$name" = os-rootfs ] || fail "$name tar warnings"
-      if grep -vE '^tar: .+: socket ignored$' "$err" > /dev/null; then
-        fail "$name unexpected tar warnings"
-      else
-        [ "$?" = 1 ] || fail "$name unreadable tar warning log"
-      fi
-    fi
-    zstd -t -q --long=27 "$candidate" || fail "$name archive failed its integrity test"
+    validate_archive "$name" "$candidate" "$err"
     if [ "$name" = ar-state ]; then
-      check_window
-      check_activity
-      set +e
-      zstd -dcq --long=27 "$candidate" | tar --compare --file=- --xattrs --acls --numeric-owner \
-        -C /srv/ar-local/data > "$STATE_WORK/compare-$attempt.log" 2>&1
-      st=("${PIPESTATUS[@]}")
-      set -e
-      [ "${st[0]}" = 0 ] || fail "$name comparison decompression failed"
-      state_inventory "$STATE_WORK/after-$attempt"
-      local different=0
-      cmp -s "$STATE_WORK/before-$attempt" "$STATE_WORK/after-$attempt" || different=$?
-      [ "$different" -le 1 ] || fail "application state inventory comparison failed"
-      if [ "${st[1]}" -le 1 ] && [ "$attempt" -lt "$limit" ] \
-          && { [ "${st[1]}" = 1 ] || [ "$different" = 1 ]; }; then
-        log "RETRY $name changed before comparison"
+      retry_state=0
+      compare_state "$candidate" "$attempt" "$limit"
+      if [ "$retry_state" = 1 ]; then
         attempt=$((attempt + 1))
         continue
       fi
-      [ "${st[1]}" = 0 ] && [ "$different" = 0 ] && [ ! -s "$STATE_WORK/compare-$attempt.log" ] \
-        || fail "$name no clean comparison with live state"
       mv "$candidate" "$out"
       cp "$err" "$M/$name.tar.stderr"
     fi
@@ -253,40 +353,22 @@ RESTORE
 
 check_window
 check_activity
+check_inventory inspect
 log "uploading"
 rclone copy "$SET" "$REMOTE" --immutable --transfers 2 --drive-chunk-size 64M --log-file "$WORK/rclone-$STAMP.log" --log-level NOTICE \
   || fail "upload failed"
 check_window
 check_activity
-rclone check "$SET" "$REMOTE" --download --log-file "$WORK/rclone-check-$STAMP.log" --log-level NOTICE \
-  || fail "Drive copy does not match local set"
+verify_drive
 
 check_window
 check_activity
-/usr/bin/python3 -I -S - "$SET" "$STAMP" "$(hostname)" "$REMOTE" "$(date -Is)" <<'PYTHON'
-import hashlib
-import json
-from pathlib import Path
-import sys
-
-_, root, stamp, host, remote, completed = sys.argv
-folder = Path(root)
-sums = (folder / "_meta/SHA256SUMS").read_bytes()
-if len(sums.splitlines()) != 8:
-    raise SystemExit("unexpected archive inventory")
-receipt = {
-    "scope": "monthly-os-recovery-v2", "date": stamp, "host": host, "remote": remote,
-    "compressed_bytes": sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()),
-    "sha256sums_sha256": hashlib.sha256(sums).hexdigest(), "completed_at": completed,
-    "state_compared": True, "tar_exit_zero": True,
-    "verified": "rclone check --download", "credentials_on_drive": False,
-}
-with (folder / "_meta/COMPLETE.json").open("x", encoding="utf-8") as target:
-    json.dump(receipt, target, sort_keys=True)
-PYTHON
+check_inventory commit
+check_window
+check_activity
 rclone copyto "$M/COMPLETE.json" "$REMOTE/_meta/COMPLETE.json" --immutable || fail "completion marker upload failed"
 rclone cat "$REMOTE/_meta/COMPLETE.json" | cmp - "$M/COMPLETE.json" || fail "completion marker readback failed"
-touch "$SET/.readback-ok"
+install -m 600 "$M/COMPLETE.json" "$WORK/$STAMP.readback-ok"
 
 # Retain private staging and failed captures pending operator inventory and approval.
 install -m 644 "$M/COMPLETE.json" "$WORK/.last-result.tmp"

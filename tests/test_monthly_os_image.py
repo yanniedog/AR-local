@@ -67,6 +67,7 @@ HARNESS = r"""
 set -euo pipefail
 STATE_WORK=private M=meta LEVEL=19 THREADS=3
 mkdir private meta state
+if [ "$case" != empty ]; then echo present > state/status; fi
 fail() { echo "FAILED $*"; exit 1; }
 log() { echo "$*"; }
 check_window() { echo "WINDOW"; }
@@ -108,7 +109,7 @@ zstd() {
     ("ar-state", "churn", 0), ("ar-state", "differ", 0), ("ar-state", "busy", 0),
     ("ar-state", "compare_error", 0), ("ar-state", "corrupt", 0),
     ("ar-state", "fatal", 0), ("ar-state", "compression", 0), ("ar-state", "decompress", 0),
-    ("ar-state", "added", 0), ("ar-state", "warn", 0), ("ar-state", "socket", 0),
+    ("ar-state", "added", 0), ("ar-state", "warn", 0), ("ar-state", "empty", 0), ("ar-state", "socket", 0),
     ("ar-code", "churn", 0), ("ar-runs-last7", "churn", 0), ("os-boot-tar", "churn", 0),
     ("os-rootfs", "churn", 0), ("os-rootfs", "warn", 0), ("os-rootfs", "socket", 1),
 ])
@@ -139,24 +140,139 @@ def test_pack(tmp_path, name, case, expected):
         assert result.stdout.count("BEGIN ") == 1
 
 
-def test_receipt_emitted_by_builder(tmp_path):
+@pytest.mark.parametrize("change", ["exact", "absent", "replaced", "duplicate", "empty", "metadata", "digest", "changed"])
+def test_receipt_emitted_by_builder(tmp_path, change):
+    import hashlib
     import sys
     meta = tmp_path / "_meta"
     meta.mkdir()
-    sums = meta / "SHA256SUMS"
+    (meta / "system.txt").write_bytes(b"metadata")
     code = SCRIPT.split("<<'PYTHON'\n", 1)[1].split("\nPYTHON\n", 1)[0]
-    for count in [7, 8]:
-        sums.write_bytes(b"a" * 64 + b"\n")
-        sums.write_bytes(sums.read_bytes() * count)
-        result = subprocess.run(
+    names = [
+        "arlocal/srv-ar-local-code.tar.zst", "arlocal/srv-ar-local-data-runs-last7.tar.zst",
+        "arlocal/srv-ar-local-data-state.tar.zst", "os/boot-firmware.tar.zst",
+        "os/nvme0n1-first-4MiB.bin.zst", "os/nvme0n1.sfdisk",
+        "os/nvme0n1p1-boot-firmware.img.zst", "os/rootfs-nvme0n1p2.tar.zst",
+    ]
+    if change == "absent":
+        names.pop()
+    if change == "duplicate":
+        names[-1] = names[0]
+    if change == "replaced":
+        names[-1] = "os/unexpected"
+    if change == "metadata":
+        names.append("_meta/system.txt")
+    lines = []
+    for name in names:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        body = b"" if change == "empty" else name.encode()
+        path.write_bytes(body)
+        digest = "broken" if change == "digest" else hashlib.sha256(body).hexdigest()
+        lines.append(f"{digest}  {name}\n")
+    (meta / "SHA256SUMS").write_bytes("".join(lines).encode())
+    if change == "changed":
+        (tmp_path / names[0]).write_bytes(b"different bytes")
+    size = sum(p.stat().st_size for p in tmp_path.rglob("*") if p.is_file())
+    def inventory(mode):
+        return subprocess.run(
             [sys.executable, "-I", "-S", "-", str(tmp_path), "2026-12-01",
-             "host", "drive:dir/monthly-os-recovery/2026-12-01-host", NOW.isoformat()],
+             "host", "drive:dir/monthly-os-recovery/2026-12-01-host", NOW.isoformat(), mode],
             input=code, text=True, capture_output=True, timeout=10,
         )
-        assert result.returncode == (1 if count == 7 else 0), result.stderr
+
     status = meta / "COMPLETE.json"
+    assert inventory("inspect").returncode == int(change not in {"exact", "changed"})
+    assert not status.exists()
+    result = inventory("commit")
+    if change != "exact":
+        assert result.returncode == 1 and not status.exists()
+        return
+    assert result.returncode == 0, result.stderr
     assert CHECK["verdict"](status, now=NOW) is None
-    assert json.loads(status.read_bytes())["compressed_bytes"] == sums.stat().st_size
+    assert json.loads(status.read_bytes())["compressed_bytes"] == size
+    assert inventory("retry").returncode == 0
+    (tmp_path / names[-1]).write_bytes(b"replaced")
+    assert inventory("retry").returncode != 0
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("partial", "failed"), ("duplicate", "failed"), ("changed", "failed"),
+    ("missing", "fresh"), ("unavailable", "failed"), ("same", "verified"),
+])
+def test_retry_requires_complete_drive_comparison(tmp_path, case, expected):
+    shell = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/bin/bash"
+    if not Path(shell).exists():
+        pytest.skip("requires bash")
+    command = r"""
+set -euo pipefail
+WORK=. SET=local REMOTE=drive STAMP=day
+mkdir -p local/_meta
+echo previous > last-result.json
+echo marker > local/_meta/COMPLETE.json
+echo marker > day.readback-ok
+fail() { echo "FAILED $*"; exit 1; }
+log() { echo "$*"; }
+check_window() { :; }
+check_activity() { :; }
+check_inventory() { [ "$1" = retry ]; }
+rclone() {
+  case "$1" in
+    lsf)
+      [ "$case" != missing ] || return 3
+      [ "$case" != unavailable ] || return 1
+      echo os/file
+      if [ "$case" != partial ]; then echo _meta/COMPLETE.json; fi
+      if [ "$case" = duplicate ]; then echo _meta/COMPLETE.json; fi ;;
+    cat) echo marker ;;
+    check)
+      [ "$4" = --download ] || return 1
+      echo checked > verified
+      [ "$case" != changed ] ;;
+    *) exit 71 ;;
+  esac
+}
+""" + SCRIPT[SCRIPT.index("verify_drive() {"):SCRIPT.index("avail=$(df")] + '\necho FRESH\n'
+    result = subprocess.run([shell, "--noprofile", "--norc", "-c", command],
+                            env=dict(os.environ, case=case), cwd=tmp_path,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == int(expected == "failed"), result.stderr
+    assert ("FRESH" in result.stdout) == (expected == "fresh")
+    assert (tmp_path / "verified").exists() == (case in {"same", "changed"})
+    assert (tmp_path / "last-result.json").read_text().strip() == (
+        "marker" if expected == "verified" else "previous"
+    )
+
+
+def test_observation_order_and_interrupted_status(tmp_path):
+    from pi_github_alerts import AlertStore
+    store = AlertStore(tmp_path / "spool")
+    status = tmp_path / "last-result.json"
+    older = datetime.now(timezone.utc) - timedelta(seconds=1)
+    status.write_text('{"result":"RUNNING"}', encoding="utf-8")
+    assert CHECK["observe_transfer"](store, status) == "OS_IMAGE_INCOMPLETE"
+    store.observe("os-recovery-image", CHECK["TITLE"], "OS_IMAGE_RUN_FAILED",
+                  healthy=True, observation_at=older, recovery_started_at=older)
+    assert store.read()["incidents"]["os-recovery-image"]["active"]
+    assert SCRIPT.index('exec 9<') < SCRIPT.index("flock ") < SCRIPT.index("trap 'finish")
+    assert SCRIPT.index('"result":"RUNNING"') < SCRIPT.index('install -m 600 "$SHARED_RCLONE_CONFIG"')
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Linux service lock")
+def test_no_failure_during_live_capture(tmp_path):
+    import fcntl
+    from pi_github_alerts import AlertStore
+    store = AlertStore(tmp_path / "spool")
+    status = tmp_path / "last-result.json"
+    status.write_text('{"result":"RUNNING"}', encoding="utf-8")
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert CHECK["observe_when_idle"](store, status) == "OS_IMAGE_ACTIVE"
+        assert not store.read()["incidents"]
+    finally:
+        os.close(fd)
+    assert CHECK["observe_when_idle"](store, status) == "OS_IMAGE_INCOMPLETE"
 
 
 @pytest.mark.skipif(os.name != "posix" or not shutil.which("zstd"), reason="GNU tar and zstd")
@@ -167,7 +283,10 @@ def test_round_trip_and_real_state_mismatch(tmp_path):
     data.write_text("immutable initial bytes", encoding="utf-8")
     capture = SCRIPT[SCRIPT.index("state_inventory() {"):SCRIPT.index("# ---- boot:")]
     capture = capture.replace("/srv/ar-local/data", '"$PWD"')
-    for mode in ("clean", "changed", "added"):
+    for mode in ("clean", "changed", "added", "symlink"):
+        if mode == "symlink":
+            state.rename(tmp_path / "real-state")
+            state.symlink_to(tmp_path / "real-state", target_is_directory=True)
         command = """
 set -euo pipefail
 LEVEL=19 THREADS=1
@@ -191,6 +310,9 @@ check_activity() {
         )
         assert result.returncode == (0 if mode == "clean" else 1), (result.stdout, result.stderr)
         assert (tmp_path / f"{mode}.tar.zst").exists() == (mode == "clean")
-        if mode != "clean":
+        if mode == "symlink":
+            assert "cannot inventory application state" in result.stdout
+            assert "BEGIN " not in result.stdout
+        elif mode != "clean":
             assert result.stdout.count("BEGIN ") == 2
             assert "no clean comparison" in result.stdout
