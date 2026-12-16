@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 
+from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_product_facts import compact_facts
 from cdr_rate_normalize import rate_divisor
@@ -211,6 +212,8 @@ def _rates(record, key):
         for index, rate in _items(record, name):
             if not isinstance(rate, dict):
                 continue
+            if family == "lending" and is_lending_loading(rate):
+                continue
             if family == "deposit" and is_withdrawal_penalty_disclosure(record, rate):
                 continue
             code = str(rate.get(code_field) or 'OTHER')
@@ -224,8 +227,6 @@ def _rates(record, key):
             if rate.get('applicationFrequency'):
                 fact['cadence'] = str(rate['applicationFrequency'])
             value = decimal_text(rate.get('rate'), divisor)
-            if value is not None and family == 'lending' and Decimal('0') < Decimal(value) < Decimal('.02'):
-                value = decimal_text(value, '.1')  # Match the existing export convention.
             yield _value(fact, value, 'fraction', 'decimal')
             for field, suffix, unit in (('comparisonRate', 'comparison', 'fraction'),
                                          ('additionalValue', 'additional_value', 'duration'),

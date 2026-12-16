@@ -5,6 +5,7 @@ import json
 from decimal import Decimal
 
 from cdr_domain.public_pricing import decimal_value
+from cdr_lending_disclosures import is_lending_loading
 from cdr_domain.rates import decimal_text
 
 ABSOLUTE = {"lending": {"VARIABLE", "FIXED"}, "deposit": {"VARIABLE", "FIXED", "BASE"}}
@@ -13,7 +14,7 @@ ADJUSTMENTS = {"DISCOUNT", "BUNDLE_DISCOUNT_FIXED", "BUNDLE_DISCOUNT_VARIABLE", 
 
 def legacy_disposition(rate, family, normalized_value=None):
     kind = str(rate.get("lendingRateType") or rate.get("depositRateType") or "")
-    if kind in ADJUSTMENTS:
+    if kind in ADJUSTMENTS or (family == "lending" and is_lending_loading(rate)):
         return "adjustment"
     if kind not in ABSOLUTE.get(family, set()):
         return "unsupported"

@@ -35,6 +35,4 @@ def normalized_rate_value(value: Any, divisor: float, family: str) -> Optional[f
         number /= divisor
     elif number > 1:
         number /= 100
-    if family == "lending" and 0 < number < 0.02:
-        number *= 10
     return number
