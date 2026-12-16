@@ -6,6 +6,8 @@ import re
 from decimal import Decimal
 from typing import Any
 
+from app_payload_offer_source import retained_bytes, verified_record
+from app_payload_offer_terms import offer_terms
 from cdr_rate_conditions import source_rates
 
 _DIGEST = re.compile("[0-9a-f]{64}")
@@ -72,12 +74,12 @@ def _verify_conditions(conditions, entries, rates):
             raise ValueError("offer condition source text mismatch")
 
 
-def original_offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | None:
+def _verified_offer(product, conditions, source):
     raw = product.get("public_pricing_source_json")
     dataset = product.get("dataset")
-    if not raw or dataset not in {"Mortgage", "TD", "Savings"}:
-        return None
-    capture = json.loads(raw, parse_float=Decimal)
+    if not raw or dataset not in {"Mortgage", "TD", "Savings"} or source is None:
+        return None, None
+    capture = json.loads(raw)
     if not isinstance(capture, dict) or type(capture.get("schemaVersion")) is not int:
         raise ValueError("invalid offer evidence source")
     digest = capture.get("sourceSha256")
@@ -85,9 +87,13 @@ def original_offer_evidence(product: dict[str, Any], conditions: dict | None) ->
     record = capture.get("record")
     if (capture.get("schemaVersion") != 1 or not isinstance(record, dict)
             or root not in ("", "/data") or not isinstance(digest, str) or not _DIGEST.fullmatch(digest)
-            or conditions and conditions.get("sourceSha256") != digest
-            or product.get("product_id") and record.get("productId") != product["product_id"]):
+            or conditions and conditions.get("sourceSha256") != digest):
         raise ValueError("offer evidence differs from captured source")
+    record = verified_record(product, capture, source)
+    return _project(record, dataset, digest, root, conditions), record
+
+
+def _project(record, dataset, digest, root, conditions):
     collection = "lendingRates" if dataset == "Mortgage" else "depositRates"
     rates = record.get(collection, [])
     if not isinstance(rates, list):
@@ -163,6 +169,23 @@ def _values(row: dict, columns: tuple[str, ...]) -> list:
     return [mask, *(row[key] for key in columns if key in row)]
 
 
-def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | None:
-    """Validate the full references and their byte budget before wire encoding."""
-    return packed_offer_evidence(original_offer_evidence(product, conditions))
+def original_offer_evidence(product: dict[str, Any], conditions: dict | None, *, source: bytes) -> dict | None:
+    return _verified_offer(product, conditions, source)[0]
+
+
+def offer_evidence(product: dict[str, Any], conditions: dict | None, *, source: bytes) -> dict | None:
+    return packed_offer_evidence(original_offer_evidence(product, conditions, source=source))
+
+
+def offer_fields(product, conditions, exports):
+    if not product.get("public_pricing_source_json") or product.get("dataset") not in {"Mortgage", "TD", "Savings"}:
+        return {}
+    source = retained_bytes(exports, product)
+    if source is None:
+        return {"offerEvidenceStatus": "retained_source_unavailable"}
+    envelope, record = _verified_offer(product, conditions, source)
+    if not envelope:
+        return {}
+    remaining = MAX_EVIDENCE_BYTES - len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode())
+    terms = offer_terms(record, product["dataset"], envelope, remaining)
+    return {"offerEvidence": packed_offer_evidence(envelope), "offerTerms": terms}

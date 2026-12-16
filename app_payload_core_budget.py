@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import zlib
 from typing import Any, Mapping, MutableMapping
 
 from app_payload_provider_avatar import provider_avatar
@@ -28,10 +29,16 @@ from app_payload_provider_avatar import provider_avatar
 CORE_UTILIZATION_TARGET = 0.80
 
 
-def gzip_core(obj: Any, *, max_decoded: int | None = None) -> bytes:
+def gzip_core(obj: Any, *, max_decoded: int | None = None, offer_details: bool = False) -> bytes:
     raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if max_decoded is not None and len(raw) > max_decoded:
         raise ValueError(f"Decoded mobile payload bytes {len(raw)} exceed {max_decoded}")
+    if offer_details:
+        # Short matches across high-entropy hashes and long disclosure text
+        # inflated the combined edition. Filter those matches and use smaller
+        # deflate blocks, keeping the same single-member gzip contract.
+        writer = zlib.compressobj(level=9, wbits=31, memLevel=6, strategy=zlib.Z_FILTERED)
+        return writer.compress(raw) + writer.flush()
     return gzip.compress(raw, compresslevel=9, mtime=0)
 
 

@@ -5,7 +5,7 @@ import json
 from typing import Any, Dict, List
 
 from app_payload_common import compact
-from app_payload_offer_evidence import offer_evidence
+from app_payload_offer_evidence import offer_fields
 from app_payload_feature_facts import feature_facts, source_documents
 from app_payload_criteria import criteria_facts
 from cdr_clean_export import official_product_links
@@ -166,7 +166,7 @@ def _display_identity(product, record):
 
 
 def build_details(products: List[Dict[str, Any]], *, include_source_documents: bool = True,
-                  include_criteria: bool = False) -> Dict[str, Dict[str, Any]]:
+                  include_criteria: bool = False, exports=None) -> Dict[str, Dict[str, Any]]:
     details: Dict[str, Dict[str, Any]] = {}
     for product in products:
         key = product.get("product_key")
@@ -194,14 +194,14 @@ def build_details(products: List[Dict[str, Any]], *, include_source_documents: b
                 "eligibility": _detail_items(record, "eligibility", "eligibilityType"),
                 "constraints": _detail_items(record, "constraints", "constraintType"),
                 "rateConditions": conditions,
-                "offerEvidence": offer_evidence(product, conditions),
+                **offer_fields(product, conditions, exports),
                 "links": _detail_links(record),
                 # Preserve scoped citations; the existing packaging budget
                 # rejects oversized payloads instead of truncating evidence.
                 "sourceDocuments": source_documents(record) if include_source_documents else None,
             }
         )
-        if key in details and ("offerEvidence" in details[key] or "offerEvidence" in entry):
+        if key in details and any("offerEvidence" in row or "offerEvidenceStatus" in row for row in (details[key], entry)):
             raise ValueError("duplicate product key with offer evidence")
         details[key] = entry
     return details
