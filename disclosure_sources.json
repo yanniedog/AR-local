@@ -138,6 +138,21 @@
       "url": "https://firstoptionbank.com.au/wp-content/uploads/2026/11/1009-Deposit-Rate-Schedule-v2026.12-December.pdf",
       "deposit": 10000,
       "withdrawals": 0
+    },
+    "ME Bank - ME Go|98f3781e-102c-ee11-9966-002248e1d7d5|TRANS_AND_SAVINGS_ACCOUNTS|HomeME": {
+      "overview": "https://www.mebank.com.au/banking/homeme",
+      "url": "https://www.mebank.com.au/banking/home-deposit-savings-account",
+      "terms": "https://www.mebank.com.au/content/dam/mebank/documents/me-app-documents/me-go-deposit-accounts-terms-conditions.pdf",
+      "deposit": 200000,
+      "spendMe": true
+    },
+    "Judo Bank|63e5a9e5-f73c-434a-9221-f6f1574e4554|TRANS_AND_SAVINGS_ACCOUNTS|Personal Savings Account": {
+      "overview": "https://www.judo.bank/savings-accounts/personal-savings-account",
+      "url": "https://www.judo.bank/wp-content/uploads/2026/07/Judo-Bank-Savings-Accounts-Terms-and-Conditions-20260709.pdf",
+      "deposit": 30000,
+      "nominatedOnly": true,
+      "minimumHeld": 100000,
+      "dailyWithdrawal": 2000000
     }
   },
   "libraries": {
@@ -159,6 +174,45 @@
     },
     "Mortgage House": {
       "Mortgage": "https://mortgagehouse.com.au/compare-loans/"
+    },
+    "ING BANK (Australia) Ltd": {
+      "deposit": "https://www.ing.com.au/help-and-support/documents-and-forms/bank-and-save.html"
+    },
+    "ANZ": {
+      "deposit": "https://www.anz.com.au/support/legal/rates-fees-terms/fees-terms-conditions/bank-accounts/"
+    },
+    "SWSbank": {
+      "deposit": "https://www.swsbank.com.au/help-support/important-information/disclosure-documents/"
+    },
+    "Broken Hill Bank": {
+      "deposit": "https://brokenhill.bank/rates-and-fees"
+    },
+    "Pepper Money": {
+      "Mortgage": "https://www.peppermoney.com.au/important-info/mortgages-general-terms-and-conditions"
+    },
+    "TMCU": {
+      "all": "https://www.transportmutual.com.au/about-us/disclosure-documents/"
+    },
+    "HSBC Bank Australia Limited – Wholesale Banking": {
+      "deposit": "https://www.business.hsbc.com.au/en-au/form-downloads-and-interest-rates"
+    },
+    "Great Southern Bank Business+": {
+      "deposit": "https://www.greatsouthernbank.com.au/__data/assets/pdf_file/0037/497935/business-plus-banking-terms-and-conditions.pdf"
+    },
+    "Bendigo Bank": {
+      "all": "https://www.bendigobank.com.au/disclosure-documents/"
+    },
+    "BNK Bank (Goldfields Money_BCHL)": {
+      "all": "https://www.bnk.com.au/help-and-resources/disclosure-documents/"
+    },
+    "Heartland": {
+      "deposit": "https://www.heartlandbank.com.au/term-deposits"
+    },
+    "MoveBank": {
+      "all": "https://move.bank/about-us/conditions-of-use"
+    },
+    "bankWAW": {
+      "all": "https://www.bankwaw.com.au/Portals/0/Support/Disclosure-Documents/WAW%20Products%20and%20Services%20Terms%20and%20Conditions%20%20v62%20%20%2005%20November%202026.pdf?ver=omqE2fXJOUe_riKA_7hZig%3D%3D"
     }
   }
 }

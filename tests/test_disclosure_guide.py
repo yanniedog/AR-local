@@ -30,6 +30,12 @@ def edition():
 
 def case(key):
     core, details = edition()
+    if key not in details["products"]:
+        path = Path(__file__).with_name("fixtures") / "saver-measurements-20261216.json.gz"
+        sample = json.loads(gzip.decompress(path.read_bytes()))
+        assert sample["manifestSha256"] == MANIFEST
+        details = {"products": sample["products"]}
+        core = {"sections": {"Savings": {"rates": sample["rows"]}}}
     section = details["products"][key]["standardized"]["identity"]["dataset"]
     rows = [r for r in core["sections"][section]["rates"] if r["product_key"] == key]
     assert rows

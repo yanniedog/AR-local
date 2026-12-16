@@ -36,3 +36,13 @@ The CDR brand must equal the provider in the product key or its single reviewed 
 The edition audit requires all expected guides whenever either extension is present. Older editions with neither remain inspectable. The daily report records `selectionAfterReferences` after the bank requests, including when the bank checks find changed terms. A changed or unverifiable selected revision fails the audit. GitHub also rechecks selection after a successful upload.
 
 The regression fixture `tests/fixtures/disclosures-20261216-r2.json.gz` retains complete product records and corresponding rate rows for all 21 reviewed rules, IMB Reward Saver Kick Start, a Darling Downs Bank mortgage and an Arab Bank term deposit. The extract includes the immutable revision tag and manifest digest. It was selected from the verified core and details before adding inventories. Its assertions cover 24 products and 98 rates.
+
+## Monthly bonus evidence
+
+`measurements` is optional on a rate or an exact tier. Each entry contains a kind, an integer value and the source ordinals. The literal `term` names the selected core row's wording. All other ordinals index the original condition entries. Money is in AUD cents. Counts, days and months retain their units. A boundary value of 1 includes that day and 0 excludes it. A flag is 1 only for a recognised statement. A missing entry cannot establish a zero, waiver, permission to transfer or account eligibility.
+
+The daily job records each disagreeing kind once per scope in `measurementDisagreements`. It preserves both observations. Inspect `unparsedScopes` for scoped rate or tier wording without a recognised measurement or deposit amount. Missing or ambiguous rate scope stays in `backlog`. This separates new wording, missing evidence and an actual contradiction. The builder makes no network or model calls.
+
+The 16 December r2 replay in `tests/fixtures/saver-measurements-20261216.json.gz` includes the fields needed for all 244 bonus rows and every sibling rate index. Of the 192 rows with scoped wording, 182 have measured conditions and the other ten have a deposit amount. All 22 tier groups retain their exact pointer. The 30 rows without rate wording have a product reference only. The two second-last banking day cutoffs on NAB Reward Saver disagree. Neither takes precedence.
+
+ME HomeME uses the linked SpendME account. Judo Personal Savings has a minimum retained balance and transfers through the nominated account. The review includes the banks' published documents listed in `disclosure_sources.json`. Daily marker checks and PDF hashes in `disclosure_checks.json` keep unavailable sources distinct from changed evidence. Verify new wording before extending the review date.

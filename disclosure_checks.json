@@ -203,5 +203,99 @@
       "at least 5 eligible visa",
       "uncleared transactions"
     ]
+  },
+  "https://www.mebank.com.au/banking/home-deposit-savings-account": {
+    "markers": [
+      "deposit at least $2,000 from an external account to your linked spendme",
+      "same name (sole name account)",
+      "following month"
+    ]
+  },
+  "https://www.mebank.com.au/content/dam/mebank/documents/me-app-documents/me-go-deposit-accounts-terms-conditions.pdf": {
+    "sha256": "91cdceb2a25590b56fcddd358be45f61e76108625b11a15289549cb35fb0c3cd"
+  },
+  "https://www.judo.bank/wp-content/uploads/2026/07/Judo-Bank-Savings-Accounts-Terms-and-Conditions-20260709.pdf": {
+    "sha256": "008f294896182d255f151acfbae230603a42b63db3722b32c4916752bc5df1ce"
+  },
+  "https://www.ing.com.au/help-and-support/documents-and-forms/bank-and-save.html": {
+    "markers": [
+      "banking & savings account resources",
+      "terms and conditions",
+      "savings maximiser"
+    ]
+  },
+  "https://www.anz.com.au/support/legal/rates-fees-terms/fees-terms-conditions/bank-accounts/": {
+    "markers": [
+      "bank accounts",
+      "terms and conditions",
+      "fees and charges"
+    ]
+  },
+  "https://www.swsbank.com.au/help-support/important-information/disclosure-documents/": {
+    "markers": [
+      "disclosure documents",
+      "swsbank",
+      "savings accounts"
+    ]
+  },
+  "https://brokenhill.bank/rates-and-fees": {
+    "markers": [
+      "rates & fees",
+      "fees and charges schedule"
+    ]
+  },
+  "https://www.peppermoney.com.au/important-info/mortgages-general-terms-and-conditions": {
+    "markers": [
+      "mortgages general terms and conditions",
+      "download home loan general"
+    ]
+  },
+  "https://www.transportmutual.com.au/about-us/disclosure-documents/": {
+    "markers": [
+      "disclosure documents",
+      "account access",
+      "fees and charges"
+    ]
+  },
+  "https://www.business.hsbc.com.au/en-au/form-downloads-and-interest-rates": {
+    "markers": [
+      "general terms and conditions",
+      "deposit accounts",
+      "fees and charges"
+    ]
+  },
+  "https://www.greatsouthernbank.com.au/__data/assets/pdf_file/0037/497935/business-plus-banking-terms-and-conditions.pdf": {
+    "sha256": "1026c74e1acc230ce54bc08ef8ef4d2c5bad113e0b397a4ef1d5c75e66120e98"
+  },
+  "https://www.bendigobank.com.au/disclosure-documents/": {
+    "markers": [
+      "disclosure documents",
+      "cash management",
+      "deposit accounts"
+    ]
+  },
+  "https://www.bnk.com.au/help-and-resources/disclosure-documents/": {
+    "markers": [
+      "disclosure documents",
+      "fees and charges",
+      "term deposits"
+    ]
+  },
+  "https://www.heartlandbank.com.au/term-deposits": {
+    "markers": [
+      "term deposit",
+      "general terms",
+      "deposit rates"
+    ]
+  },
+  "https://move.bank/about-us/conditions-of-use": {
+    "markers": [
+      "conditions of use",
+      "retail banking terms and conditions",
+      "lending terms and conditions"
+    ]
+  },
+  "https://www.bankwaw.com.au/Portals/0/Support/Disclosure-Documents/WAW%20Products%20and%20Services%20Terms%20and%20Conditions%20%20v62%20%20%2005%20November%202026.pdf?ver=omqE2fXJOUe_riKA_7hZig%3D%3D": {
+    "sha256": "ab310ad1149163ae060d55dddcc458cfc6beb3521a26b6d179c9c063b2b87002"
   }
 }

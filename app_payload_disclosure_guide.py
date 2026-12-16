@@ -7,6 +7,8 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from app_payload_bonus_measurements import measurements, withdrawal_limits
+
 SOURCES = json.loads(Path(__file__).with_name('disclosure_sources.json').read_bytes())
 BRANDS = json.loads(Path(__file__).with_name("disclosure_provider_pins.json").read_bytes())
 
@@ -40,34 +42,12 @@ def _matches_brand(key, detail):
             and display.get("provider", brand) == brand)
 
 
-_NUMBERS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
-_COUNT = r"(?P<count>[0-9]{1,2}|zero|one|two|three|four|five)"
-_WITHDRAWAL = r"withdrawals?\b(?!\s+(?:fees?|charges?|limits?|penalties|restrictions?)\b)"
-_NO_WITHDRAWALS = re.compile(r"\b(?:(?:no|without(?: any)?|zero|0)\s+" + _WITHDRAWAL
-                             + r"|withdrawals? (?:are |is )?(?:prohibited|not (?:allowed|permitted))\b)")
-_ALLOWANCES = (
-    re.compile(r"\b(?:up to|maximum(?: of)?|no more than) " + _COUNT + r" " + _WITHDRAWAL),
-    re.compile(r"\b" + _COUNT + r" " + _WITHDRAWAL
-               + r" (?:or (?:less|fewer)|(?:(?:each|per) month )?(?:(?:are|is) )?(?:allowed|permitted))\b"),
-)
-
-
-def _withdrawal_limits(text):
-    """Ignore general access and fee wording when extracting count clues."""
-    limits = {0} if _NO_WITHDRAWALS.search(text) else set()
-    for pattern in _ALLOWANCES:
-        for match in pattern.finditer(text):
-            count = match["count"]
-            limits.add(_NUMBERS[count] if count in _NUMBERS else int(count))
-    return sorted(limits)
-
-
 def _product_clues(description):
     # Never promote a marketing fragment (some providers cut off in the
     # middle of a clause) to a tier requirement. Preserve its original path.
     from app_payload_decision_facts import _text, disclosure_hints
     text = _text(description)
-    limits = _withdrawal_limits(text)
+    limits = withdrawal_limits(text)
     if not limits and not re.search(r'\b(?:bonus|reward|interest|deposit\w*)\b', text):
         return None
     amounts, signals = disclosure_hints({text})
@@ -104,7 +84,7 @@ def _tier_clues(key, detail, bonus, occurrences):
     for (rate, pointer), texts in groups.items():
         amounts, signals = disclosure_hints(set(texts.values()))
         yield {"rateIndex": rate, "tierSourcePointer": pointer, "sources": list(texts),
-               "depositCents": amounts, "signals": signals}
+               "depositCents": amounts, "signals": signals, "measurements": measurements(texts.items())}
 
 
 def guide(key, detail, inventory, day, occurrences):
@@ -145,6 +125,7 @@ def guide(key, detail, inventory, day, occurrences):
 def reconcile_guides(day, products, inventories, sections):
     occurrences = savings_occurrences(sections)
     expected, backlog = {}, []
+    disagreements, unparsed = [], []
     references = review_rows = missing_rows = conflicts = tier_groups = 0
     for key, facts in inventories.items():
         value = guide(key, products[key], facts, day, occurrences) or {}
@@ -155,6 +136,15 @@ def reconcile_guides(day, products, inventories, sections):
         tier_groups += len(value.get("tiers", []))
         gaps = [k for k, state in facts["coverage"].items() if state == "missing"]
         unresolved = [b["rateIndex"] for b in facts["bonus"] if b["state"] != "review"]
+        for group in [*facts["bonus"], *value.get("tiers", [])]:
+            kinds = Counter(m["kind"] for m in group.get("measurements", []))
+            scope = {"product": key, "rateIndex": group["rateIndex"]}
+            if "tierSourcePointer" in group:
+                scope["tierSourcePointer"] = group["tierSourcePointer"]
+            if different := sorted(k for k, n in kinds.items() if n > 1):
+                disagreements.append({**scope, "kinds": different})
+            if group.get("state", "review") == "review" and not (kinds or group["depositCents"]):
+                unparsed.append(scope)
         missing = sum(b["state"] == "missing" for b in facts["bonus"])
         missing_rows += missing
         covered = bool(value.get("productRule") and not value.get("conflict"))
@@ -176,7 +166,9 @@ def reconcile_guides(day, products, inventories, sections):
              "missingBonusRowsWithoutProductRule": missing_rows - review_rows,
              "publishedGuides": published, "guideConflicts": conflicts, "guideDrift": len(drift),
              "tierEvidenceGroups": tier_groups,
+             "measurementDisagreements": len(disagreements), "unparsedScopes": len(unparsed),
              "reviewCurrent": current(day)}
     gaps = Counter(row["product"].partition("|")[0] for row in backlog)
     return stats, {"guides": expected, "guideDrift": drift, "backlog": backlog,
+                   "measurementDisagreements": disagreements, "unparsedScopes": unparsed,
                    "productsWithGapsByProvider": dict(gaps.most_common())}

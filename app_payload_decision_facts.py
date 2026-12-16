@@ -12,6 +12,8 @@ import unicodedata
 from collections import Counter, defaultdict
 from urllib.parse import urlsplit
 
+from app_payload_bonus_measurements import measurements
+
 # Match amounts only next to a deposit verb. A tier cap, balance, fee or
 # interest percentage elsewhere in the clause must not become a deposit.
 _MONEY = r"(?:aud\s*)?\$\s*(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d{1,2}))?(?![\w%]|[.,]\d|\s*(?:k|m|million)\b)"
@@ -28,7 +30,7 @@ _SIGNALS = {
     "salary": r"\b(?:salary|wages?|payroll|pension)\b",
     "newFunds": r"\b(?:new (?:funds|money)|fresh funds|new to (?:the )?bank)\b",
     "linked": r"\b(?:linked|everyday|transaction account|spendme|go account)\b",
-    "purchases": r"\b(?:purchases?|transactions?|card payments?|direct debits?|bpay)\b",
+    "purchases": r"\b(?:purchases?|transactions?(?! accounts?\b)|card payments?|direct debits?|bpay)\b",
     "restricted": r"\b(?:exclud\w*|except|not eligible|do(?:es)? not count|must remain|lock(?:ed)?|notice)\b",
 }
 # Financial actions require a scoped fee name. CDR categories such as
@@ -133,17 +135,20 @@ def _bonus(row, detail, duplicate):
     scoped = type(index) is int and index > 0 and not duplicate
     entries = (detail.get("rateConditions") or {}).get("entries") or []
     related = [(n, e) for n, e in enumerate(entries)
-               if scoped and e.get("rateFamily") == "deposit" and e.get("rateIndex") == index]
+               if scoped and e.get("rateFamily") == "deposit" and type(e.get("rateIndex")) is int
+               and e["rateIndex"] == index]
     unresolved = not scoped or any(e.get("tierSourcePointer") for _, e in related)
     sources = [("term", _text(row.get("term")))]
     sources.extend((n, _text(e.get("text"))) for n, e in related if not e.get("tierSourcePointer"))
     texts = {s for _, s in sources if s}
     amounts, signals = disclosure_hints(texts)
+    clues = measurements(sources) if not unresolved else []
+    amounts = sorted(set(amounts) | {m["value"] for m in clues if m["kind"] == "spendMeCents"})
     state = ("unscoped" if unresolved else "conflict" if len(amounts) > 1 else
              "missing" if not texts else "review")
     return {"rateIndex": index if type(index) is int else None, "state": state,
             "sources": [ref for ref, s in sources if s], "depositCents": amounts,
-            "signals": signals}
+            "signals": signals, "measurements": clues if state == "review" else []}
 
 
 def decision_inventory(products, sections):
@@ -181,6 +186,8 @@ def attach_decision_facts(products, sections, day=None):
 
 def disclosure_counts(inventories):
     gaps, statuses = Counter(), Counter()
+    measurements_by_kind = Counter()
+    measured = unparsed = 0
     total = mentions = 0
     for facts in inventories:
         total += 1
@@ -188,5 +195,10 @@ def disclosure_counts(inventories):
         for bonus in facts["bonus"]:
             statuses[bonus["state"]] += 1
             mentions += bool(bonus["depositCents"])
+            kinds = {m["kind"] for m in bonus.get("measurements", [])}
+            measurements_by_kind.update(sorted(kinds))
+            measured += bool(kinds)
+            unparsed += bonus["state"] == "review" and not (kinds or bonus["depositCents"])
     return {"products": total, "missingFields": gaps, "bonusRows": sum(statuses.values()),
-            "bonusStatus": statuses, "depositMentions": mentions}
+            "bonusStatus": statuses, "depositMentions": mentions, "measuredBonusRows": measured,
+            "unparsedReviewRows": unparsed, "rowsByMeasurement": measurements_by_kind}

@@ -147,6 +147,8 @@ def main():
         raise SystemExit("Incomplete or inconsistent row mapping. Inspect the inventory.")
     if not report["summary"]["reviewCurrent"] or report["summary"]["guideConflicts"]:
         print("::warning::Expired or conflicting bank evidence. Review the affected products.")
+    if report["measurementDisagreements"] or report["unparsedScopes"]:
+        print("::warning::Conflicting or unparsed bonus evidence. Inspect measurementDisagreements and unparsedScopes.")
     if report["unresolvedProviders"] != [] or report["providerFailures"] or report["summary"]["missingFields"]:
         print("::warning::Unresolved disclosures or providers. Inventory is not full financial coverage.")
 
