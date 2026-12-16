@@ -1,5 +1,5 @@
 #!/bin/bash
-# Monthly Pi OS recovery set -> Google Drive (file-level, zstd -19 --long=27).
+# Monthly Pi OS recovery set -> Google Drive (file-level, zstd --long=27).
 # Rebuilds this Pi on new hardware together with the daily CDR archives that
 # are already on Drive. Same layout as the manual 2026-10-28 set.
 # Installed as /usr/local/sbin/pi-os-recovery-image; run by pi-os-recovery-image.timer.
@@ -55,20 +55,19 @@ check_window() {
   fi
 }
 check_activity() {
-  local unit
-  for unit in ar-local-daily.service ar-local-ingest-now.service ar-local-drive-backup.service ar-local-day-archive-drain.service; do
-    systemctl is-active -q "$unit" && fail "$unit is active"
-  done
-  if systemctl list-units --type=service --state=active,activating,deactivating,reloading --no-legend 'shared-pi-task-*.service' 'ar-local-day-archive-run-*.service' 2>/dev/null | grep -q .; then
-    fail "shared-pi-task or archive worker service is active"
-  fi
+  local active
+  active=$(systemctl list-units --type=service --state=active,activating,deactivating,reloading \
+    --no-legend --plain --no-pager ar-local-daily.service ar-local-ingest-now.service \
+    ar-local-drive-backup.service ar-local-day-archive-drain.service \
+    'shared-pi-task-*.service' 'ar-local-day-archive-run-*.service') || fail "cannot verify host activity"
+  [ -z "$active" ] || fail "ingest, shared Pi task or archive worker active"
   local lockfile=/srv/ar-local/data/state/daily-ingest.lock
   if [ -e "$lockfile" ] || [ -L "$lockfile" ]; then
     fail "production daily-ingest.lock is present"
   fi
 }
 now=$((10#$(date +%H) * 60 + 10#$(date +%M)))
-{ [ "$now" -ge 215 ] && [ "$now" -le 1110 ]; } || fail "outside 03:35-18:30 Hobart start window (6h reserve before 00:30)"
+{ [ "$now" -ge 215 ] && [ "$now" -le 1095 ]; } || fail "outside 03:35-18:15 Hobart start window (6h run and cleanup reserve)"
 check_activity
 
 set -a; . "$ENVFILE"; set +a
@@ -81,17 +80,27 @@ shared_owner=$(stat -c %u:%g:%a "$SHARED_RCLONE_CONFIG")
 install -m 600 "$SHARED_RCLONE_CONFIG" "$WORK/.rclone-private.conf"
 export RCLONE_CONFIG="$WORK/.rclone-private.conf"
 REMOTE="${AR_LOCAL_DAY_ARCHIVE_REMOTE%/*}/monthly-os-recovery/$STAMP-$(hostname)"
-if [ -n "$(rclone lsf "$REMOTE/_meta/COMPLETE.json" 2>/dev/null)" ]; then
-  if rclone copyto "$REMOTE/_meta/COMPLETE.json" "$WORK/.last-result.tmp" 2>/dev/null; then
-    chmod 644 "$WORK/.last-result.tmp" && mv -f "$WORK/.last-result.tmp" "$WORK/last-result.json"
+if existing=$(rclone lsf "$REMOTE/_meta" --files-only --include /COMPLETE.json); then
+  if [ -n "$existing" ]; then
+    [ "$existing" = COMPLETE.json ] || fail "ambiguous remote completion markers"
+    [ -f "$SET/.readback-ok" ] || fail "existing image requires separate verification"
+    rclone cat "$REMOTE/_meta/COMPLETE.json" | cmp -s "$SET/_meta/COMPLETE.json" - \
+      || fail "remote marker differs from local receipt or local receipt missing"
+    cp "$SET/_meta/COMPLETE.json" "$WORK/.last-result.tmp"
+    chmod 644 "$WORK/.last-result.tmp"
+    mv -f "$WORK/.last-result.tmp" "$WORK/last-result.json"
+    log "set $STAMP already recorded on Drive"
+    exit 0
   fi
-  log "set $STAMP already complete on Drive"
-  exit 0
+else
+  [ "$?" = 3 ] || fail "cannot inspect Drive set"
 fi
 
 avail=$(df --output=avail -B1 "$WORK" | tail -1)
 [ "$avail" -gt $((40 * 1024 * 1024 * 1024)) ] || fail "less than 40 GiB free for staging"
-rm -rf "$SET"; mkdir -p "$SET/os" "$SET/arlocal" "$SET/_meta"
+mkdir "$SET" || fail "existing staging directory requires inspection"
+mkdir "$SET/os" "$SET/arlocal" "$SET/_meta"
+STATE_WORK=$(mktemp -d "$WORK/state-$STAMP.XXXXXXXX")
 log "BEGIN set=$STAMP remote=$REMOTE"
 
 # ---- metadata needed to rebuild on a blank disk
@@ -112,21 +121,70 @@ for repo in /srv/ar-local/AR-local /srv/ar-local/australianrates; do
 done
 
 pack() {  # pack <name> <output> <tar args...>
-  check_window
-  check_activity
   local name=$1 out=$2; shift 2
-  local start=$SECONDS rc=0
-  log "BEGIN $name"
-  set +e
-  tar --create --file=- --xattrs --acls --numeric-owner --sort=name "$@" 2> "$M/$name.tar.stderr" \
-    | zstd -q -$LEVEL --long=27 -T$THREADS -o "$out"
-  local st=("${PIPESTATUS[@]}")
-  set -e
-  rc=${st[0]}; local zrc=${st[1]}
-  # tar exit 1 = a file changed while being read (expected on a live system).
-  { [ "$rc" -le 1 ] && [ "$zrc" = 0 ]; } || fail "$name tar_rc=$rc zstd_rc=$zrc"
-  zstd -t -q --long=27 "$out" || fail "$name archive failed its integrity test"
-  log "built $name bytes=$(stat -c %s "$out") tar_rc=$rc secs=$((SECONDS - start))"
+  local start=$SECONDS level=$LEVEL attempt=1 limit=1 err candidate
+  local -a st
+  # Minimise the time spent reading mutable state. Keep any rejected attempt
+  # private, outside the uploaded set, and never retry a compressor failure.
+  if [ "$name" = ar-state ]; then
+    level=1
+    limit=2
+  fi
+  while true; do
+    check_window
+    check_activity
+    err="$M/$name.tar.stderr"
+    candidate="$out"
+    if [ "$name" = ar-state ]; then
+      candidate="$STATE_WORK/attempt-$attempt.tar.zst"
+      err="$STATE_WORK/attempt-$attempt.stderr"
+    fi
+    log "BEGIN $name attempt=$attempt"
+    set +e
+    tar --create --file=- --xattrs --acls --numeric-owner --sort=name "$@" 2> "$err" \
+      | zstd -q -$level --long=27 -T$THREADS -o "$candidate"
+    st=("${PIPESTATUS[@]}")
+    set -e
+    [ "${st[1]}" = 0 ] || fail "$name zstd_rc=${st[1]}"
+    if [ "${st[0]}" = 1 ] && [ "$attempt" -lt "$limit" ]; then
+      log "RETRY $name changed during capture"
+      attempt=$((attempt + 1))
+      continue
+    fi
+    [ "${st[0]}" = 0 ] || fail "$name tar_rc=${st[0]}"
+    # GNU tar can also warn and return zero (for example a skipped socket).
+    # Only ephemeral sockets on the live OS filesystem are outside this set.
+    if [ -s "$err" ]; then
+      [ "$name" = os-rootfs ] || fail "$name tar warnings"
+      if grep -vE '^tar: .+: socket ignored$' "$err" > /dev/null; then
+        fail "$name unexpected tar warnings"
+      else
+        [ "$?" = 1 ] || fail "$name unreadable tar warning log"
+      fi
+    fi
+    zstd -t -q --long=27 "$candidate" || fail "$name archive failed its integrity test"
+    if [ "$name" = ar-state ]; then
+      check_window
+      check_activity
+      set +e
+      zstd -dcq --long=27 "$candidate" | tar --compare --file=- --xattrs --acls --numeric-owner \
+        -C /srv/ar-local/data > "$STATE_WORK/compare-$attempt.log" 2>&1
+      st=("${PIPESTATUS[@]}")
+      set -e
+      [ "${st[0]}" = 0 ] || fail "$name comparison decompression failed"
+      if [ "${st[1]}" = 1 ] && [ "$attempt" -lt "$limit" ]; then
+        log "RETRY $name changed before comparison"
+        attempt=$((attempt + 1))
+        continue
+      fi
+      [ "${st[1]}" = 0 ] && [ ! -s "$STATE_WORK/compare-$attempt.log" ] \
+        || fail "$name no clean comparison with live state"
+      mv "$candidate" "$out"
+      cp "$err" "$M/$name.tar.stderr"
+    fi
+    log "built $name bytes=$(stat -c %s "$out") tar_rc=0 secs=$((SECONDS - start))"
+    break
+  done
 }
 
 # ---- boot: raw partition image, file copy, and the first 4 MiB of the disk
@@ -147,16 +205,17 @@ restic_secret=$(sed -n 's/^RESTIC_PASSWORD_FILE=//p' /etc/ar-local/drive-backup.
 [ -n "$restic_secret" ] && excludes+=("--exclude=.$restic_secret")
 pack os-rootfs "$SET/os/rootfs-$(basename "$DISK")p2.tar.zst" --one-file-system "${excludes[@]}" -C / .
 
-# ---- AR-local: code, runtime state, last seven finalized days
+# ---- AR-local: code, runtime state, latest seven dated directories (no claim of finality)
 code=(AR-local australianrates)
 for dir in /srv/ar-local/quality-python-* /srv/ar-local/alert-component-*; do [ -d "$dir" ] && code+=("$(basename "$dir")"); done
 pack ar-code "$SET/arlocal/srv-ar-local-code.tar.zst" -C /srv/ar-local "${code[@]}"
 pack ar-state "$SET/arlocal/srv-ar-local-data-state.tar.zst" -C /srv/ar-local/data state
-mapfile -t runs < <(cd /srv/ar-local/data/runs && ls -d 20??-??-?? 2>/dev/null | sort | tail -7)
-if [ "${#runs[@]}" -gt 0 ]; then
-  printf '%s\n' "${runs[@]}" > "$M/runs-included.txt"
-  pack ar-runs-last7 "$SET/arlocal/srv-ar-local-data-runs-last7.tar.zst" -C /srv/ar-local/data/runs "${runs[@]}"
-fi
+find /srv/ar-local/data/runs -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
+  | grep -Ex '20[0-9]{2}-[0-9]{2}-[0-9]{2}' | sort | tail -7 > "$M/runs-included.txt" \
+  || fail "cannot enumerate run directories"
+mapfile -t runs < "$M/runs-included.txt"
+[ "${#runs[@]}" = 7 ] || fail "incomplete run directory inventory"
+pack ar-runs-last7 "$SET/arlocal/srv-ar-local-data-runs-last7.tar.zst" -C /srv/ar-local/data/runs "${runs[@]}"
 
 cat > "$M/RESTORE.md" <<'RESTORE'
 # Restore (Raspberry Pi 5, NVMe) - file-level rootfs + boot
@@ -180,22 +239,43 @@ RESTORE
 ( cd "$SET" && find os arlocal -type f -printf '%p\t%s\n' | sort > _meta/manifest.tsv )
 
 check_window
+check_activity
 log "uploading"
 rclone copy "$SET" "$REMOTE" --immutable --transfers 2 --drive-chunk-size 64M --log-file "$WORK/rclone-$STAMP.log" --log-level NOTICE \
   || fail "upload failed"
-rclone check "$SET" "$REMOTE" --one-way --log-file "$WORK/rclone-check-$STAMP.log" --log-level NOTICE \
+check_window
+check_activity
+rclone check "$SET" "$REMOTE" --download --log-file "$WORK/rclone-check-$STAMP.log" --log-level NOTICE \
   || fail "Drive copy does not match local set"
 
-total=$(du -sb "$SET" | cut -f1)
-cat > "$M/COMPLETE.json" <<JSON
-{"date":"$STAMP","host":"$(hostname)","remote":"$REMOTE","compressed_bytes":$total,
- "sha256sums_sha256":"$(sha256sum "$M/SHA256SUMS" | cut -d' ' -f1)","completed_at":"$(date -Is)",
- "verified":"rclone check one-way size+hash","credentials_on_drive":false}
-JSON
-rclone copyto "$M/COMPLETE.json" "$REMOTE/_meta/COMPLETE.json" || fail "completion marker upload failed"
+check_window
+check_activity
+/usr/bin/python3 -I -S - "$SET" "$STAMP" "$(hostname)" "$REMOTE" "$(date -Is)" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import sys
 
-# Keep only the small metadata locally; the archives now live on Drive.
-rm -rf "$SET/os" "$SET/arlocal"
-find "$WORK" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??' ! -name "$STAMP" -mtime +200 -exec rm -rf {} +
-cp "$M/COMPLETE.json" "$WORK/last-result.json"; chmod 644 "$WORK/last-result.json"
-log "DONE bytes=$total remote=$REMOTE"
+_, root, stamp, host, remote, completed = sys.argv
+folder = Path(root)
+sums = (folder / "_meta/SHA256SUMS").read_bytes()
+if len(sums.splitlines()) != 8:
+    raise SystemExit("unexpected archive inventory")
+receipt = {
+    "scope": "monthly-os-recovery-v2", "date": stamp, "host": host, "remote": remote,
+    "compressed_bytes": sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()),
+    "sha256sums_sha256": hashlib.sha256(sums).hexdigest(), "completed_at": completed,
+    "state_compared": True, "tar_exit_zero": True,
+    "verified": "rclone check --download", "credentials_on_drive": False,
+}
+with (folder / "_meta/COMPLETE.json").open("x", encoding="utf-8") as target:
+    json.dump(receipt, target, sort_keys=True)
+PYTHON
+rclone copyto "$M/COMPLETE.json" "$REMOTE/_meta/COMPLETE.json" --immutable || fail "completion marker upload failed"
+rclone cat "$REMOTE/_meta/COMPLETE.json" | cmp - "$M/COMPLETE.json" || fail "completion marker readback failed"
+touch "$SET/.readback-ok"
+
+# Retain private staging and failed captures pending operator inventory and approval.
+install -m 644 "$M/COMPLETE.json" "$WORK/.last-result.tmp"
+mv -f "$WORK/.last-result.tmp" "$WORK/last-result.json"
+log "DONE remote=$REMOTE"

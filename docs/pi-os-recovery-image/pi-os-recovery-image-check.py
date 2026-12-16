@@ -1,43 +1,75 @@
 #!/usr/bin/python3
-"""Raise or clear one GitHub issue for the monthly Pi OS recovery image.
-
-Healthy only when the last run completed, was verified against Drive, and is
-no older than MAX_AGE_DAYS. Runs as the alert user; reads a status file only.
-"""
-import json, os, sys
-from datetime import datetime, timezone
+"""Report monthly Pi recovery transfer health separately from restore approval."""
+import json
+import re
+import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 MAX_AGE_DAYS = 35
 STATUS = Path("/var/lib/pi-os-recovery-image/last-result.json")
 TITLE = "Pi monthly OS recovery image needs attention"
 
-for code in ("/srv/ar-local/AR-local", "/srv/ar-local/alert-component-cbb75df1-20261102/code"):
-    if Path(code, "pi_github_alerts.py").is_file():
-        sys.path.insert(0, code)
-        break
-from pi_github_alerts import configured_store, deliver
 
-
-def verdict():
+def verdict(status=STATUS, *, now=None):
     try:
-        row = json.loads(STATUS.read_text(encoding="utf-8"))
+        row = json.loads(status.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return "OS_IMAGE_NEVER_RAN"
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return "OS_IMAGE_STATUS_UNREADABLE"
-    if row.get("result") == "FAILED" or not row.get("completed_at"):
+    if not isinstance(row, dict):
+        return "OS_IMAGE_STATUS_UNREADABLE"
+    if row.get("result") == "FAILED":
         return "OS_IMAGE_RUN_FAILED"
-    if row.get("credentials_on_drive") is not False or not row.get("sha256sums_sha256"):
+    if "result" in row or row.get("credentials_on_drive") is not False:
+        return "OS_IMAGE_STATUS_UNREADABLE"
+    if row.get("scope") != "monthly-os-recovery-v2":
+        return "OS_IMAGE_UNCONFIRMED_CAPTURE"
+    if (row.get("tar_exit_zero") is not True or row.get("state_compared") is not True
+            or row.get("verified") != "rclone check --download"):
+        return "OS_IMAGE_UNCONFIRMED_CAPTURE"
+    if not isinstance(row.get("sha256sums_sha256"), str) or not re.fullmatch(
+        "[0-9a-f]{64}", row["sha256sums_sha256"]
+    ):
+        return "OS_IMAGE_STATUS_UNREADABLE"
+    if type(row.get("compressed_bytes")) is not int or row["compressed_bytes"] <= 0:
         return "OS_IMAGE_STATUS_UNREADABLE"
     try:
-        age = datetime.now(timezone.utc) - datetime.fromisoformat(row["completed_at"])
-    except (TypeError, ValueError):
+        completed = datetime.fromisoformat(row.get("completed_at"))
+        if completed.tzinfo is None:
+            return "OS_IMAGE_STATUS_UNREADABLE"
+        local = completed.astimezone(ZoneInfo("Australia/Hobart"))
+        dates = {local.date().isoformat()}
+        if local.hour == 0 and local.minute < 15:
+            dates.add((local.date() - timedelta(days=1)).isoformat())
+        age = (now or datetime.now(timezone.utc)) - completed
+    except (TypeError, ValueError, OverflowError):
         return "OS_IMAGE_STATUS_UNREADABLE"
-    return "OS_IMAGE_STALE" if age.days > MAX_AGE_DAYS else None
+    host = row.get("host")
+    remote = row.get("remote")
+    date = row.get("date")
+    if (not isinstance(date, str) or date not in dates or age < timedelta(0) or not isinstance(host, str) or not host
+            or not isinstance(remote, str) or not remote.endswith(f"/monthly-os-recovery/{date}-{host}")):
+        return "OS_IMAGE_STATUS_UNREADABLE"
+    return "OS_IMAGE_STALE" if age > timedelta(days=MAX_AGE_DAYS) else None
 
 
-problem = verdict()
-store = configured_store()
-store.observe("os-recovery-image", TITLE, problem or "OS_IMAGE_RUN_FAILED", healthy=problem is None)
-print(json.dumps({"problem": problem, "delivery": deliver(store)}, default=str))
+def main():
+    for code in ("/srv/ar-local/AR-local", "/srv/ar-local/alert-component-cbb75df1-20261102/code"):
+        if Path(code, "pi_github_alerts.py").is_file():
+            sys.path.insert(0, code)
+            break
+    from pi_github_alerts import configured_store, deliver
+
+    problem = verdict()
+    store = configured_store()
+    store.observe("os-recovery-image", TITLE, problem or "OS_IMAGE_RUN_FAILED", healthy=problem is None)
+    delivery = deliver(store)
+    print(json.dumps({"problem": problem, "delivery": delivery}, default=str))
+    return 0 if delivery.get("result") == "DELIVERED" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
