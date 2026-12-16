@@ -1,7 +1,6 @@
 """Build and package mobile-app payload artifacts from CDR exports."""
 from __future__ import annotations
 
-from functools import partial
 import gzip
 import json
 import math
@@ -230,7 +229,7 @@ def build_payload(
     data['executable_v4_root'] = executable_v4_root
     data['public_rates_root'] = public_rates_root
     data['public_rates_receipt'] = public_rates_receipt
-    return _package_payload(data, out_dir, repo=repo, tag=tag, consume=True)
+    return _package_payload(data, out_dir, repo=repo, tag=tag)
 
 
 def _attach_terms(data, terms_root):
@@ -534,12 +533,11 @@ def _package_payload(
     *,
     repo: str = DEFAULT_REPO,
     tag: str = DEFAULT_TAG,
-    consume: bool = False,
 ) -> Dict[str, Any]:
-    """Keep shared inputs reusable unless the caller owns a single-use build."""
+    """Gzip + write the manifest for one tag's release from precomputed payload data."""
     if payload_crypto.resolve_key_from_env() is not None:
         raise ValueError("Prepared app delivery requires unencrypted domain assets; disable legacy inner ARE1 packaging")
-    finish = _stage_payload(
+    return _package(
         data["core"],
         data["details"],
         data["run_date"],
@@ -563,21 +561,9 @@ def _package_payload(
         # The release uploader applies ARE2; Cloudflare authenticates and opens
         # that transport before the app receives these exact gzip domain bytes.
     )
-    if consume:
-        # Only in-memory references owned by this build. All synchronous
-        # consumers of decoded core, details and search have returned.
-        # No amount of del inside _stage_payload releases the caller's dict
-        # or CPython's expanded argument tuple while its frame is active.
-        data.clear()
-    return finish()
 
 
-def _package(*args, **kwargs) -> Dict[str, Any]:
-    """Package borrowed components without mutating the caller's mapping."""
-    return _stage_payload(*args, **kwargs)()
-
-
-def _stage_payload(
+def _package(
     core: Dict[str, Any],
     details: Dict[str, Any],
     run_date: str,
@@ -601,8 +587,8 @@ def _stage_payload(
     executable_v4_root: Optional[Path] = None,
     public_rates_root: Optional[Path] = None,
     public_rates_receipt: Optional[Path] = None,
-) -> Callable[[], Dict[str, Any]]:
-    """Finish all decoded-input work before starting the Node compilers."""
+) -> Dict[str, Any]:
+    """Gzip core/details (+ optional search/history), write manifest into out_dir."""
     if direct_delivery and enc_key:
         raise ValueError("Direct GitHub delivery cannot contain inner encrypted assets")
     release_base = f"https://github.com/{repo}/releases/download/{tag}"
@@ -720,13 +706,6 @@ def _stage_payload(
         if namespace is not None:manifest['executable_v4']=namespace
     if enc_key:
         manifest["enc"] = {"alg": payload_crypto.ALG, "key_id": payload_crypto.key_id(enc_key)}
-    # A partial captures only the named arguments. A closure over the decoded
-    # payload here can keep hundreds of megabytes live through compilation.
-    return partial(_compile_and_finish, manifest, catalogue, out_dir, release_base, enc_key,
-                   core_wire, details_wire, details.get("detail_schema_version") == 2 and not enc_key)
-
-
-def _compile_and_finish(manifest, catalogue, out_dir, release_base, enc_key, core_wire, details_wire, include_browse):
     if catalogue is not None:
         from app_payload_bank_history_ready_asset import add_ready_asset
         from app_payload_bank_history_packed_asset import add_packed_asset
@@ -734,7 +713,7 @@ def _compile_and_finish(manifest, catalogue, out_dir, release_base, enc_key, cor
         add_packed_asset(manifest, catalogue, out_dir, release_base, enc_key, _asset)
     return finish_manifest(
         manifest, out_dir, core_wire, details_wire,
-        include_browse=include_browse,
+        include_browse=details.get("detail_schema_version") == 2 and not enc_key,
     )
 
 
@@ -897,7 +876,7 @@ def build_and_publish_dual(
         # selected-head promotion and both compatibility aliases.
         full_dir = state_dir / "v1-latest"
         if resumed is None:
-            _package_payload(data, full_dir, repo=repo, tag=DEFAULT_TAG, consume=True)
+            _package_payload(data, full_dir, repo=repo, tag=DEFAULT_TAG)
             if optional_evidence is not None:
                 full_dir, _ = optional_evidence.freeze(full_dir)
         else:
