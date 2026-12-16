@@ -45,3 +45,23 @@ modified ciphertext, unknown paths and unsafe redirects must fail without data.
 Only then release the compatible app. Do not replace signed native/runtime evidence
 with these service checks. Roll back a service version using hosting version history;
 retain the preceding version and encrypted GitHub assets throughout.
+
+## Compatibility URLs during revision migration
+
+A direct GitHub 404 or 410 on a rolling or same-day v1 data file can use the
+selected immutable revision. The service authenticates the current index,
+pins the manifest by its full digest, checks the generation, date, file role,
+URL, compressed size and full file digest, then rechecks the selection. Only
+fixed repository paths are fetched. A changed head stops the response.
+
+The fallback covers core, details, search, the three history files, calendar,
+catalogue and ready history. Both reads of the index bypass edge cache.
+Recovered bytes are returned with no-store. The same request deadline,
+concurrency slot and upstream redirect rules cover the entire operation.
+Authentication failures, encrypted legacy domains, v2, documents, candidate
+routes and arbitrary release names cannot trigger fallback.
+
+Before changing publication, verify installed clients and a real missing
+alias against the reviewed service version. Preserve direct GitHub consumers,
+old revisions, existing files, dated aliases and rollback. Service deployment
+alone grants no permission to retire assets or stop writing compatibility copies.
