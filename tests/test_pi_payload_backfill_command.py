@@ -188,3 +188,29 @@ def test_checkout_must_be_clean_and_exact(monkeypatch):
                 cmd.clean(SOURCE)
         else:
             cmd.clean(SOURCE)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux login pipe and process replacement")
+def test_delegation_keeps_pid_and_replaces_remote_input():
+    # Run the real pipe and process replacement in a fresh child, with a
+    # harmless byte reader in place of sudo. No account, network or signals.
+    probe = """
+import os, runpy, sys
+from datetime import date
+module = runpy.run_path(sys.argv[1])
+execve = os.execve
+def surrogate(path, args, env):
+    assert path == "/usr/bin/sudo"
+    assert args == [path, "-n", "-u", "pi", "--", str(module["LOGIN"]), "--submit"]
+    assert env == module["ENV"] and "SSH_ORIGINAL_COMMAND" not in env
+    read = "import os,sys;print(os.getpid(),sys.stdin.buffer.read().decode('ascii'))"
+    print(os.getpid(), flush=True)
+    execve(sys.executable, [sys.executable, "-I", "-c", read], env)
+os.execve = surrogate
+module["submit"](module["parse"](sys.argv[2], date(2026, 12, 17)))
+"""
+    process = subprocess.run([sys.executable, "-I", "-c", probe, str(cmd.__file__), READ],
+                             input="untrusted stream", capture_output=True, text=True,
+                             check=True, timeout=15)
+    pid, result = process.stdout.splitlines()
+    assert result == pid + " " + READ

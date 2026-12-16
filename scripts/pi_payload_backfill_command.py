@@ -194,6 +194,25 @@ def restricted_user(user):
     require(not any(os.isatty(fd) for fd in (0, 1, 2)))
 
 
+def submit(request):
+    """Keep the SSH session PID through sudo and relay cancellation to the queue."""
+    # The only delegated argv is fixed. Replace network input with one
+    # bounded message and EOF. Do not leave a waiting login process between
+    # an SSH cancellation and the shared queue's signal handlers.
+    data = request.wire().encode("ascii")
+    reader, writer = os.pipe()
+    try:
+        require(reader > 2 and writer > 2)
+        require(len(data) <= min(MAX_BYTES, os.fpathconf(writer, "PC_PIPE_BUF")))
+        require(os.write(writer, data) == len(data))
+        os.dup2(reader, 0, inheritable=True)
+    finally:
+        os.close(writer)
+        os.close(reader)
+    args = ["/usr/bin/sudo", "-n", "-u", "pi", "--", str(LOGIN), "--submit"]
+    os.execve(args[0], args, ENV)
+
+
 def main(argv):
     import pwd
     import time
@@ -211,8 +230,7 @@ def main(argv):
         admitted(request)
         # This is the entire delegation. No request bytes reach an argv slot
         # of sudo and the receiver repeats every check before queue submission.
-        return subprocess.run(["/usr/bin/sudo", "-n", "-u", "pi", "--", str(LOGIN), "--submit"],
-                              input=request.wire().encode("ascii"), env=ENV).returncode
+        return submit(request)
 
     require(user.pw_name == "pi")
     if argv == ["--submit"]:
