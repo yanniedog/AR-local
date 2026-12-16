@@ -7,7 +7,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 
 from app_payload_bank_history_asset import canonical, digest, _encode_document, _decode_document
 from app_payload_bank_history_packed_asset import url_free_descriptor
@@ -46,13 +45,7 @@ def _invoke(document, *, validate=False):
     compiler, identity = compiler_identity()
     arguments = [node_runtime(), "--optimize-for-size", str(compiler)] + (["--validate"] if validate else [])
     try:
-        # The original and projected inputs can each exceed 60 MiB. Finish
-        # encoding before spawning the compiler. A private seekable stdin
-        # releases the input buffer before V8 expands the same catalogue.
-        with tempfile.TemporaryFile() as source:
-            source.write(canonical(document))
-            source.seek(0)
-            result = subprocess.run(arguments, stdin=source, capture_output=True, timeout=120, check=False)
+        result = subprocess.run(arguments, input=canonical(document), capture_output=True, timeout=120, check=False)
     except subprocess.TimeoutExpired as error:
         raise ValueError("Ready history compiler exceeded its deadline; publication deferred") from error
     if result.returncode:

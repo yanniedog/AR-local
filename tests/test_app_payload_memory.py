@@ -83,3 +83,35 @@ def test_original_graph_for_every_product_reader(tmp_path, banks, monkeypatch, k
     result = builder.build_payload(exports, tmp_path / "out", **{key: tmp_path})
     assert observed == [result["products"]]
     assert result["products"]
+
+
+def test_ready_history_compiles_and_validates_without_temporary_storage(monkeypatch):
+    import tempfile
+    import app_payload_bank_history_ready_asset as ready
+    from tests.test_app_payload_bank_catalogue import FIXTURE, packed
+
+    def full(*args, **kwargs):
+        raise OSError("No space for compiler input")
+
+    catalogue = packed(json.loads(FIXTURE.read_bytes())["observations"])
+    monkeypatch.setattr(tempfile, "TemporaryFile", full)
+    result = ready.compile_ready(catalogue)
+    assert ready._invoke(result, validate=True) == ready.compiler_identity()[1]
+
+
+@pytest.mark.parametrize("validate", [False, True])
+def test_ready_history_input_uses_compiler_deadline(monkeypatch, banks, validate):
+    import subprocess
+    import app_payload_bank_history_ready_asset as ready
+
+    node = ready.node_runtime()
+
+    def expired(command, *, input, capture_output, timeout, check):
+        assert command[:2] == [node, "--optimize-for-size"]
+        assert ("--validate" in command) == validate
+        assert input == ready.canonical(banks) and timeout == 120
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(ready.subprocess, "run", expired)
+    with pytest.raises(ValueError, match="exceeded its deadline; publication deferred"):
+        ready._invoke(banks, validate=validate)
