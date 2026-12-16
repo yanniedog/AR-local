@@ -18,7 +18,12 @@ _ADDITIVE = re.compile(
 def is_lending_loading(rate: Mapping[str, Any]) -> bool:
     if rate.get("repaymentType") != "INTEREST_ONLY":
         return False
-    disclosure = " ".join(str(rate.get("additionalInfo") or "").split())
+    info = rate.get("additionalInfo")
+    if not isinstance(info, str):
+        return False
+    # Only the introductory clause is admissible evidence. Bound both the
+    # token count and text allocation, even when a holder appends a long FAQ.
+    disclosure = " ".join(info[:4096].split())
     match = _ADDITIVE.match(disclosure)
     if not match:
         return False

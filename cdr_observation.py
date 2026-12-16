@@ -15,6 +15,7 @@ from jsonschema.exceptions import ValidationError
 
 from ar_local_ingest_schedule import DAILY_INGEST_TZ
 from cdr_atomic import atomic_write_bytes
+from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
 from cdr_contracts import canonical_json_bytes, parse_rate_string, product_uid, rate_uid
 from cdr_observation_db import validate_observation_inputs, verify_observation_database
 from cdr_product_accounting import validate_product_accounting
@@ -176,6 +177,13 @@ def _rate_projections(
         index = raw.get("rate_index")
         if isinstance(index, bool) or not isinstance(index, int) or index < 1:
             raise ObservationError("rate_index must be a positive integer")
+        if raw.get("rate") == "" and raw.get("public_rate_disposition") in (
+            "adjustment", WITHDRAWAL_PENALTY_DISPOSITION,
+        ):
+            # Adjustment evidence stays in the captured source. Preserve the
+            # original rate indices and fail on any other missing price.
+            _evidence_id(raw, frozenset({evidence_by_uid[uid]}), "rate")
+            continue
         rate = parse_rate_string(raw.get("rate"))
         comparison_raw = raw.get("comparison_rate")
         comparison = None if comparison_raw in (None, "") else parse_rate_string(comparison_raw)

@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS public_rate_compile_inputs (
     context_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS public_rate_compile_inputs_ingest ON public_rate_compile_inputs(ingest_id,observation_id);
+CREATE TABLE IF NOT EXISTS public_rate_compile_rules (
+    ingest_id TEXT PRIMARY KEY REFERENCES ingest_capture_attempts(ingest_id),
+    version TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS public_rate_compile_jobs (
     ingest_id TEXT PRIMARY KEY REFERENCES ingest_capture_attempts(ingest_id),
     register_id TEXT NOT NULL REFERENCES public_rate_registers(register_id),
