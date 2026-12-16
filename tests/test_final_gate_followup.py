@@ -95,9 +95,9 @@ def test_imported_observer_helpers_require_deployment(name):
 @pytest.mark.parametrize("clock,completed,code", [("0015","2026-11-13",0), ("0015","2026-11-14",1),
     ("0330","2026-11-14",0), ("2200","2026-11-14",0), ("2359","2026-11-13",1)])
 def test_hosted_canary_compares_latest_due_date(clock, completed, code):
-    source = (Path(__file__).parents[1] / ".github/workflows/pi-quality-canary.yml").read_text()
-    start = source.index('          D_NOW=')
-    end = source.index('          # Parents must', start)
+    source = (Path(__file__).parents[1] / "deploy/pi/quality-canary-worker.sh").read_text()
+    start = source.index('D_NOW=')
+    end = source.index('# Parents must', start)
     snippet = source[start:end]
     fake_date = ('date() { if [ "$*" = "+%F %H%M" ]; then printf "2026-11-14 ' + clock
                  + '\\n"; else command date "$@"; fi; }\n')

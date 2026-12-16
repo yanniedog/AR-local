@@ -1,22 +1,6 @@
-# Run the D-027 guarded quality canary for one exact AR-local main commit on
-# the Pi, over the same hosted-runner Tailscale/SSH route as pi-deploy-canary.
-#
-# Manual dispatch only. The canary is private replay acceptance; it never
-# seals, activates, deploys or publishes. Sealing and pi-deploy-canary remain
-# separate controlled steps. `preflight` and `discover` modes are read-only.
-#
-# Operator decision: no environment approval click. Like pi-deploy-watchdog,
-# the job uses a main-only environment with its own Pi key. Remaining guards:
-# manual dispatch only, main-branch definition only, exact current-main
-# target, typed RUN_GUARDED_CANARY plus a reviewed dispositions hash for
-# canary mode, and the helper's own fail-closed gates.
-#
-# The candidate checkout is per commit, /srv/ar-local/quality-candidate-<sha12>
-# (the layout earlier D-027 canaries used). After queue admission it is cloned
-# from the canonical origin if absent, or reused only when clean, and detached
-# at the exact requested commit. Production, data and timers are
-# untouched by this workflow; the helper enforces its own window, idle-ingest,
-# disk and resource gates and fails closed.
+# Hosted D-027 private replay only. The installed quality account never
+# installs software, activates production, starts a backup or publishes.
+# See docs/PI_QUALITY_ADMISSION.md for the independent server approvals.
 name: pi-quality-canary
 
 on:
@@ -27,7 +11,7 @@ on:
         required: true
         type: string
       mode:
-        description: "preflight / discover / inspect (read-only), prepare-python, seal-cache, canary, install-gate, or operator-deploy"
+        description: "Read-only preflight, discovery or inspection, cache sealing or guarded canary"
         required: true
         default: "preflight"
         type: choice
@@ -35,18 +19,15 @@ on:
           - "preflight"
           - "discover"
           - "inspect"
-          - "prepare-python"
           - "seal-cache"
           - "canary"
-          - "install-gate"
-          - "operator-deploy"
       confirm:
-        description: "canary: RUN_GUARDED_CANARY; prepare-python: PREPARE_PYTHON; seal-cache: SEAL_AUDIT_CACHE; install-gate: INSTALL_GATE_BYTES; operator-deploy: DEPLOY_CANARY_PASSED_COMMIT"
+        description: "RUN_GUARDED_CANARY or SEAL_AUDIT_CACHE for the matching mode"
         required: false
         default: ""
         type: string
       operation_id:
-        description: "inspect / seal-cache mode: operation id, e.g. gh-41920760761-1"
+        description: "Reviewed operation ID gh-<number>-<attempt> for inspect, seal-cache or a new canary"
         required: false
         default: ""
         type: string
@@ -55,7 +36,7 @@ on:
         required: true
         type: string
       dispositions:
-        description: "Dispositions JSON: candidate-relative (default, committed evidence) or absolute Pi path; canary mode accepts only the default"
+        description: "Only the pinned committed evidence path is accepted"
         required: true
         default: "docs/evidence/cdr-quality-20260912/historical-dispositions.json"
         type: string
@@ -89,14 +70,6 @@ on:
         options:
           - "legacy"
           - "allocation-v1"
-      backup_gate_mode:
-        description: "operator-deploy mode: backup gate (local-disk or owner-approved drive-evidence)"
-        required: false
-        default: "local-disk"
-        type: choice
-        options:
-          - "local-disk"
-          - "drive-evidence"
 
 permissions:
   contents: read
@@ -132,39 +105,37 @@ jobs:
           OPID: ${{ inputs.operation_id }}
           VCACHE: ${{ inputs.verified_cache }}
           VCACHE_SHA: ${{ inputs.verified_cache_sha256 }}
+          MINUTES: ${{ inputs.canary_minutes }}
+          PROFILE: ${{ inputs.pressure_profile }}
         run: |
           set -euo pipefail
-          [[ "$TARGET_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          if [ "$MODE" = "operator-deploy" ]; then
-            test "$CONFIRM" = "DEPLOY_CANARY_PASSED_COMMIT" || { echo "::error::operator-deploy needs confirm=DEPLOY_CANARY_PASSED_COMMIT"; exit 1; }
-          fi
-          if [ "$MODE" = "install-gate" ]; then
-            test "$CONFIRM" = "INSTALL_GATE_BYTES" || { echo "::error::install-gate needs confirm=INSTALL_GATE_BYTES"; exit 1; }
-          fi
-          if [ "$MODE" = "seal-cache" ]; then
-            test "$CONFIRM" = "SEAL_AUDIT_CACHE" || { echo "::error::seal-cache needs confirm=SEAL_AUDIT_CACHE"; exit 1; }
-            [[ "$OPID" =~ ^gh-[0-9]+-[0-9]+$ ]] || { echo "::error::seal-cache needs operation_id gh-<run>-<attempt>"; exit 1; }
-          fi
-          if [ -n "$VCACHE$VCACHE_SHA" ]; then
-            [[ "$VCACHE" =~ ^/srv/ar-local/quality-audit-cache-gh-[0-9]+-[0-9]+/manifest\.json$ ]] || { echo "::error::verified_cache must be a seal-cache manifest path"; exit 1; }
-            [[ "$VCACHE_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::verified_cache_sha256 must be 64 hex"; exit 1; }
-          fi
-          [[ "$PY" =~ ^/[A-Za-z0-9._/+-]+$ ]]
-          # Absolute Pi path, or a path inside the candidate checkout (reviewed,
-          # committed evidence such as the default).
-          [[ "$DISP" =~ ^/?[A-Za-z0-9._/+-]+$ && "$DISP" != *..* ]]
-          if [ "$MODE" = "prepare-python" ]; then
-            test "$CONFIRM" = "PREPARE_PYTHON" || { echo "::error::prepare-python needs confirm=PREPARE_PYTHON"; exit 1; }
-          fi
-          if [ "$MODE" = "canary" ]; then
-            test "$CONFIRM" = "RUN_GUARDED_CANARY"
-            test "$DISP" = "$REVIEWED_DISPOSITIONS_PATH" || { echo "::error::canary accepts only the committed reviewed dispositions"; exit 1; }
-            if [ -n "$DISP_SHA" ] && [ "$DISP_SHA" != "$REVIEWED_DISPOSITIONS_SHA256" ]; then
-              echo "::error::dispositions_sha256 differs from the reviewed digest"; exit 1
+          [[ "$TARGET_COMMIT" =~ ^[0-9a-f]{40}$ && "$TARGET_COMMIT" == "$GITHUB_SHA" ]]
+          [[ "$PY" =~ ^/srv/ar-local/quality-python-([0-9a-f]{12}-[0-9]{8})/bin/python3$ ]]
+          runtime="${BASH_REMATCH[1]}"
+          test "$DISP" = "$REVIEWED_DISPOSITIONS_PATH"
+          test "${DISP_SHA:-$REVIEWED_DISPOSITIONS_SHA256}" = "$REVIEWED_DISPOSITIONS_SHA256"
+          case "$MODE" in
+            preflight|discover) test -z "$OPID"; OPID=- ;;
+            inspect|seal-cache|canary) [[ "$OPID" =~ ^gh-[1-9][0-9]{0,19}-[1-9][0-9]{0,3}$ ]] ;;
+            *) exit 1 ;;
+          esac
+          cache=-
+          if [ "$MODE" = canary ]; then
+            test "$CONFIRM" = RUN_GUARDED_CANARY
+            [[ "$MINUTES" =~ ^(90|150)$ && "$PROFILE" =~ ^(legacy|allocation-v1)$ ]]
+            if [ -n "$VCACHE$VCACHE_SHA" ]; then
+              [[ "$VCACHE" =~ ^/srv/ar-local/quality-audit-cache-(gh-[1-9][0-9]{0,19}-[1-9][0-9]{0,3})/manifest\.json$ ]]
+              cache="${BASH_REMATCH[1]}"
+              [[ "$cache" != "$OPID" && "$VCACHE_SHA" =~ ^[0-9a-f]{64}$ ]]
             fi
+          else
+            test -z "$VCACHE$VCACHE_SHA"
+            if [ "$MODE" = seal-cache ]; then test "$CONFIRM" = SEAL_AUDIT_CACHE; fi
+            MINUTES=-; PROFILE=-
           fi
           MAIN="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          test "$MAIN" = "$TARGET_COMMIT" || { echo "::error::target $TARGET_COMMIT is not current main $MAIN"; exit 1; }
+          test "$MAIN" = "$TARGET_COMMIT"
+          echo "QUALITY_ARGS=$runtime $OPID $PROFILE $MINUTES $cache ${VCACHE_SHA:--}" >> "$GITHUB_ENV"
 
       - name: Require Pi and Tailscale credentials
         env:
@@ -194,7 +165,10 @@ jobs:
           ref: ${{ github.sha }}
           path: pi-ssh-policy
           persist-credentials: false
-          sparse-checkout: scripts/configure_pi_workflow_ssh.sh
+          sparse-checkout: |
+            scripts/configure_pi_workflow_ssh.sh
+            scripts/pi_quality_command.py
+            deploy/pi/quality-canary-worker.sh
           sparse-checkout-cone-mode: false
 
       - name: Configure SSH for Pi
@@ -206,704 +180,28 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash pi-ssh-policy/scripts/configure_pi_workflow_ssh.sh ar-local-quality
 
-      - name: Read-only Pi preflight
+      - name: Run approved quality command under server-side admission
+        id: submit
         env:
-          TARGET_COMMIT: ${{ inputs.target_commit }}
-          PY: ${{ inputs.python }}
-          DISP: ${{ inputs.dispositions }}
+          MODE: ${{ inputs.mode }}
         run: |
-          set -uo pipefail
-          ssh ar-local-pi5 bash -s -- "$PY" "$DISP" "$TARGET_COMMIT" <<'REMOTE'
-          set -u
-          PY="$1"; DISP="$2"; COMMIT="$3"; C="/srv/ar-local/quality-candidate-${COMMIT:0:12}"
-          echo "candidate path: $C$( [ -e "$C" ] || [ -L "$C" ] || echo ' (absent; canary will clone it)')"
-          # Never run Git through a symlink or aliased parent, even read-only.
-          CANON=1
-          for P in /srv /srv/ar-local "$C"; do
-            if [ -L "$P" ] || { [ -e "$P" ] && [ "$(readlink -f "$P")" != "$P" ]; }; then CANON=0; fi
-          done
-          [ "$CANON" = 1 ] || { echo "candidate path or parent is not canonical; candidate metadata withheld"; C=/nonexistent-candidate; }
-          echo "hobart: $(TZ=Australia/Hobart date -Is)"
-          echo "production HEAD: $(git -C /srv/ar-local/AR-local rev-parse HEAD 2>&1)"
-          echo "production dirty: $(git -C /srv/ar-local/AR-local status --porcelain | wc -l)"
-          echo "candidate HEAD: $(git -C "$C" rev-parse HEAD 2>&1)"
-          echo "candidate dirty: $(git -C "$C" status --porcelain 2>&1 | wc -l)"
-          ORIGIN="$(git -C "$C" remote get-url origin 2>&1 || true)"
-          case "$ORIGIN" in
-            https://github.com/yanniedog/AR-local.git|https://github.com/yanniedog/AR-local|git@github.com:yanniedog/AR-local.git)
-              echo "candidate origin: $ORIGIN" ;;
-            *) echo "candidate origin: NOT CANONICAL (value withheld)" ;;
-          esac
-          systemctl show ar-local-daily.service -p ActiveState -p Result -p ExecMainExitTimestamp 2>&1 | sed 's/^/daily last run: /'
-          test -x "$PY" && echo "python: $("$PY" --version 2>&1); pytest: $("$PY" -m pytest --version 2>&1 | head -1)" || echo "python: MISSING $PY"
-          case "$DISP" in
-            /*) DREF="$DISP" ;;
-            *) DREF="/srv/ar-local/AR-local/$DISP"; echo "dispositions is candidate-relative; production-checkout copy shown, canary rehashes the candidate copy" ;;
-          esac
-          test -f "$DREF" && echo "dispositions sha256: $(sha256sum "$DREF" | cut -d' ' -f1)" || echo "dispositions: MISSING $DREF"
-          test -x /usr/local/bin/pi-shared-task && echo "pi-shared-task: present" || echo "pi-shared-task: MISSING"
-          systemctl is-active ar-local-daily.service 2>&1 | sed 's/^/daily service: /'
-          systemctl is-enabled ar-local-daily.timer 2>&1 | sed 's/^/daily timer enabled: /'
-          systemctl list-timers ar-local-daily.timer --no-pager 2>&1 | sed -n 2p | sed 's/^/daily timer next: /'
-          sudo -n -l /usr/bin/systemd-run >/dev/null 2>&1 && echo "sudo systemd-run: allowed" || echo "sudo systemd-run: NOT allowed non-interactively"
-          sudo -n -l /usr/bin/systemctl >/dev/null 2>&1 && echo "sudo systemctl: allowed" || echo "sudo systemctl: NOT allowed non-interactively"
-          df -h /srv/ar-local | tail -1
-          grep -E 'MemAvailable' /proc/meminfo
-          ls -1d /srv/ar-local/quality-operation-* 2>/dev/null | tail -5 || true
-          REMOTE
+          set -euo pipefail
+          cd pi-ssh-policy
+          bundle="$(sha256sum scripts/pi_quality_command.py deploy/pi/quality-canary-worker.sh | cut -d' ' -f1 | sha256sum | cut -d' ' -f1)"
+          args="$GITHUB_SHA $bundle $QUALITY_ARGS"
+          if [ "$MODE" = canary ]; then
+            umask 077
+            openssl rand -hex 32 | tr -d '\n' > "$RUNNER_TEMP/quality-owner"
+            echo "cleanup=$args" >> "$GITHUB_OUTPUT"
+            ssh -T ar-local-pi5 "quality-v1 canary $args" < "$RUNNER_TEMP/quality-owner"
+          else
+            ssh -T -n ar-local-pi5 "quality-v1 $MODE $args"
+          fi
 
-      # Presence flags and timestamps only: this repository's logs are public.
-      - name: Read-only backup-state probe
-        if: inputs.mode == 'preflight'
-        run: |
-          set -uo pipefail
-          ssh ar-local-pi5 bash -s <<'REMOTE'
-          set -u
-          echo "== backup-state probe (read-only) =="
-          # rd FILE: contents via plain read, else non-interactive sudo; fails if neither can.
-          rd() { cat "$1" 2>/dev/null || sudo -n cat "$1" 2>/dev/null; }
-          for f in backup.env drive-backup.env backup-boot-proof.json backup-gate.sha256; do
-            if rd "/etc/ar-local/$f" >/dev/null; then echo "etc $f: present"
-            elif ! test -e /etc/ar-local || { test -r /etc/ar-local && test -x /etc/ar-local && ! test -e "/etc/ar-local/$f"; }; then echo "etc $f: absent"
-            else echo "etc $f: unknown (not readable by this account)"; fi
-          done
-          test -x /usr/local/bin/ar-local-backup-gate && echo "gate bin: present" || echo "gate bin: absent"
-          (cd /usr/local/lib/ar-local-backup 2>/dev/null && sha256sum -c /etc/ar-local/backup-gate.sha256 >/dev/null 2>&1 && echo "gate bytes: manifest OK" || echo "gate bytes: manifest FAIL or unreadable")
-          sha256sum /usr/local/lib/ar-local-backup/pi_backup_foundation.py 2>/dev/null | cut -c1-16 | sed 's/^/gate foundation sha16: /'
-          SPOOL="$(rd /etc/ar-local/drive-backup.env | sed -n 's/^AR_LOCAL_DRIVE_BACKUP_SPOOL=//p' | tr -d '"' | tail -1)"
-          SPOOL="${SPOOL:-/var/lib/ar-local-drive-backup}"
-          rd "$SPOOL/latest-verified.json" | python3 -c '
-          import json, sys
-          try:
-              v = json.load(sys.stdin)
-              for k in ("schema", "result", "action", "repository_check", "backup_date", "finished_at", "restore_verified_at"):
-                  print(k, "=", v.get(k))
-              print("keys =", sorted(v))
-          except Exception as e:
-              print("receipt missing or not readable by this account:", type(e).__name__)
-          ' 2>&1 | sed 's/^/drive: /'
-          rd /etc/ar-local/backup-boot-proof.json | python3 -c '
-          import json, sys
-          try:
-              v = json.load(sys.stdin)
-              print({k: v.get(k) for k in ("result", "created_at", "candidate_code_sha", "proof_type") if k in v}, "keys =", sorted(v))
-          except Exception as e:
-              print("missing or not readable by this account:", type(e).__name__)
-          ' 2>&1 | sed 's/^/boot-proof: /'
-          systemctl list-timers 'ar-local-*' --all --no-pager 2>&1 | awk '/ar-local-.*\.timer/ {for (i = 1; i <= NF; i++) if ($i ~ /\.timer$/) print "timer:", $i}' | head -12
-          systemctl show ar-local-drive-backup.service -p ActiveState -p Result -p ExecMainExitTimestamp --no-pager 2>&1 | sed 's/^/drive svc: /'
-          # Drive backup scheduling and hold state: flags, unit states and receipt names only.
-          for t in ar-local-drive-backup.timer ar-local-drive-backup-queue.timer; do
-            echo "unit $t: enabled=$(systemctl is-enabled "$t" 2>&1 | head -1) active=$(systemctl is-active "$t" 2>&1 | head -1)"
-          done
-          for m in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock; do
-            if test -e "$m" || test -L "$m" || sudo -n test -e "$m" 2>/dev/null || sudo -n test -L "$m" 2>/dev/null; then
-              echo "drive system hold ($m): PRESENT"
-            elif test -r /etc/ar-local && test -x /etc/ar-local; then
-              echo "drive system hold ($m): not seen"
-            else
-              echo "drive system hold ($m): unknown (not readable)"
-            fi
-          done
-          if test -e "$SPOOL/write-hold.json" || test -L "$SPOOL/write-hold.json" || sudo -n test -e "$SPOOL/write-hold.json" 2>/dev/null || sudo -n test -L "$SPOOL/write-hold.json" 2>/dev/null; then
-            echo "drive spool hold: PRESENT"
-          elif { test -r "$SPOOL" && test -x "$SPOOL"; } || sudo -n test -r "$SPOOL" -a -x "$SPOOL" 2>/dev/null; then
-            echo "drive spool hold: not seen"
-          else
-            echo "drive spool hold: unknown (not readable)"
-          fi
-          receipts="$(ls -1 "$SPOOL/receipts" 2>/dev/null || sudo -n ls -1 "$SPOOL/receipts" 2>/dev/null || echo "__UNAVAILABLE__")"
-          if [ "$receipts" = "__UNAVAILABLE__" ]; then
-            echo "drive receipt: unavailable (not readable by this account)"
-          else
-            printf '%s\n' "$receipts" | grep -E '^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}\.(RUNNING|PASS|FAIL|BLOCKED)\.json$' | sed -E 's/-[0-9a-f]{12}\././' | tail -8 | sed 's/^/drive receipt: /'
-          fi
-          jout="$(journalctl -u ar-local-drive-backup.service -n 400 --no-pager -o short-iso 2>/dev/null || true)"
-          if [ -z "$jout" ]; then
-            jout="$(sudo -n journalctl -u ar-local-drive-backup.service -n 400 --no-pager -o short-iso 2>/dev/null || echo "__UNAVAILABLE__")"
-          fi
-          if [ "$jout" = "__UNAVAILABLE__" ]; then
-            echo "drive journal: unavailable (not readable by this account)"
-          else
-            printf '%s\n' "$jout" | grep -o -E '^[0-9T:+-]+|Blocked|BLOCKED|hold|FAIL|PASS|Started|Finished|Failed' | paste -sd' ' | grep -o -E '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:+-]+( (Blocked|BLOCKED|hold|FAIL|PASS|Started|Finished|Failed))+' | tail -6 | sed 's/^/drive journal: /'
-          fi
-          # Type, transport and size only: device names and mountpoints can carry identifiers.
-          lsblk -d -n -o TYPE,TRAN,SIZE 2>&1 | sed 's/^/disk: /'
-          mountpoint -q /mnt/ar-local-backup 2>/dev/null && echo "backup mount: mounted" || echo "backup mount: not mounted"
-          id ar-local-ci >/dev/null 2>&1 && echo "ci account: present" || echo "ci account: absent"
-          if rd /etc/ssh/ar-local-ci-authorized-keys | grep -q .; then echo "ci authorized keys: non-empty"; else echo "ci authorized keys: empty, absent or not readable"; fi
-          REMOTE
-
-      # Read-only diagnosis of a finished canary: structured receipts and test
-      # identities. Keep free-form failures and raw log contents on the Pi.
-      - name: Read-only inspection of a canary operation
-        if: inputs.mode == 'inspect'
+      - name: Stop and verify only this canary and its submission
+        if: always() && inputs.mode == 'canary' && steps.submit.outputs.cleanup != ''
         env:
-          OPERATION_ID: ${{ inputs.operation_id }}
-        run: |
-          set -uo pipefail
-          [[ "$OPERATION_ID" =~ ^gh-[0-9]{1,20}-[0-9]{1,4}$ ]] || { echo "::error::operation_id must look like gh-<run>-<attempt>"; exit 1; }
-          ssh ar-local-pi5 bash -s -- "$OPERATION_ID" <<'REMOTE'
-          set -u
-          OP="/srv/ar-local/quality-operation-$1"
-          [ -d "$OP" ] && [ ! -L "$OP" ] || { echo "operation $OP not found"; exit 1; }
-          echo "== files =="; ls -la "$OP" | sed -n '1,60p'
-          for name in resources.json canary-unit.json canary.json; do
-            [ -f "$OP/$name" ] && [ ! -L "$OP/$name" ] || continue
-            echo "== $name =="
-            python3 - "$OP/$name" <<'PY'
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          def walk(prefix, value, depth=0):
-              if depth > 3:
-                  return
-              if isinstance(value, dict):
-                  for k, v in value.items():
-                      kl = k.lower()
-                      if any(word in kl for word in ("disposition", "reason", "detail", "error", "message")):
-                          continue
-                      if kl in ("command", "environment", "stdout", "stderr", "output"):
-                          continue
-                      walk(f"{prefix}.{k}" if prefix else k, v, depth + 1)
-              elif isinstance(value, (str, int, float, bool)) or value is None:
-                  text = str(value)
-                  if not text or text.splitlines() == [text]:
-                      print(f"{prefix}: {text[:300]}")
-          walk("", r)
-          PY
-          done
-          if [ -f "$OP/pytest-suite-failure.json" ] && [ ! -L "$OP/pytest-suite-failure.json" ]; then
-            echo "== pytest-suite-failure.json =="
-            python3 - "$OP/pytest-suite-failure.json" <<'PY'
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          for k in ("error_type", "elapsed_seconds"):
-              print(f"{k}: {r.get(k)}")
-          done = r.get("completed_modules") or []
-          print(f"completed_modules: {len(done)}; last: {done[-1] if done else None}")
-          PY
-          fi
-          # Newest batch: failing test ids without parameters or failure bodies.
-          B="$(ls -1dt "$OP"/pytest-suite/*/ 2>/dev/null | head -1)"
-          if [ -n "$B" ] && [ ! -L "${B%/}" ]; then
-            echo "== newest pytest batch: $(basename "$B") =="
-            [ -f "$B/exit.json" ] && [ ! -L "$B/exit.json" ] && python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("returncode:", r.get("returncode"))' "$B/exit.json"
-            [ -f "$B/report.json" ] && [ ! -L "$B/report.json" ] && python3 - "$B/report.json" <<'PY'
-          import json, re, sys
-          r = json.load(open(sys.argv[1]))
-          print("exitstatus:", r.get("exitstatus"))
-          for entry in r.get("reports") or []:
-              if entry.get("outcome") not in ("passed", "skipped"):
-                  nodeid = str(entry.get("nodeid") or "").partition("[")[0]
-                  phase = entry.get("when")
-                  if re.fullmatch(r"[A-Za-z0-9_./:-]{1,300}", nodeid) and phase in ("setup", "call", "teardown"):
-                      print("FAILED:", nodeid, f"[{phase}]")
-          PY
-          fi
-          REMOTE
-
-      # Read-only discovery of where earlier canaries ran from: candidate
-      # checkouts, dispositions files, prepared Pythons and prior operations.
-      # Prints paths, hashes, counts and scalar identity fields only; never
-      # disposition contents or reasons.
-      # Build a fresh canary test interpreter with the same pinned direct
-      # versions CI uses ("Install matched collection dependencies" in
-      # app-ci.yml). Creates a new directory only; never modifies an existing
-      # interpreter, the production checkout or system packages.
-      - name: Prepare a matched canary Python
-        if: inputs.mode == 'prepare-python'
-        env:
-          TARGET_COMMIT: ${{ inputs.target_commit }}
+          ARGS: ${{ steps.submit.outputs.cleanup }}
         run: |
           set -euo pipefail
-          ssh ar-local-pi5 bash -s -- "${TARGET_COMMIT:0:12}" <<'REMOTE'
-          set -euo pipefail
-          NOW_HM="$(TZ=Australia/Hobart date +%H%M)"
-          { [ "$NOW_HM" -ge 0330 ] || [ "$NOW_HM" -lt 0030 ]; } || { echo "inside 00:30-03:30 Hobart quiet window"; exit 1; }
-          test -d /srv -a ! -L /srv && test -d /srv/ar-local -a ! -L /srv/ar-local
-          D="/srv/ar-local/quality-python-$1-$(TZ=Australia/Hobart date +%Y%m%d)"
-          test ! -L "$D"
-          run_prep() {
-            local d="$1"
-            if [ -e "$d" ]; then
-              echo "exists: $d"
-              "$d/bin/python3" -I -c 'import sys, importlib.metadata as m; print(sys.version.split()[0], *[n + "=" + m.version(n) for n in ("pypdf","pytest","cryptography","openpyxl","jsonschema","zstandard","Pillow","fonttools","tzdata")])'
-            else
-              local tmp="$d.tmp.$$"
-              trap "rm -rf \"${tmp}\"" EXIT
-              local pybin
-              pybin="$(command -v python3.13 || command -v python3)"
-              nice -n 10 "$pybin" -m venv "$tmp"
-              nice -n 10 "$tmp/bin/python3" -m pip install --quiet --no-cache-dir --disable-pip-version-check --only-binary=:all: \
-                pytest==9.1.1 jsonschema==4.26.0 pypdf==6.21.4 cryptography==43.0.0 openpyxl==3.1.5 \
-                zstandard==0.25.0 Pillow==13.0.0 fonttools==4.66.1 tzdata
-              chmod -R go-w "$tmp"
-              "$tmp/bin/python3" -I -c 'import sys, importlib.metadata as m; print(sys.version.split()[0], *[n + "=" + m.version(n) for n in ("pypdf","pytest","cryptography","openpyxl","jsonschema","zstandard","Pillow","fonttools","tzdata")])'
-              mv "$tmp" "$d"
-              trap - EXIT
-            fi
-            echo "PREPARED_PYTHON=$d/bin/python3"
-          }
-          if [ -x /usr/local/bin/pi-shared-task ]; then
-            /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --cpu-slots 1 --max-runtime 900 --wait-timeout 600 -- bash -c "set -euo pipefail; $(declare -f run_prep); run_prep \"\$1\"" _ "$D"
-          else
-            run_prep "$D"
-          fi
-          REMOTE
-
-      # Seal the completed source audits of a closed, failed or interrupted
-      # canary operation (docs/CDR_QUALITY_AUDIT_REUSE.md). Writes only a new
-      # /srv/ar-local/quality-audit-cache-<op> directory; the next canary still
-      # rehashes every source byte and re-audits anything changed.
-      - name: Seal a closed operation's audit cache
-        if: inputs.mode == 'seal-cache'
-        env:
-          TARGET_COMMIT: ${{ inputs.target_commit }}
-          OP_ID: ${{ inputs.operation_id }}
-          PY: ${{ inputs.python }}
-        run: |
-          set -euo pipefail
-          # PY must be the interpreter the original operation ran with; the
-          # sealer refuses any other.
-          ssh ar-local-pi5 bash -s -- "$TARGET_COMMIT" "$OP_ID" "$PY" <<'REMOTE'
-          set -euo pipefail
-          COMMIT="$1"; OP_ID="$2"; PY="$3"
-          NOW_HM="$(TZ=Australia/Hobart date +%H%M)"
-          { [ "$NOW_HM" -ge 0330 ] || [ "$NOW_HM" -lt 0030 ]; } || { echo "inside 00:30-03:30 Hobart quiet window"; exit 1; }
-          OP="/srv/ar-local/quality-operation-$OP_ID"
-          OUT="/srv/ar-local/quality-audit-cache-$OP_ID"
-          UNIT="$OP/canary-unit.json"
-          test -d "$OP" -a ! -L "$OP"
-          test -f "$UNIT" -a ! -L "$UNIT" || { echo "no canary-unit.json in $OP"; exit 1; }
-          test ! -L "$OP/source-audit/index.sqlite"
-          ORIG="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["expected_commit"])' "$UNIT")"
-          SRC="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source"])' "$UNIT")"
-          [[ "$ORIG" =~ ^[0-9a-f]{40}$ && "$SRC" = "/srv/ar-local/quality-candidate-${ORIG:0:12}" ]] || { echo "unexpected unit identity"; exit 1; }
-          test -x "$PY" || { echo "interpreter $PY not found"; exit 1; }
-          NEW="/srv/ar-local/quality-candidate-${COMMIT:0:12}"
-          if [ -d "$NEW" ] && [ ! -L "$NEW" ] && [ -f "$NEW/cdr_quality_cache.py" ] && [ ! -L "$NEW/cdr_quality_cache.py" ]; then
-            test "$(git -C "$NEW" rev-parse HEAD)" = "$COMMIT"
-            test -z "$(git -C "$NEW" status --porcelain)"
-          else
-            NEW="$SRC"
-          fi
-          echo "origin commit: $ORIG; source: $SRC; python: $PY"
-          seal_cmd() {
-            local PY="$1" NEW="$2" SRC="$3" OP="$4" OUT="$5" ORIG="$6"
-            test ! -e "$OUT" -a ! -L "$OUT" || { echo "cache $OUT already exists"; exit 1; }
-            trap "rm -rf \"${OUT}\"" ERR
-            nice -n 10 "$PY" -B "$NEW/cdr_quality_cache.py" --source "$SRC" --operation "$OP" \
-              --output "$OUT" --expected-commit "$ORIG" --attest-closed-protected-run
-          }
-          if [ -x /usr/local/bin/pi-shared-task ]; then
-            /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --cpu-slots 1 --max-runtime 1800 --wait-timeout 600 -- bash -c "set -euo pipefail; $(declare -f seal_cmd); seal_cmd \"\$@\"" _ "$PY" "$NEW" "$SRC" "$OP" "$OUT" "$ORIG"
-          else
-            seal_cmd "$PY" "$NEW" "$SRC" "$OP" "$OUT" "$ORIG"
-          fi
-          echo "VERIFIED_CACHE=$OUT/manifest.json"
-          echo "VERIFIED_CACHE_SHA256=$(sha256sum "$OUT/manifest.json" | cut -d' ' -f1)"
-          REMOTE
-
-      # Owner-approved (2026-11-08) operator deploy of a commit with a guarded
-      # canary PASS: the same pi_deploy_verify --deploy the owner runs from the
-      # laptop, then the dashboard verify and verify:pi. It refuses unless the
-      # target is current main and a terminal canary.json on the Pi records
-      # result PASS for exactly that commit.
-      - name: Check out the target commit for operator deploy
-        if: inputs.mode == 'operator-deploy'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ inputs.target_commit }}
-          fetch-depth: 1
-
-      # Installs the trusted backup-gate bytes for the target commit (which must be
-      # current origin/main) from a disposable clone, leaving the production
-      # checkout on its protected commit. Required before operator-deploy whenever
-      # the gate code changed.
-      - name: Install trusted gate bytes for the target commit
-        if: inputs.mode == 'install-gate'
-        env:
-          TARGET_COMMIT: ${{ inputs.target_commit }}
-        run: |
-          set -euo pipefail
-          ssh ar-local-pi5 bash -s -- "$TARGET_COMMIT" <<'REMOTE'
-          set -euo pipefail
-          NOW_HM="$(TZ=Australia/Hobart date +%H%M)"
-          { [ "$NOW_HM" -ge 0330 ] || [ "$NOW_HM" -lt 0030 ]; } || { echo "inside 00:30-03:30 Hobart quiet window"; exit 1; }
-          test -x /usr/local/bin/pi-shared-task || { echo "pi-shared-task missing"; exit 1; }
-          /usr/local/bin/pi-shared-task --project ar-local --resource ar-local \
-            --cpu-slots 1 --max-runtime 600 --wait-timeout 600 -- bash -s -- "$1" <<'QUEUED'
-          set -euo pipefail
-          SRC="$(mktemp -d /srv/ar-local/gate-source-XXXXXX)"
-          trap 'rm -rf "$SRC"' EXIT
-          git clone -q https://github.com/yanniedog/AR-local.git "$SRC/AR-local"
-          test "$(git -C "$SRC/AR-local" rev-parse HEAD)" = "$1" || { echo "target is not current origin/main"; exit 1; }
-          PROD="$(git -C /srv/ar-local/AR-local rev-parse HEAD)"
-          sh "$SRC/AR-local/deploy/pi/install-backup-foundation.sh" --gate-bytes-only \
-            --prod-repo /srv/ar-local/AR-local --expect-prod-head "$PROD" \
-            "$SRC/AR-local" /srv/ar-local/australianrates /srv/ar-local/data "$1"
-          (cd /usr/local/lib/ar-local-backup && sha256sum -c /etc/ar-local/backup-gate.sha256 >/dev/null) && echo "gate bytes installed for $1; manifest OK"
-          test "$(git -C /srv/ar-local/AR-local rev-parse HEAD)" = "$PROD" && echo "production HEAD unchanged"
-          QUEUED
-          REMOTE
-
-      - name: Operator deploy of a canary-passed commit
-        if: inputs.mode == 'operator-deploy'
-        env:
-          TARGET_COMMIT: ${{ inputs.target_commit }}
-          PI_SSH_HOST: ${{ secrets.PI_VERIFIED_SSH_HOST }}
-          AR_PI_BASE_URL: ${{ vars.AR_PI_BASE_URL }}
-        run: |
-          set -euo pipefail
-          PASSED="$(ssh ar-local-pi5 bash -s -- "$TARGET_COMMIT" <<'REMOTE'
-          set -u
-          for f in /srv/ar-local/quality-operation-gh-*/canary.json; do
-            op_dir="$(dirname "$f")"
-            [ -d "$op_dir" ] && [ ! -L "$op_dir" ] && [ -f "$f" ] && [ ! -L "$f" ] && [ -f "$op_dir/canary-unit.json" ] && [ ! -L "$op_dir/canary-unit.json" ] || continue
-            python3 - "$f" "$op_dir/canary-unit.json" "$1" "$op_dir" <<'PY' && { echo "$f"; exit 0; }
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          u = json.load(open(sys.argv[2]))
-          commit, op_dir = sys.argv[3], sys.argv[4]
-          ok = (
-              r.get("result") == "PASS"
-              and r.get("target_commit") == commit
-              and u.get("schema_version") is not None
-              and u.get("expected_commit") == commit
-              and u.get("operation") == op_dir
-              and u.get("source") == f"/srv/ar-local/quality-candidate-{commit[:12]}"
-              and str(u.get("unit") or "").startswith("ar-local-quality-canary-")
-          )
-          sys.exit(0 if ok else 1)
-          PY
-          done
-          exit 1
-          REMOTE
-          )" || { echo "::error::no guarded canary PASS recorded on the Pi for $TARGET_COMMIT"; exit 1; }
-          echo "canary PASS evidence: $PASSED"
-          BASE_URL="${AR_PI_BASE_URL:-http://ar-local-pi5/}"
-          export AR_PI_SSH_HOST=ar-local-pi5 AR_PI_EXPECTED_COMMIT="$TARGET_COMMIT"
-          export AR_PI_BASE_URL="$BASE_URL"
-          export AR_PI_BACKUP_GATE_MODE="${{ inputs.backup_gate_mode }}"
-          python3 pi_deploy_verify.py --deploy --dry-run
-          python3 pi_deploy_verify.py --deploy
-          python3 pi_deploy_verify.py --verify
-          python3 verify_local.py --base-url="$BASE_URL" --history-mode=series --history-timeout-seconds=90
-
-      - name: Read-only discovery of canary inputs
-        if: inputs.mode == 'discover'
-        run: |
-          set -uo pipefail
-          ssh ar-local-pi5 bash -s <<'REMOTE'
-          set -u
-          ROOTS="/srv/ar-local /var/lib/ar-local /var/lib/ar-local-day-archives /home/pi /opt"
-          canon() { case "$1" in https://github.com/yanniedog/AR-local.git|https://github.com/yanniedog/AR-local|git@github.com:yanniedog/AR-local.git) echo "$1" ;; *) echo "NON-CANONICAL (withheld)" ;; esac; }
-          echo "== candidate checkouts (contain pi_cdr_quality_activate.py) =="
-          for d in $(find $ROOTS -maxdepth 5 -name pi_cdr_quality_activate.py -not -path '*/.git/*' 2>/dev/null | xargs -r -n1 dirname | sort -u); do
-            if git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
-              echo "$d head=$(git -C "$d" rev-parse HEAD) dirty=$(git -C "$d" status --porcelain | wc -l) origin=$(canon "$(git -C "$d" remote get-url origin 2>/dev/null)") owner=$(stat -c %U "$d")"
-            else
-              echo "$d (not a git checkout) owner=$(stat -c %U "$d")"
-            fi
-          done
-          echo "== dispositions files =="
-          find $ROOTS -maxdepth 6 -type f -iname '*disposition*.json' 2>/dev/null | sort | while read -r f; do
-            n="$(python3 -c 'import json,os,sys
-          p = sys.argv[1]
-          try:
-              if os.path.getsize(p) > 4 * 1024 * 1024:
-                  print("too_large")
-              else:
-                  d=json.load(open(p)); print(len(d) if isinstance(d,dict) else type(d).__name__)
-          except Exception as e: print("unreadable:"+type(e).__name__)' "$f" 2>/dev/null)"
-            echo "$f sha256=$(sha256sum "$f" | cut -d' ' -f1) bytes=$(stat -c %s "$f") keys=$n mtime=$(stat -c %y "$f" | cut -d. -f1)"
-          done
-          echo "== prepared pythons =="
-          find $ROOTS -maxdepth 5 -path '*/bin/python3' 2>/dev/null | sort | while read -r py; do
-            # Read versions from *.dist-info directory names only: executing a
-            # discovered interpreter would run its site hooks outside isolation.
-            pk=""
-            for n in pypdf pytest cryptography openpyxl jsonschema; do
-              v="$(find "$(dirname "$(dirname "$py")")"/lib/python3*/site-packages -maxdepth 1 -type d \
-                    -iname "${n}-*.dist-info" 2>/dev/null | head -1 | sed -E 's#.*/[^-]+-([^/]+)\.dist-info$#\1#')"
-              pk="$pk $n=${v:-missing}"
-            done
-            echo "$py$pk"
-          done
-          echo "== prior quality operations =="
-          for op in $(ls -1d /srv/ar-local/quality-operation-* 2>/dev/null); do
-            python3 - "$op" <<'PY'
-          import json, os, sys
-          op = sys.argv[1]
-          out = [op]
-          for name in ("canary-unit.json", "canary.json", "seal.json", "activation.json"):
-              p = os.path.join(op, name)
-              if not os.path.isfile(p):
-                  continue
-              try:
-                  r = json.load(open(p))
-              except Exception as e:
-                  out.append(f"{name}=unreadable:{type(e).__name__}")
-                  continue
-              if not isinstance(r, dict):
-                  out.append(f"{name}=non_object:{type(r).__name__}")
-                  continue
-              keep = {}
-              for k, v in r.items():
-                  if not isinstance(v, (str, int, float, bool)) and v is not None:
-                      continue
-                  kl = k.lower()
-                  if "reason" in kl:
-                      continue
-                  if ("disposition" in kl and not (kl.endswith("path") or kl.endswith("sha256") or kl.endswith("digest"))):
-                      continue
-                  if kl in ("result", "status", "source", "python", "expected_commit", "target_commit", "operation", "unit", "schema_version", "pressure_profile") \
-                     or kl.endswith("path") or kl.endswith("sha256") or kl.endswith("digest") or kl.endswith("_at"):
-                      keep[k] = v
-              out.append(f"{name}={json.dumps(keep, sort_keys=True)}")
-          print(" | ".join(out))
-          PY
-          done
-          REMOTE
-
-      # Everything that touches the candidate tree runs only after shared-queue
-      # admission, inside a queued script written to a private control file.
-      # The queued script owns the helper's separate canary unit: on SIGTERM
-      # (queue cancel/deadline) it stops and verifies that unit before
-      # exiting, so the ar-local admission is held until the child is gone.
-      # The submitter is detached with its PID recorded, and SSH loss or a
-      # workflow cancel is converted into its own SIGTERM cancellation path.
-      - name: Run guarded canary under shared-queue admission
-        if: inputs.mode == 'canary'
-        env:
-          TARGET_COMMIT: ${{ inputs.target_commit }}
-          PY: ${{ inputs.python }}
-          DISP: ${{ inputs.dispositions }}
-          DISP_SHA: ${{ env.REVIEWED_DISPOSITIONS_SHA256 }}
-          MINUTES: ${{ inputs.canary_minutes }}
-          PROFILE: ${{ inputs.pressure_profile }}
-          OP_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}
-          VCACHE: ${{ inputs.verified_cache }}
-          VCACHE_SHA: ${{ inputs.verified_cache_sha256 }}
-        run: |
-          set -euo pipefail
-          ssh ar-local-pi5 bash -s -- "$TARGET_COMMIT" "$PY" "$DISP" "$PROFILE" "$OP_ID" "$DISP_SHA" "$MINUTES" "$VCACHE" "$VCACHE_SHA" <<'REMOTE'
-          set -euo pipefail
-          COMMIT="$1"; PY="$2"; DISP="$3"; PROFILE="$4"; OP_ID="$5"; DISP_SHA="$6"; MINUTES="$7"; VCACHE="${8:-}"; VCACHE_SHA="${9:-}"
-          case "$MINUTES" in 90) QUEUE_SECONDS=6000 ;; 150) QUEUE_SECONDS=9600 ;; *) exit 1 ;; esac
-          CTL=/srv/ar-local/quality-gh-control
-          mkdir -p "$CTL"
-          PIDF="$CTL/$OP_ID.submitter.pid"
-          QS="$CTL/$OP_ID.queued.sh"
-          test ! -e "$PIDF" || { echo "submitter record $PIDF already exists"; exit 1; }
-          test ! -e "$QS" || { echo "queued script $QS already exists"; exit 1; }
-          (umask 077; cat > "$QS") <<'QUEUED'
-          set -euo pipefail
-          COMMIT="$1"; PY="$2"; DISP="$3"; PROFILE="$4"; OP_ID="$5"; DISP_SHA="$6"; MINUTES="$7"; VCACHE="${8:-}"; VCACHE_SHA="${9:-}"
-          CTL=/srv/ar-local/quality-gh-control
-          C="/srv/ar-local/quality-candidate-${COMMIT:0:12}"
-          OP="/srv/ar-local/quality-operation-$OP_ID"
-          child_unit() {
-            [ -f "$OP/canary-unit.json" ] || return 0
-            python3 - "$OP/canary-unit.json" "$OP" "$COMMIT" "$C" <<'PY'
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          ok = (r.get("schema_version") == 1 and r.get("operation") == sys.argv[2]
-                and r.get("source") == sys.argv[4]
-                and r.get("expected_commit") == sys.argv[3]
-                and str(r.get("unit", "")).endswith(".service"))
-          print(r["unit"] if ok else "MISMATCH")
-          PY
-          }
-          stop_child() {
-            U="$(child_unit)"
-            [ -n "$U" ] || return 0
-            [ "$U" != MISMATCH ] || { echo "canary-unit.json identity mismatch"; return 1; }
-            # The queue unit allows 45 s (TimeoutStopSec) before SIGKILL; keep
-            # stop + forced kill + verification well inside that budget.
-            sudo -n systemctl stop --no-block "$U" || true
-            for _ in $(seq 1 12); do
-              case "$(systemctl is-active "$U" 2>/dev/null || true)" in active|activating|deactivating|reloading) sleep 2 ;; *) return 0 ;; esac
-            done
-            sudo -n systemctl kill --kill-whom=all --signal=SIGKILL "$U" || true
-            sleep 2
-            case "$(systemctl is-active "$U" 2>/dev/null || true)" in active|activating|deactivating|reloading) return 1 ;; esac
-          }
-          HELPER=""
-          on_term() {
-            stop_child || echo "child unit not confirmed stopped"
-            [ -n "$HELPER" ] && kill -TERM "$HELPER" 2>/dev/null || true
-            exit 143
-          }
-          trap on_term TERM INT HUP
-          NOW_HM="$(TZ=Australia/Hobart date +%H%M)"
-          { [ "$NOW_HM" -ge 0330 ] || [ "$NOW_HM" -lt 0030 ]; } || { echo "inside 00:30-03:30 Hobart quiet window"; exit 1; }
-          D_ACTIVE="$(systemctl show ar-local-daily.service -p ActiveState --value)"
-          D_RESULT="$(systemctl show ar-local-daily.service -p Result --value)"
-          D_EXIT="$(systemctl show ar-local-daily.service -p ExecMainExitTimestamp --value)"
-          [ "$D_ACTIVE" = inactive ] && [ "$D_RESULT" = success ] || { echo "daily ingest not terminally successful ($D_ACTIVE/$D_RESULT)"; exit 1; }
-          D_DAY="$(TZ=Australia/Hobart date -d "$D_EXIT" +%F 2>/dev/null || echo none)"
-          D_NOW="$(TZ=Australia/Hobart date '+%F %H%M')"
-          D_EXPECTED="${D_NOW% *}"
-          D_HM="${D_NOW#* }"
-          # Before the next 01:00 natural ingest, the last due date is yesterday.
-          if [ "$D_HM" -lt 0100 ]; then
-            D_EXPECTED="$(TZ=Australia/Hobart date -d "$D_EXPECTED -1 day" +%F)"
-          fi
-          [ "$D_DAY" = "$D_EXPECTED" ] || { echo "latest due natural ingest/validation has not completed (last exit: $D_EXIT)"; exit 1; }
-          # Parents must be canonical, symlink-free real directories before any
-          # clone can write through them.
-          for P in /srv /srv/ar-local; do
-            [ -d "$P" ] && [ ! -L "$P" ] && [ "$(readlink -f "$P")" = "$P" ] \
-              || { echo "candidate parent $P is not canonical; refusing"; exit 1; }
-          done
-          CREATED=0
-          if [ ! -e "$C" ] && [ ! -L "$C" ]; then
-            git clone --quiet --no-checkout https://github.com/yanniedog/AR-local.git "$C"
-            CREATED=1
-          fi
-          # Never follow a link or alias into another tree before any Git operation.
-          [ -d "$C" ] && [ ! -L "$C" ] && [ "$(readlink -f "$C")" = "$C" ] \
-            || { echo "candidate path is not a canonical real directory; refusing"; exit 1; }
-          case "$(git -C "$C" remote get-url origin)" in
-            https://github.com/yanniedog/AR-local.git|https://github.com/yanniedog/AR-local|git@github.com:yanniedog/AR-local.git) ;;
-            *) echo "candidate origin is not the canonical AR-local URL"; exit 1 ;;
-          esac
-          # A --no-checkout clone (fresh, or left by an interrupted earlier run)
-          # has no worktree files yet; only populated checkouts are checked here,
-          # and every checkout is checked clean after the exact checkout below.
-          if [ "$CREATED" = 0 ] && [ -n "$(find "$C" -mindepth 1 -maxdepth 1 ! -name .git -print -quit)" ]; then
-            test -z "$(git -C "$C" status --porcelain -uall)" || { echo "candidate checkout is dirty; refusing"; exit 1; }
-          fi
-          test ! -e "$OP" || { echo "operation $OP already exists"; exit 1; }
-          git -C "$C" fetch --quiet origin main
-          test "$(git -C "$C" rev-parse FETCH_HEAD)" = "$COMMIT" || { echo "fetched main != $COMMIT"; exit 1; }
-          git -C "$C" checkout --quiet --detach "$COMMIT"
-          test "$(git -C "$C" rev-parse HEAD)" = "$COMMIT"
-          test -z "$(git -C "$C" status --porcelain -uall)" || { echo "candidate checkout is dirty after checkout; refusing"; exit 1; }
-          DCOPY="$CTL/$OP_ID.dispositions.json"
-          test ! -e "$DCOPY" || { echo "dispositions copy already exists"; exit 1; }
-          case "$DISP" in /*) DSRC="$DISP" ;; *) DSRC="$C/$DISP" ;; esac
-          (umask 077; cp --no-preserve=all "$DSRC" "$DCOPY")
-          chmod 0400 "$DCOPY"
-          test "$(sha256sum "$DCOPY" | cut -d' ' -f1)" = "$DISP_SHA" || { echo "dispositions SHA-256 differs from reviewed value; refusing"; exit 1; }
-          echo "operation: $OP"
-          # The helper prints its full result (including dispositions) on
-          # stdout; keep it private on the Pi. stderr still streams.
-          HLOG="$CTL/$OP_ID.helper-stdout.json"
-          (umask 077; : > "$HLOG")
-          "$PY" "$C/pi_cdr_quality_activate.py" canary \
-            --source "$C" \
-            --production /srv/ar-local/AR-local --data-root /srv/ar-local/data \
-            --operation "$OP" --expected-commit "$COMMIT" --python "$PY" \
-            --dispositions "$DCOPY" --pressure-profile "$PROFILE" --canary-minutes "$MINUTES" \
-            ${VCACHE:+--verified-cache "$VCACHE" --verified-cache-sha256 "$VCACHE_SHA"} > "$HLOG" &
-          HELPER=$!
-          set +e
-          wait "$HELPER"; RC=$?
-          set -e
-          stop_child || { echo "child unit not confirmed stopped after helper exit"; exit 1; }
-          exit "$RC"
-          QUEUED
-          chmod 0500 "$QS"
-          setsid /usr/local/bin/pi-shared-task --project ar-local --resource ar-local \
-            --cpu-slots 2 --max-runtime "$QUEUE_SECONDS" --wait-timeout 1800 -- \
-            /bin/bash "$QS" "$COMMIT" "$PY" "$DISP" "$PROFILE" "$OP_ID" "$DISP_SHA" "$MINUTES" "$VCACHE" "$VCACHE_SHA" &
-          SUB=$!
-          echo "$SUB $OP_ID" > "$PIDF"
-          trap 'kill -TERM "$SUB" 2>/dev/null || true' HUP TERM INT
-          set +e
-          wait "$SUB"; RC=$?
-          while kill -0 "$SUB" 2>/dev/null; do wait "$SUB"; RC=$?; done
-          set -e
-          rm -f "$PIDF"
-          echo "pi-shared-task exit: $RC"
-          HLOG="$CTL/$OP_ID.helper-stdout.json"
-          if [ -s "$HLOG" ]; then
-            python3 - "$HLOG" <<'PY'
-          import json, sys
-          try:
-              r = json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])
-              print("helper result:", r.get("result"), "|", r.get("error", ""))
-          except Exception as e:
-              print("helper stdout unreadable:", type(e).__name__)
-          PY
-          fi
-          OP="/srv/ar-local/quality-operation-$OP_ID"
-          if [ -f "$OP/canary.json" ]; then
-            echo "canary.json sha256: $(sha256sum "$OP/canary.json" | cut -d' ' -f1)"
-            python3 - "$OP/canary.json" <<'PY'
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          # Full report (including disposition reasons) stays on the Pi.
-          for k, v in r.items():
-              if "disposition" in k.lower():
-                  continue
-              if isinstance(v, (str, int, float, bool)) or v is None:
-                  print(f"{k}: {v}")
-          PY
-          else
-            echo "canary.json not produced"
-          fi
-          exit "$RC"
-          REMOTE
-
-      # Always runs for canary mode. Child first: the helper's canary unit is
-      # stopped and verified while any queue submission still holds the
-      # ar-local admission; only then is the submitter cancelled through its
-      # own SIGTERM path and any queue unit for this operation reaped.
-      - name: Stop and verify canary unit, then queued submission
-        if: always() && inputs.mode == 'canary'
-        env:
-          TARGET_COMMIT: ${{ inputs.target_commit }}
-          OP_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-          ssh ar-local-pi5 bash -s -- "$TARGET_COMMIT" "$OP_ID" <<'REMOTE'
-          set -euo pipefail
-          COMMIT="$1"; OP_ID="$2"
-          OP="/srv/ar-local/quality-operation-$OP_ID"
-          busy() { case "$(systemctl is-active "$1" 2>/dev/null || true)" in active|activating|deactivating|reloading) return 0 ;; *) return 1 ;; esac; }
-          R="$OP/canary-unit.json"
-          if [ -f "$R" ]; then
-            UNIT="$(python3 - "$R" "$OP" "$COMMIT" "/srv/ar-local/quality-candidate-${COMMIT:0:12}" <<'PY'
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          ok = (r.get("schema_version") == 1 and r.get("operation") == sys.argv[2]
-                and r.get("source") == sys.argv[4]
-                and r.get("expected_commit") == sys.argv[3]
-                and str(r.get("unit", "")).endswith(".service"))
-          print(r["unit"] if ok else "")
-          PY
-          )"
-            test -n "$UNIT" || { echo "canary-unit.json identity mismatch; not stopping anything"; exit 1; }
-            echo "canary unit $UNIT state: $(systemctl is-active "$UNIT" 2>/dev/null || true)"
-            if busy "$UNIT"; then sudo -n systemctl stop "$UNIT"; fi
-            for _ in $(seq 1 30); do busy "$UNIT" || break; sleep 2; done
-            if busy "$UNIT"; then echo "canary unit $UNIT still active"; exit 1; fi
-          else
-            echo "no canary-unit.json; helper never launched its unit"
-          fi
-          PIDF="/srv/ar-local/quality-gh-control/$OP_ID.submitter.pid"
-          if [ -f "$PIDF" ]; then
-            read -r SUB REC_OP < "$PIDF"
-            # /usr/local/bin/pi-shared-task execs python3 .../pi_shared_task.py
-            if [ "$REC_OP" = "$OP_ID" ] && kill -0 "$SUB" 2>/dev/null \
-               && tr '\0' ' ' < "/proc/$SUB/cmdline" | grep -q "pi_shared_task\.py .*$OP_ID\.queued\.sh "; then
-              echo "cancelling live submitter $SUB"
-              kill -TERM "$SUB"
-              for _ in $(seq 1 75); do kill -0 "$SUB" 2>/dev/null || break; sleep 2; done
-              if kill -0 "$SUB" 2>/dev/null; then echo "submitter $SUB did not exit; record retained"; exit 1; fi
-            fi
-            rm -f "$PIDF"
-          fi
-          # Backstop: any queue unit whose command still carries this exact
-          # operation id is stopped and must reach an inactive state.
-          for Q in $(systemctl list-units --all --plain --no-legend 'ar-local-queue-task-*.service' | awk '{print $1}'); do
-            systemctl show "$Q" -p ExecStart --value 2>/dev/null | grep -q -- " $OP_ID " || continue
-            echo "stopping queue unit $Q for $OP_ID"
-            sudo -n systemctl stop "$Q" || true
-            for _ in $(seq 1 45); do busy "$Q" || break; sleep 2; done
-            if busy "$Q"; then echo "queue unit $Q still active"; exit 1; fi
-          done
-          REMOTE
+          ssh -T ar-local-pi5 "quality-v1 stop $ARGS" < "$RUNNER_TEMP/quality-owner"
