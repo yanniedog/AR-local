@@ -258,9 +258,87 @@ _CONFIRMED_PAYMENTS = {
 }
 
 
+_DAILY_PAYMENT = re.compile(
+    r"(?:minimum investment amount and account balance is \$1000\. )?"
+    r"interest is calculated on the daily closing balance of your account and paid (monthly|at the end of the term)\."
+)
+_TERM_SUFFIX = re.compile(r"interest paid (at maturity|annually)\s*-\s*([1-9]\d{0,3}) months?")
+_FIXED_PAYMENT = re.compile(
+    r"([1-9]\d{0,3}) (day|month) fixed term deposit with interest paid (at maturity|monthly|annually)"
+)
+_PERIODIC_OPTION = re.compile(
+    r"([1-9]\d{0,3}) month term option - (annual|6 monthly) interest payment option\. "
+    r"(6|12) monthly interest is paid evenly (6|12) months and at maturity\.(?: rate is on per annum basis\.)?"
+)
+_DEFERRED_INTEREST = (
+    "where terms exceed 12 months, interest is capitalised annually. interest payable in respect of the last "
+    "12 months or part thereof is added to the balance at maturity."
+)
+
+
+def _payment_statement(text: str, item: Mapping[str, Any]) -> Optional[str]:
+    """Read a complete clause. Never convert calendar months to estimated days."""
+    term = item.get("additionalValue")
+    if text == "a term deposit that pays interest on maturity":
+        return "at_maturity"
+    if text == "a term deposit that pays interest monthly":
+        return "monthly"
+    # Annual percentage is a quote basis, not an annual payment instruction.
+    if text == _RATE_BASIS.strip():
+        if item.get("applicationType") == "MATURITY":
+            return "at_maturity"
+        if item.get("applicationType") == "PERIODIC":
+            return PAYMENT_FREQUENCY_CADENCES.get(item.get("applicationFrequency")) if isinstance(
+                item.get("applicationFrequency"), str) else None
+    if text == _DEFERRED_INTEREST:
+        order = _duration_order("P12M", term)
+        if order is not None and order >= 0 and item.get("applicationType") == "MATURITY":
+            return "at_maturity"
+    daily = _DAILY_PAYMENT.fullmatch(text)
+    if daily and item.get("calculationFrequency") == "P1D":
+        return "monthly" if daily[1] == "monthly" else "at_maturity"
+    fixed = _FIXED_PAYMENT.fullmatch(text)
+    if fixed and _duration_order(f"P{fixed[1]}{fixed[2][0].upper()}", term) == 0:
+        return _PAYMENT_LABELS[fixed[3]]
+    suffix = _TERM_SUFFIX.fullmatch(text)
+    if suffix and _duration_order(f"P{suffix[2]}M", term) == 0:
+        return _PAYMENT_LABELS[suffix[1]]
+    if re.fullmatch(r"interest (?:is )?paid on maturity into a (?:beyond bank savings account of your choice|nominated account)\.", text):
+        return "at_maturity"
+    if text == "interest is paid 6 monthly into a nominated account.":
+        return "semi_annually"
+    option = _PERIODIC_OPTION.fullmatch(text)
+    if option and _duration_order(f"P{option[1]}M", term) == 0:
+        interval = "12" if option[2] == "annual" else "6"
+        if interval == option[3] == option[4] and int(interval) <= int(option[1]):
+            return "annually" if interval == "12" else "semi_annually"
+    return None
+
+
+def _corroborated_statement(text: str, item: Mapping[str, Any], app_type: str, frequency: str) -> Optional[str]:
+    label = _payment_statement(text, item)
+    term = item.get("additionalValue")
+    if "applicationFrequency" in item and not isinstance(item["applicationFrequency"], str):
+        return None
+    if not label or not isinstance(term, str) or not _iso_duration_parts(term):
+        return None
+    if label == "at_maturity":
+        if app_type == "maturity" and "applicationFrequency" not in item:
+            return label
+        if app_type == "maturity" and text == _DEFERRED_INTEREST and _duration_order("P12M", frequency) == 0:
+            return label
+        if app_type in {"periodic", "maturity"} and _duration_order(frequency, term) == 0:
+            return label
+        return None
+    return label if app_type == "periodic" and PAYMENT_FREQUENCY_CADENCES.get(frequency) == label else None
+
+
 def _confirmed_payment(value: str, item: Mapping[str, Any], app_type: str, frequency: str) -> Optional[str]:
     """Recognise complete disclosures only when the structured payment fields corroborate them."""
     text = _collapse_ws(value)
+    corroborated = _corroborated_statement(text, item, app_type, frequency)
+    if corroborated:
+        return corroborated
     explicit_periodic = {
         "a term deposit that pays interest annually": "annually",
         "these rates only apply to retail deposits and are offered if the member nominates for interest to be paid monthly.": "monthly",

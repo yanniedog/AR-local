@@ -60,8 +60,64 @@
     '$500 to $3,000,000 for personal customers. for commercial customers the interest rates shown are ' +
     'for an amount of $500 to $1,000,000.';
 
+  var deferredInterest = 'where terms exceed 12 months, interest is capitalised annually. interest payable in respect of the last ' +
+    '12 months or part thereof is added to the balance at maturity.';
+
+  function paymentStatement(text, item) {
+    var term = item.additionalValue;
+    if (text === 'a term deposit that pays interest on maturity') return 'at_maturity';
+    if (text === 'a term deposit that pays interest monthly') return 'monthly';
+    // An annual rate basis says nothing about when interest is credited.
+    if (text === tdRateBasis.trim()) {
+      if (item.applicationType === 'MATURITY') return 'at_maturity';
+      if (item.applicationType === 'PERIODIC' && typeof item.applicationFrequency === 'string') {
+        return TD_PAYMENT_FREQUENCIES[item.applicationFrequency] || null;
+      }
+    }
+    if (text === deferredInterest) {
+      var order = durationOrder('P12M', term);
+      if (order !== null && order >= 0 && item.applicationType === 'MATURITY') return 'at_maturity';
+    }
+    var daily = /^(?:minimum investment amount and account balance is \$1000\. )?interest is calculated on the daily closing balance of your account and paid (monthly|at the end of the term)\.$/.exec(text);
+    if (daily && item.calculationFrequency === 'P1D') return daily[1] === 'monthly' ? 'monthly' : 'at_maturity';
+    var fixed = /^([1-9]\d{0,3}) (day|month) fixed term deposit with interest paid (at maturity|monthly|annually)$/.exec(text);
+    if (fixed && durationOrder('P' + fixed[1] + fixed[2][0].toUpperCase(), term) === 0) {
+      return fixed[3] === 'at maturity' ? 'at_maturity' : fixed[3];
+    }
+    var suffix = /^interest paid (at maturity|annually)\s*-\s*([1-9]\d{0,3}) months?$/.exec(text);
+    if (suffix && durationOrder('P' + suffix[2] + 'M', term) === 0) return suffix[1] === 'at maturity' ? 'at_maturity' : suffix[1];
+    if (/^interest (?:is )?paid on maturity into a (?:beyond bank savings account of your choice|nominated account)\.$/.test(text)) {
+      return 'at_maturity';
+    }
+    if (text === 'interest is paid 6 monthly into a nominated account.') return 'semi_annually';
+    var option = /^([1-9]\d{0,3}) month term option - (annual|6 monthly) interest payment option\. (6|12) monthly interest is paid evenly (6|12) months and at maturity\.(?: rate is on per annum basis\.)?$/.exec(text);
+    if (option && durationOrder('P' + option[1] + 'M', term) === 0) {
+      var interval = option[2] === 'annual' ? '12' : '6';
+      if (interval === option[3] && interval === option[4] && Number(interval) <= Number(option[1])) {
+        return interval === '12' ? 'annually' : 'semi_annually';
+      }
+    }
+    return null;
+  }
+
+  function corroboratedStatement(text, item, appType, frequency) {
+    var label = paymentStatement(text, item);
+    var term = item.additionalValue;
+    if (Object.prototype.hasOwnProperty.call(item, 'applicationFrequency') && typeof item.applicationFrequency !== 'string') return null;
+    if (!label || typeof term !== 'string' || !isoDurationParts(term)) return null;
+    if (label === 'at_maturity') {
+      if (appType === 'maturity' && !Object.prototype.hasOwnProperty.call(item, 'applicationFrequency')) return label;
+      if (appType === 'maturity' && text === deferredInterest && durationOrder('P12M', frequency) === 0) return label;
+      if ((appType === 'periodic' || appType === 'maturity') && durationOrder(frequency, term) === 0) return label;
+      return null;
+    }
+    return appType === 'periodic' && TD_PAYMENT_FREQUENCIES[frequency] === label ? label : null;
+  }
+
   function confirmedPayment(value, item, appType, frequency) {
     var text = collapseWs(value);
+    var corroborated = corroboratedStatement(text, item, appType, frequency);
+    if (corroborated) return corroborated;
     var explicitPeriodic = {
       'a term deposit that pays interest annually': 'annually',
       'these rates only apply to retail deposits and are offered if the member nominates for interest to be paid monthly.': 'monthly',
