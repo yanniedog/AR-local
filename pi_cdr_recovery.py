@@ -28,7 +28,7 @@ from ar_local_pi_runtime import data_state_root
 from ar_local_ingest_schedule import maintenance_closes_at, maintenance_window_open, MAINTENANCE_WINDOW_LABEL
 from cdr_atomic import atomic_write_json
 from cdr_recovery_queue import request_key as _request_key
-from cdr_recovery_policy import provider_delay, schedule_details
+from cdr_recovery_policy import probe_outcome, recorded_outcome, schedule_details
 from cdr_observation_selection import captured_identities, provider_directories, selected_observation
 from cdr_recovery_legacy import legacy_recovery_requests, terminal_index_failure
 from cdr_reuse_identity import captured_provider_directories
@@ -239,6 +239,11 @@ def _history(root: Path, run_date: str) -> list[dict]:
         if row.get("schema_version") != 1 or row.get("run_date") != run_date:
             raise ValueError("invalid durable recovery reservation")
         _timestamp(row["reserved_at"])
+        if row.get("kind") == "probe":
+            row.pop("outcome", None)
+            outcome = recorded_outcome(path, row)
+            if outcome != "unconfirmed":
+                row["outcome"] = outcome
         result.append(row)
     return result
 
@@ -315,7 +320,9 @@ def _requests(observation: dict, providers: dict, cache_root: Path) -> list[dict
 
 def _due_requests(requests: list[dict], history: list[dict], now: datetime,
                   *, probe_limit: int = MAX_PROBES_PER_TICK, rotation: int = 0,
-                  multiple_per_provider: bool = False) -> list[dict]:
+                  multiple_per_provider: bool = False, schedule: dict | None = None) -> list[dict]:
+    if schedule is None:
+        schedule = _schedule_health(requests, history, now)["provider_recovery"]
     probes = [row for row in history if row["kind"] == "probe"]
     counts = Counter(row.get("request_key") for row in probes)
     by_provider: dict[str, list[dict]] = {}
@@ -325,7 +332,7 @@ def _due_requests(requests: list[dict], history: list[dict], now: datetime,
     for provider, rows in by_provider.items():
         attempts = [row for row in probes if row.get("provider_dir") == provider]
         last = max((_timestamp(row["reserved_at"]) for row in attempts), default=None)
-        if last is not None and now - last < provider_delay(rows, len(attempts)):
+        if last is not None and now - last < timedelta(seconds=schedule[provider]["cooldown_seconds"]):
             continue
         ordered = sorted(rows, key=lambda row: (counts[row["request_key"]], row["request_key"]))
         for position, selected in enumerate(ordered if multiple_per_provider else ordered[:1]):
@@ -353,11 +360,13 @@ def _coverage_health(observation: dict) -> dict:
     }
 
 
-def _schedule_health(requests: list[dict], history: list[dict], now: datetime) -> dict:
+def _schedule_health(requests: list[dict], history: list[dict], now: datetime,
+                     *, complete: bool = False, generation: str | None = None) -> dict:
     probes = [row for row in history if row["kind"] == "probe"]
     captures = [row for row in history if row["kind"] == "capture"]
     next_times = []
-    details = schedule_details(requests, probes)
+    probes.sort(key=lambda row: _timestamp(row["reserved_at"]))
+    details = schedule_details(requests, probes, complete=complete, generation=generation)
     for provider, item in details.items():
         attempts = [row for row in probes if row.get("provider_dir") == provider]
         last = max((_timestamp(row["reserved_at"]) for row in attempts), default=None)
@@ -422,6 +431,7 @@ def _probe_due(root: Path, observation: dict, providers: dict, due: list[dict],
                       phase=request["phase"], product_id=request.get("product_id"),
                       registry_body_sha256=registry.get("body_sha256"))
         _finish(root, reservation, report)
+        reservation["outcome"] = probe_outcome(report)
         reports.append(report)
         if report["ok"]:
             positive.append(dict(report, probe_reservation_id=reservation["reservation_id"]))
@@ -497,6 +507,7 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
                 and not (observation["contract"].get("coverage") or {}).get("provider_population_unverified")):
             return {"status": "no_remaining_primary_gaps", **health}
         return {"status": "unresolved_request_evidence_unavailable", **health}
+    queue_size = len(requests)
     if final_gaps:
         from cdr_final_gap_ingest import gap_scope, primary_observation, requests_for
         primary = primary_observation(state, run_date, observation)
@@ -507,7 +518,9 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
         if not requests:
             return {"status": "no_remaining_primary_gaps", **health}
     history = _history(root, run_date)
-    health.update(_schedule_health(requests, history, now))
+    pacing = dict(complete=health["request_sample_complete"] and len(requests) == queue_size,
+                  generation=health["selected_generation_id"])
+    health.update(_schedule_health(requests, history, now, **pacing))
     registers = [row for row in history if row["kind"] == "register"]
     if any((now - _timestamp(row["reserved_at"])).total_seconds() < 900 for row in registers):
         return {"status": "register_probe_cooldown", **health}
@@ -516,7 +529,7 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
         return {"status": "daily_probe_budget_exhausted", **health}
     limit = DAILY_PROBE_LIMIT if daily_pass else MAX_PROBES_PER_TICK
     rotation = now.astimezone(HOBART).date().toordinal() * limit if daily_pass else 0
-    due = _due_requests(requests, history, now, probe_limit=limit,
+    due = _due_requests(requests, history, now, probe_limit=limit, schedule=health["provider_recovery"],
                         rotation=rotation, multiple_per_provider=final_gaps)[:MAX_PROBES_PER_DAY - probe_count]
     if not due:
         return {"status": "provider_cooldown", **health}
@@ -533,7 +546,7 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
     health.update(providers_probed=len(probed_providers & unresolved_providers),
                   providers_not_probed=sorted(unresolved_providers - probed_providers),
                   provider_probe_coverage_complete=unresolved_providers <= probed_providers)
-    health.update(_schedule_health(requests, history, datetime.now(timezone.utc)))
+    health.update(_schedule_health(requests, history, datetime.now(timezone.utc), **pacing))
     if not positive:
         return {"status": "upstream_gaps_remain", "probes": reports, **health}
     allowed, reason = _capture_allowed(history, positive, now)
@@ -569,7 +582,9 @@ def _recover_locked(repo_root: Path, state: Path, now: datetime, launch: Callabl
     report.update(_coverage_health(selected or observation))
     current_requests = (selected or observation)["status"].get("unresolved_requests")
     report.update(_schedule_health(current_requests if isinstance(current_requests, list) else requests,
-                                   history, datetime.now(timezone.utc)))
+                                   history, datetime.now(timezone.utc),
+                                   complete=isinstance(current_requests, list) and report["request_sample_complete"],
+                                   generation=report["selected_generation_id"]))
     report["selection_advanced"] = bool(selected and selected["event"]["event_digest"] != observation["event"]["event_digest"])
     return report
 
