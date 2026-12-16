@@ -30,10 +30,10 @@ from app_payload_brands import (
     load_rba_holds,
     load_rba_series,
 )
+from app_payload_tier_identity import project_core_rate
 from app_payload_common import (
     APP_MIN_VERSION,
     BASE_DIR,
-    CORE_RATE_FIELDS,
     DEFAULT_REPO,
     DEFAULT_TAG,
     SCHEMA_VERSION,
@@ -41,7 +41,6 @@ from app_payload_common import (
     _RUN_DATE_RE,
     _app_payload,
     _is_blank,
-    compact,
     dated_tag,
     is_rolling_tag,
     section_filter,
@@ -381,9 +380,7 @@ def _compute_payload(
         section_rows = [r for r in rates if r.get("dataset") == section and section_filter(section, r, require_absolute=public_rates_enabled)]
         for r in section_rows:
             providers_seen.add(str(r.get("provider") or ""))
-        # The historical catalogue has a separately versioned scalar-only schema.
-        fields = (*CORE_RATE_FIELDS, "balance_scope_evidence") if section == "Savings" else CORE_RATE_FIELDS
-        compact_rows = [compact({k: r.get(k) for k in fields}) for r in section_rows]
+        compact_rows = [project_core_rate(r, section) for r in section_rows]
         if section == 'Savings':
             from cdr_tcu_balance_scope import mark_missing_evidence
             for row in compact_rows:
