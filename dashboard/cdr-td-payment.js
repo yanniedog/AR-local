@@ -106,7 +106,7 @@
     if (Object.prototype.hasOwnProperty.call(item, 'applicationFrequency') &&
         (typeof item.applicationFrequency !== 'string' || /[^\x00-\x7f]/.test(item.applicationFrequency))) return null;
     var label = paymentStatement(text, item);
-    if (!label || !isoDurationParts(term)) return null;
+    if (!label || !isoDurationParts(term) || (label !== 'at_maturity' && !periodFits(frequency, term))) return null;
     if (label === 'at_maturity') {
       if (appType === 'maturity' && !Object.prototype.hasOwnProperty.call(item, 'applicationFrequency')) return label;
       if (appType === 'maturity' && text === deferredInterest && durationOrder('P12M', frequency) === 0) return label;
@@ -116,8 +116,19 @@
     return appType === 'periodic' && TD_PAYMENT_FREQUENCIES[frequency] === label ? label : null;
   }
 
+  function periodFits(frequency, term) {
+    var order = durationOrder(frequency, term);
+    if (order !== null) return order <= 0;
+    var interval = isoDurationParts(frequency), duration = isoDurationParts(term);
+    if (!interval || !duration) return false;
+    if (interval.unit === 'day') return interval.count <= 28 * duration.count;
+    var longest = { 1: 31, 3: 92, 6: 184, 12: 366 };
+    return longest[interval.count] <= duration.count;
+  }
+
   function confirmedPayment(value, item, appType, frequency) {
     var text = collapseWs(value);
+    if (appType === 'periodic' && isoDurationParts(item.additionalValue) && !periodFits(frequency, item.additionalValue)) return null;
     var corroborated = corroboratedStatement(text, item, appType, frequency);
     if (corroborated) return corroborated;
     var explicitPeriodic = {
@@ -155,6 +166,16 @@
 
   function paymentTextForTerm(value, duration) {
     var text = collapseWs(value);
+    var offer = /^rate for a ([1-9][0-9]{0,3})(?: - ([1-9][0-9]{0,3}))? month term, (interest paid .+)$/.exec(text);
+    if (offer && typeof duration === 'string') {
+      var first = durationOrder('P' + offer[1] + 'M', duration);
+      var last = durationOrder('P' + (offer[2] || offer[1]) + 'M', duration);
+      if (first !== null && last !== null && first <= 0 && last >= 0) return offer[3];
+    }
+    var match = /^([0-9]{1,4}) (days?|months?)(?:,\s*(?:,\s*)?| td )(interest .+)$/.exec(text);
+    if (match && typeof duration === 'string' && durationOrder('P' + match[1] + match[2][0].toUpperCase(), duration) === 0) {
+      return match[3];
+    }
     var parts = /^(.*?) interest paid (.+)$/.exec(text);
     if (!parts) return text;
     var years = /^(\d+) years?$/.exec(parts[1]);
@@ -237,13 +258,14 @@
         named.add(exactDisclosure);
         return;
       }
-      var match = /^(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(paymentTextForTerm(value, item.additionalValue));
-      if ((text === 'interest paid monthly' || text === '12 months, interest paid monthly') && frequency === 'P6M' &&
+      var prose = text.replace(/\b(?:fees?|charges?|amounts?|credits?|funds|principal) (?:(?:is|are|was|were|must be|will be) )?(?:paid|payable|credited)\b/g, '');
+      var match = /^interest (?:paid )?(fortnightly|every 14 days|four weekly|four-weekly|every 28 days|monthly|quarterly|annually|half yearly|half-yearly|semi-annually|6 monthly|at maturity|on maturity)\.?$/.exec(paymentTextForTerm(value, item.additionalValue));
+      if (match && (text === 'interest paid monthly' || text === '12 months, interest paid monthly') && frequency === 'P6M' &&
           Number(termMonths) === 12 && (appType === 'maturity' || appType === 'periodic')) {
         named.add('monthly');
         reviewedOverride = true;
       } else if (match) named.add(labels[match[1]]);
-      else if (/\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)|(?:paid|payable|credited))\b/.test(text)) {
+      else if (/\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)|(?:paid|payable|credited))\b/.test(prose)) {
         unreviewedPaymentProse = true;
       }
     });
@@ -251,6 +273,7 @@
     if (disclosure) named.add(disclosure);
     if (unreviewedPaymentProse || named.size > 1) return 'unknown';
     var label = named.values().next().value;
+    if (appType === 'periodic' && cadence && isoDurationParts(termRef) && !periodFits(frequency, termRef)) return 'unknown';
     if (reviewedOverride) return label || 'unknown';
     if (label === 'fortnightly_or_monthly') return appType === 'periodic' && (cadence === 'fortnightly' || cadence === 'monthly') ? label : 'unknown';
     if (appType === 'maturity' || appType === 'at_maturity') {

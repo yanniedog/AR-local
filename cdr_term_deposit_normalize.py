@@ -26,7 +26,10 @@ _PAYMENT_LABELS = {
     "annually": "annually", "at maturity": "at_maturity", "on maturity": "at_maturity",
 }
 _PAYMENT_STATEMENT = re.compile(
-    r"(?:[\w -]+,\s*(?:,\s*)?|\d+ months? td )?interest (?:paid )?(" + "|".join(_PAYMENT_LABELS) + r")\.?"
+    r"interest (?:paid )?(" + "|".join(_PAYMENT_LABELS) + r")\.?"
+)
+_OTHER_PAYMENT = re.compile(
+    r"\b(?:fees?|charges?|amounts?|credits?|funds|principal) (?:(?:is|are|was|were|must be|will be) )?(?:paid|payable|credited)\b"
 )
 _PAYMENT_PROSE = re.compile(
     r"\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)"
@@ -49,6 +52,17 @@ def _lower(text: Any) -> str:
 def _payment_text(value: str, duration: Any) -> str:
     """Strip a term prefix only when it names this rate's exact duration."""
     text = " ".join(value.lower().split())
+    offer = re.fullmatch(
+        r"rate for a ([1-9][0-9]{0,3})(?: - ([1-9][0-9]{0,3}))? month term, (interest paid .+)", text)
+    if offer and isinstance(duration, str) and duration.isascii():
+        first, last = _duration_order(f"P{offer[1]}M", duration), _duration_order(f"P{offer[2] or offer[1]}M", duration)
+        if first is not None and last is not None and first <= 0 <= last:
+            return offer[3]
+    match = re.fullmatch(r"([0-9]{1,4}) (days?|months?)(?:,\s*(?:,\s*)?| td )(interest .+)", text)
+    if match and isinstance(duration, str) and duration.isascii():
+        unit = match[2][0].upper()
+        if _duration_order(f"P{match[1]}{unit}", duration) == 0:
+            return match[3]
     prefix, separator, disclosure = text.partition(" interest paid ")
     if not separator:
         return text
@@ -200,7 +214,7 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
         collapsed = _collapse_ws(value)
         exact = _EXACT_PAYMENT_DISCLOSURES.get(collapsed)
         match = _PAYMENT_STATEMENT.fullmatch(_payment_text(value, item.get("additionalValue")))
-        if (collapsed in {"interest paid monthly", "12 months, interest paid monthly"}
+        if (match and collapsed in {"interest paid monthly", "12 months, interest paid monthly"}
                 and frequency == "P6M" and term_months == 12
                 and app_type in {"maturity", "periodic"}):
             explicit.add("monthly")
@@ -209,7 +223,7 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
             explicit.add(exact)
         elif match:
             explicit.add(_PAYMENT_LABELS[match[1]])
-        elif _PAYMENT_PROSE.search(collapsed):
+        elif _PAYMENT_PROSE.search(_OTHER_PAYMENT.sub("", collapsed)):
             unreviewed_payment_prose = True
     disclosure = _product_payment_disclosure(product_description, app_type, cadence, term_months, item.get("additionalValue"))
     if disclosure:
@@ -217,6 +231,8 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
     if unreviewed_payment_prose or len(explicit) > 1:
         return "unknown"
     named = next(iter(explicit), None)
+    if app_type == "periodic" and cadence and _iso_duration_parts(term_ref) and not _period_fits(frequency, term_ref):
+        return "unknown"
     if reviewed_override:
         return named or "unknown"
     if named == "fortnightly_or_monthly":
@@ -322,7 +338,7 @@ def _corroborated_statement(text: str, item: Mapping[str, Any], app_type: str, f
                                               and item["applicationFrequency"].isascii()):
         return None
     label = _payment_statement(text, item)
-    if not label or not _iso_duration_parts(term):
+    if not label or not _iso_duration_parts(term) or (label != "at_maturity" and not _period_fits(frequency, term)):
         return None
     if label == "at_maturity":
         if app_type == "maturity" and "applicationFrequency" not in item:
@@ -335,9 +351,26 @@ def _corroborated_statement(text: str, item: Mapping[str, Any], app_type: str, f
     return label if app_type == "periodic" and PAYMENT_FREQUENCY_CADENCES.get(frequency) == label else None
 
 
+def _period_fits(frequency: str, term: Any) -> bool:
+    """Require at least one payment. Bound mixed units without assuming a start date."""
+    order = _duration_order(frequency, term)
+    if order is not None:
+        return order <= 0
+    interval, duration = _iso_duration_parts(frequency), _iso_duration_parts(term)
+    if not interval or not duration:
+        return False
+    if interval[0] == "day":
+        return interval[1] <= 28 * duration[1]
+    # Maximum calendar span of each supported monthly payment interval.
+    return {1: 31, 3: 92, 6: 184, 12: 366}.get(interval[1], float("inf")) <= duration[1]
+
+
 def _confirmed_payment(value: str, item: Mapping[str, Any], app_type: str, frequency: str) -> Optional[str]:
     """Recognise complete disclosures only when the structured payment fields corroborate them."""
     text = _collapse_ws(value)
+    term_ref = item.get("additionalValue")
+    if app_type == "periodic" and _iso_duration_parts(term_ref) and not _period_fits(frequency, term_ref):
+        return None
     corroborated = _corroborated_statement(text, item, app_type, frequency)
     if corroborated:
         return corroborated

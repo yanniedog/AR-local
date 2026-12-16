@@ -93,3 +93,34 @@ def test_cadence_prose_uses_the_same_numeric_alphabet_as_iso_fields():
     statement = day_rate["additionalInfo"].replace("31 day", "3\u0661 day")
     assert statement != day_rate["additionalInfo"]
     check_both([({**day_rate, "additionalInfo": statement}, "unknown")])
+
+
+def test_periodic_frequency_must_fit_the_observed_term():
+    monthly = next(c["fields"] for c in CASES if c["provider"] == "Auswide Bank Ltd" and c["expected"] == "monthly")
+    six = next(c["fields"] for c in CASES if c["provider"] == "Beyond Bank Australia" and c["expected"] == "semi_annually")
+    check_both([
+        ({**six, "additionalValue": "P3M"}, "unknown"),
+        ({**six, "additionalValue": "P6M"}, "semi_annually"),
+        ({**monthly, "additionalValue": "P7D"}, "unknown"),
+        ({**monthly, "additionalValue": "P31D"}, "monthly"),
+    ])
+
+
+def test_payment_prefix_and_unrelated_words():
+    monthly = next(c["fields"] for c in CASES if c["provider"] == "Auswide Bank Ltd" and c["expected"] == "monthly")
+    term = {**monthly, "additionalValue": "P1Y"}
+    check_both([
+        ({**term, "additionalInfo": "6 months, interest paid monthly"}, "unknown"),
+        ({**term, "additionalInfo": "6 month TD interest paid monthly"}, "unknown"),
+        ({**term, "additionalInfo": "If approved, interest paid monthly"}, "unknown"),
+        ({**term, "additionalInfo": "12 months, interest paid monthly"}, "monthly"),
+        ({**term, "additionalInfo": "12 month TD interest paid monthly"}, "monthly"),
+        ({**term, "additionalInfo": "012 month TD interest paid monthly"}, "monthly"),
+        ({**term, "additionalInfo": "Rate for a 12 month term, interest paid monthly"}, "monthly"),
+        ({**term, "additionalInfo": "Rate for a 13 - 24 month term, interest paid monthly."}, "unknown"),
+        ({**term, "additionalInfo": "Rate for a 6 - 12 month term, interest paid monthly."}, "monthly"),
+        ({**term, "tiers": [{"additionalInfo": "No fees payable on withdrawal"}]}, "monthly"),
+        ({**term, "tiers": [{"additionalInfo": "The amount will be credited to the account."}]}, "monthly"),
+        ({**term, "tiers": [{"additionalInfo": "A credit is paid in full."}]}, "monthly"),
+        ({**term, "tiers": [{"additionalInfo": "No fees payable. Interest credited quarterly."}]}, "unknown"),
+    ])
