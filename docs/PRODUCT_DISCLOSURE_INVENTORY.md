@@ -11,4 +11,6 @@ The daily build emits the per-product inventory with every new edition. A separa
 
 Older editions without inventories are reconstructed for inspection. If any product includes an inventory, all products must include one. A missing inventory on a single product then fails reconciliation.
 
+Where provider observations are absent, `summary.providers` and `unresolvedProviders` are null. The audit keeps the original failure groups in `providerFailures`. Multiple groups can refer to a single provider.
+
 Resolve gaps at source, then rebuild a new immutable revision. A green inventory run establishes accounting only. It cannot supply terms a bank has withheld or turn a linked PDF into a verified rule.

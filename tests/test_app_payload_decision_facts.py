@@ -2,6 +2,7 @@ import copy
 import gzip
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -86,6 +87,18 @@ def test_fee_coverage_reuses_existing_references_without_mutating_evidence():
     assert facts["feeRefs"] == {"close": [0], "review": [0], "keep": [1]}
     assert facts["coverage"]["terms"] == "document"
     assert detail == old
+
+
+def test_legacy_audit_reports_original_failure_groups_without_inventing_provider_counts():
+    root = Path(__file__).resolve().parents[1] / "docs/evidence/backup-observation-20260911/publication"
+    core, details = (json.loads(gzip.decompress((root / f"v1-{kind}.json.gz").read_bytes()))
+                     for kind in ("core", "details"))
+    report = audit(core, details)
+    assert report["summary"]["products"] == len(details["products"])
+    assert report["summary"]["providers"] is None
+    assert report["unresolvedProviders"] is None
+    assert report["providerFailures"] == core["coverage"]["provider_failures"]
+    assert report["summary"]["providerFailureGroups"] == len(core["coverage"]["provider_failures"]) > 0
 
 
 def test_daily_audit_checks_selected_head_content_and_coverage():

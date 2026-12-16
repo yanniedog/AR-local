@@ -77,13 +77,19 @@ def audit(core, details):
     # product must carry its own inventory, including those with no rates.
     published = sum("decisionFacts" in p for p in products.values())
     drift = [k for k, v in products.items() if v.get("decisionFacts") != facts[k]] if published else []
-    providers = core["coverage"]["provider_observations"]
+    coverage = core.get("coverage") or {}
+    providers = coverage.get("provider_observations")
+    # Older editions only provide failure groups. A single provider can
+    # appear in several groups, so they cannot stand in for provider counts.
+    failures = coverage.get("provider_failures") or coverage.get("failures") or []
     summary = {"date": core["run_date"], **disclosure_counts(facts.values()),
-               "providers": Counter(p["state"] for p in providers),
+               "providers": Counter(p["state"] for p in providers) if providers else None,
+               "providerFailureGroups": len(failures),
                "missingDetailRows": sum(missing.values()),
                "publishedInventories": published,
                "inconsistentInventories": len(drift)}
-    return {"summary": summary, "unresolvedProviders": [p for p in providers if p["state"] != "complete"],
+    return {"summary": summary, "providerFailures": failures,
+            "unresolvedProviders": [p for p in providers if p["state"] != "complete"] if providers else None,
             "missingDetails": missing, "inconsistent": drift, "inventory": facts}
 
 
@@ -100,7 +106,7 @@ def main():
         raise SystemExit("No current Hobart edition. Audit retained for selected date.")
     if report["missingDetails"] or report["inconsistent"]:
         raise SystemExit("Incomplete or inconsistent row mapping. Inspect the inventory.")
-    if report["unresolvedProviders"] or report["summary"]["missingFields"]:
+    if report["unresolvedProviders"] != [] or report["providerFailures"] or report["summary"]["missingFields"]:
         print("::warning::Unresolved disclosures or providers. Inventory is not full financial coverage.")
 
 
