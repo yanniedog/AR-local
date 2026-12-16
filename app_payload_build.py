@@ -6,6 +6,7 @@ import json
 import math
 import os
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -188,6 +189,13 @@ def attach_ongoing_rates(
             comp["ongoing_rate"] = ongoing
 
 
+@dataclass(frozen=True)
+class _EncodedDetails:
+    """Only for packages without downstream product-level readers."""
+    wire: bytes
+    browse: bool
+
+
 def build_payload(
     exports_dir: Path,
     out_dir: Path,
@@ -219,6 +227,8 @@ def build_payload(
         include_history=is_rolling_tag(tag),
         contract_coverage=contract_coverage,
         public_rates_enabled=public_rates_root is not None,
+        encode_details=all(root is None for root in (
+            terms_root, executable_root, executable_v2_root, executable_v3_root, executable_v4_root)),
     )
     if source_observation:
         data['source_observation'] = dict(source_observation)
@@ -329,6 +339,7 @@ def _compute_payload(
     contract_coverage: Optional[Mapping[str, Any]] = None,
     public_rates_enabled: bool = False,
     archive_snapshot: bool = False,
+    encode_details: bool = False,
 ) -> Dict[str, Any]:
     """Parse the run's exports into the (tag-independent) payload data.
 
@@ -470,6 +481,17 @@ def _compute_payload(
         search_index = app_payload_mobile.build_search_index(
             all_core_rows, details["products"], run_date=run_date, schema_version=SCHEMA_VERSION
         )
+    # Search was the last reader of the product graph on the standard path.
+    # Keep only the exact wire bytes while aggregating history and running Node.
+    counts = latest.get("banks_counts") or banks.get("counts") or {}
+    del products, banks, rates, section_rows
+    if encode_details:
+        from app_payload_core_budget import gzip_core
+        from app_payload_browse import MAX_DETAILS_DECODED
+        details = _EncodedDetails(gzip_core(details, max_decoded=MAX_DETAILS_DECODED),
+                                  details.get("detail_schema_version") == 2)
+        del details_products
+    if include_history:
         spread = app_payload_bank_spread.BankSpreadHistory(
             app_payload_mobile._history_dates(exports_dir, run_date),
             run_date=run_date, schema_version=SCHEMA_VERSION,
@@ -506,7 +528,6 @@ def _compute_payload(
     if monograms:
         print(f"[app_payload] provider artwork missing run_date={run_date}: {json.dumps(monograms)}", flush=True)
 
-    counts = latest.get("banks_counts") or banks.get("counts") or {}
     return {
         "core": core,
         "details": details,
@@ -565,7 +586,7 @@ def _package_payload(
 
 def _package(
     core: Dict[str, Any],
-    details: Dict[str, Any],
+    details: Dict[str, Any] | _EncodedDetails,
     run_date: str,
     out_dir: Path,
     *,
@@ -607,7 +628,13 @@ def _package(
         transfer_overhead=ASSET_ENC_OVERHEAD if enc_key else 0,
         max_decoded=MAX_CORE_DECODED,
     )
-    details_wire = gzip_core(details, max_decoded=MAX_DETAILS_DECODED)
+    if isinstance(details, _EncodedDetails):
+        if any(root is not None for root in (executable_root, executable_v2_root, executable_v3_root, executable_v4_root)):
+            raise ValueError("Executable packaging requires original product details")
+        details_wire, browse = details.wire, details.browse
+    else:
+        details_wire = gzip_core(details, max_decoded=MAX_DETAILS_DECODED)
+        browse = details.get("detail_schema_version") == 2
     out_dir.mkdir(parents=True, exist_ok=True)
     files: Dict[str, Any] = {
         "core": _asset(out_dir, "core", run_date, core_wire, release_base, enc_key),
@@ -713,7 +740,7 @@ def _package(
         add_packed_asset(manifest, catalogue, out_dir, release_base, enc_key, _asset)
     return finish_manifest(
         manifest, out_dir, core_wire, details_wire,
-        include_browse=details.get("detail_schema_version") == 2 and not enc_key,
+        include_browse=browse and not enc_key,
     )
 
 
@@ -851,6 +878,8 @@ def build_and_publish_dual(
             logo_state_dir=state_dir,
             contract_coverage=contract_coverage,
             public_rates_enabled=public_rates_root is not None,
+            encode_details=all(root is None for root in (
+                terms_root, executable_root, executable_v2_root, executable_v3_root, executable_v4_root)),
         )
         if source_observation:
             data["source_observation"] = dict(source_observation)
