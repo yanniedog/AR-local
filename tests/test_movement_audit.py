@@ -1,4 +1,5 @@
 """Observed Maitland change and negative controls over isolated copies of those rows."""
+import gzip
 import json
 from pathlib import Path
 import sys
@@ -160,3 +161,26 @@ def test_cli_rejects_interrupted_chain(tmp_path, history, monkeypatch, capsys):
 def test_duplicate_edition_is_invalid():
     with pytest.raises(RevisionError, match="unique edition"):
         audit._requests([(LATEST, 1), (LATEST, 1)])
+
+
+@pytest.mark.parametrize("day", [FIRST, LATEST])
+@pytest.mark.parametrize("index", [61.0, "61", None, True, -1, 2**53])
+def test_invalid_occurrence_cannot_disambiguate_a_product(tmp_path, history, day, index):
+    rows = _rows(history, day)
+    rows.append(dict(rows[0], rate_index=index, term_months="12"))
+    [issue] = _check(tmp_path, history)["findings"]
+    assert issue["reason"] == "invalid_price_or_position"
+    assert issue["observation"] == day
+
+
+@pytest.mark.parametrize("bad_member", [gzip.compress(b"{}")[:-4], b"\x1f\x8b\x08" + bytes(7) + b"\x07"])
+def test_unreadable_gzip_after_digest_check_is_input_failure(tmp_path, history, monkeypatch, capsys, bad_member):
+    root, pin = _mirror(tmp_path, history)
+    monkeypatch.setattr(sys, "argv", ["replay", str(root), "--index-sha256", pin, "--edition", LATEST + "=1"])
+    # Supply a malformed member at the verified-bytes boundary. Truncating the
+    # file in the mirror itself only exercises the earlier descriptor check.
+    monkeypatch.setattr("app_payload_history_census._core_bytes", lambda *_: bad_member)
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as stopped:
+        audit.main(repo=REPO)
+    assert stopped.value.code == 2 and capsys.readouterr().out == ""

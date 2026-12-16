@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 import re
+import zlib
 
 from app_payload_bank_rates import rate_percent
 from app_payload_common import DEFAULT_REPO, VALID_SECTIONS
@@ -96,10 +97,13 @@ def _observations(core, claims):
     observations = defaultdict(list)
     for section, products in wanted.items():
         rows = [row for row in _rates(core, section) if row.get("product_key") in products]
+        # JSON 61 and 61.0 have the same JS numeric position. A malformed
+        # sibling cannot establish that the selected occurrence was unique.
+        invalid = {row["product_key"] for row in rows
+                   if type(row.get("rate_index")) is not int or not 0 < row["rate_index"] < 2**53}
         repeated = reused_occurrences(rows)
         for row in rows:
-            index = row.get("rate_index")
-            valid = (type(index) is int and comparable(row, repeated)
+            valid = (row["product_key"] not in invalid and comparable(row, repeated)
                      and row.get("exact_alert_eligible", True) is True)
             value = rate_percent(row.get("rate")) if valid else None
             observations[section, tier_signature(row)].append(None if value is None else value / 100)
@@ -207,7 +211,7 @@ def main(*, repo=DEFAULT_REPO):
                 raise RevisionError("Expected YYYY-MM-DD=COUNT")
             editions.append((day, int(count)))
         result = audit(args.mirror, editions, index_sha256=args.index_sha256, repo=repo)
-    except (OSError, RevisionError, ValueError, TypeError, OverflowError, KeyError) as exc:
+    except (OSError, EOFError, zlib.error, RevisionError, ValueError, TypeError, OverflowError, KeyError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, allow_nan=False, separators=(",", ":")))
     return int(bool(result["findings"]))
