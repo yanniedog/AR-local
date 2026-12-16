@@ -30,7 +30,7 @@ _PAYMENT_STATEMENT = re.compile(
 )
 _PAYMENT_PROSE = re.compile(
     r"\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)"
-    r"|(?:paid|payable|credited)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|(?:at|on) maturity))\b"
+    r"|(?:paid|payable|credited))\b"
 )
 _INCOME_PLUS_MONTHLY_DISCLOSURE = "make a regular income on your savings with interest paid monthly."
 _INVESTMENT_PLUS_DISCLOSURE = (
@@ -262,12 +262,12 @@ _DAILY_PAYMENT = re.compile(
     r"(?:minimum investment amount and account balance is \$1000\. )?"
     r"interest is calculated on the daily closing balance of your account and paid (monthly|at the end of the term)\."
 )
-_TERM_SUFFIX = re.compile(r"interest paid (at maturity|annually)\s*-\s*([1-9]\d{0,3}) months?")
+_TERM_SUFFIX = re.compile(r"interest paid (at maturity|annually)\s*-\s*([1-9][0-9]{0,3}) months?")
 _FIXED_PAYMENT = re.compile(
-    r"([1-9]\d{0,3}) (day|month) fixed term deposit with interest paid (at maturity|monthly|annually)"
+    r"([1-9][0-9]{0,3}) (day|month) fixed term deposit with interest paid (at maturity|monthly|annually)"
 )
 _PERIODIC_OPTION = re.compile(
-    r"([1-9]\d{0,3}) month term option - (annual|6 monthly) interest payment option\. "
+    r"([1-9][0-9]{0,3}) month term option - (annual|6 monthly) interest payment option\. "
     r"(6|12) monthly interest is paid evenly (6|12) months and at maturity\.(?: rate is on per annum basis\.)?"
 )
 _DEFERRED_INTEREST = (

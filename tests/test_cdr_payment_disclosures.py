@@ -81,5 +81,15 @@ def test_malformed_structured_values_and_short_tier_disclosures_block_inference(
         {**maturity, "additionalValue": "P\u0660\u0661D"},
         {**monthly, "tiers": [{"additionalInfo": "Paid on maturity"}]},
         {**monthly, "tiers": [{"additionalInfo": "Credited quarterly"}]},
+        {**monthly, "tiers": [{"additionalInfo": "Paid every 3 months"}]},
+        {**monthly, "tiers": [{"additionalInfo": "Payable every 6 months"}]},
+        {**monthly, "tiers": [{"additionalInfo": "Paid 6 monthly"}]},
         {**maturity, "tiers": [{"additionalInfo": "Credited monthly"}]},
     )])
+
+
+def test_cadence_prose_uses_the_same_numeric_alphabet_as_iso_fields():
+    day_rate = next(c["fields"] for c in CASES if c["provider"] == "Heartland" and c["fields"]["additionalValue"] == "P31D")
+    statement = day_rate["additionalInfo"].replace("31 day", "3\u0661 day")
+    assert statement != day_rate["additionalInfo"]
+    check_both([({**day_rate, "additionalInfo": statement}, "unknown")])

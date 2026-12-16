@@ -80,17 +80,17 @@
     }
     var daily = /^(?:minimum investment amount and account balance is \$1000\. )?interest is calculated on the daily closing balance of your account and paid (monthly|at the end of the term)\.$/.exec(text);
     if (daily && item.calculationFrequency === 'P1D') return daily[1] === 'monthly' ? 'monthly' : 'at_maturity';
-    var fixed = /^([1-9]\d{0,3}) (day|month) fixed term deposit with interest paid (at maturity|monthly|annually)$/.exec(text);
+    var fixed = /^([1-9][0-9]{0,3}) (day|month) fixed term deposit with interest paid (at maturity|monthly|annually)$/.exec(text);
     if (fixed && durationOrder('P' + fixed[1] + fixed[2][0].toUpperCase(), term) === 0) {
       return fixed[3] === 'at maturity' ? 'at_maturity' : fixed[3];
     }
-    var suffix = /^interest paid (at maturity|annually)\s*-\s*([1-9]\d{0,3}) months?$/.exec(text);
+    var suffix = /^interest paid (at maturity|annually)\s*-\s*([1-9][0-9]{0,3}) months?$/.exec(text);
     if (suffix && durationOrder('P' + suffix[2] + 'M', term) === 0) return suffix[1] === 'at maturity' ? 'at_maturity' : suffix[1];
     if (/^interest (?:is )?paid on maturity into a (?:beyond bank savings account of your choice|nominated account)\.$/.test(text)) {
       return 'at_maturity';
     }
     if (text === 'interest is paid 6 monthly into a nominated account.') return 'semi_annually';
-    var option = /^([1-9]\d{0,3}) month term option - (annual|6 monthly) interest payment option\. (6|12) monthly interest is paid evenly (6|12) months and at maturity\.(?: rate is on per annum basis\.)?$/.exec(text);
+    var option = /^([1-9][0-9]{0,3}) month term option - (annual|6 monthly) interest payment option\. (6|12) monthly interest is paid evenly (6|12) months and at maturity\.(?: rate is on per annum basis\.)?$/.exec(text);
     if (option && durationOrder('P' + option[1] + 'M', term) === 0) {
       var interval = option[2] === 'annual' ? '12' : '6';
       if (interval === option[3] && interval === option[4] && Number(interval) <= Number(option[1])) {
@@ -243,7 +243,7 @@
         named.add('monthly');
         reviewedOverride = true;
       } else if (match) named.add(labels[match[1]]);
-      else if (/\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)|(?:paid|payable|credited)\s+(?:fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually|(?:at|on) maturity))\b/.test(text)) {
+      else if (/\b(?:interest\b.*\b(?:paid|payment|maturity|fortnightly|weekly|monthly|quarterly|annually|annual|semi[- ]annually)|(?:paid|payable|credited))\b/.test(text)) {
         unreviewedPaymentProse = true;
       }
     });
