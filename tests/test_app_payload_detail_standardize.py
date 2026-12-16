@@ -325,9 +325,11 @@ def test_end_to_end_compute_payload_and_budget_preserve_legacy_and_enrich_core_a
     details = data["details"]
     assert details["schema_version"] == 1
     assert details["detail_schema_version"] == 2
+    assert details["decision_measurement_version"] == 1
     assert details["products"]
 
     for pk, entry in details["products"].items():
+        assert entry["decisionFacts"]["measurementVersion"] == 1
         assert "standardized" in entry
         assert entry["standardized"]["productKey"] == pk
         assert "fees" in entry and "links" in entry
