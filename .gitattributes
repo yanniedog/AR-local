@@ -1,4 +1,5 @@
 deploy/pi/*.sh text eol=lf
+contracts/browse-compiler.cjs text eol=lf
 deploy/pi/*.sudoers text eol=lf
 contracts/provider-participation/** -text whitespace=cr-at-eol
 

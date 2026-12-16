@@ -28,8 +28,10 @@ from app_payload_provider_avatar import provider_avatar
 CORE_UTILIZATION_TARGET = 0.80
 
 
-def gzip_core(obj: Any) -> bytes:
+def gzip_core(obj: Any, *, max_decoded: int | None = None) -> bytes:
     raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if max_decoded is not None and len(raw) > max_decoded:
+        raise ValueError(f"Decoded mobile payload bytes {len(raw)} exceed {max_decoded}")
     return gzip.compress(raw, compresslevel=9, mtime=0)
 
 

@@ -624,8 +624,9 @@ def _package(
     release_base = f"https://github.com/{repo}/releases/download/{tag}"
     from app_payload_bank_history_asset import ASSET_KIND, NAMESPACE, critical_core, encode_envelope
     catalogue = core.get(NAMESPACE)
-    from app_payload_core_budget import core_budget_manifest_entry, fit_core_to_budget
-    from app_payload_network_budget import CORE_MAX_BYTES
+    from app_payload_core_budget import core_budget_manifest_entry, fit_core_to_budget, gzip_core
+    from app_payload_browse import compile_browse, MAX_CORE_DECODED, MAX_DETAILS_DECODED
+    from app_payload_network_budget import CORE_MAX_BYTES, MANIFEST_MAX_BYTES
     from payload_crypto import ASSET_ENC_OVERHEAD
 
     # Fit before touching out_dir so a refuse-on-omit failure cannot leave a
@@ -635,10 +636,15 @@ def _package(
         CORE_MAX_BYTES,
         transfer_overhead=ASSET_ENC_OVERHEAD if enc_key else 0,
     )
+    # The canonical core is a single gzip member. Its trailer records the
+    # exact JSON byte length for these bounded assets, including Unicode.
+    if int.from_bytes(core_wire[-4:], "little") > MAX_CORE_DECODED:
+        raise ValueError("Decoded mobile core exceeds its startup budget")
+    details_wire = gzip_core(details, max_decoded=MAX_DETAILS_DECODED)
     out_dir.mkdir(parents=True, exist_ok=True)
     files: Dict[str, Any] = {
         "core": _asset(out_dir, "core", run_date, core_wire, release_base, enc_key),
-        "details": _asset(out_dir, "details", run_date, _gzip_bytes(details), release_base, enc_key),
+        "details": _asset(out_dir, "details", run_date, details_wire, release_base, enc_key),
     }
     if is_rolling_tag(tag) and search_index and search_index.get("products"):
         files["search_index"] = _asset(
@@ -738,7 +744,13 @@ def _package(
         from app_payload_bank_history_packed_asset import add_packed_asset
         add_ready_asset(manifest, catalogue, out_dir, release_base, enc_key, _asset)
         add_packed_asset(manifest, catalogue, out_dir, release_base, enc_key, _asset)
-    manifest_text = json.dumps(manifest, indent=2, ensure_ascii=False)
+    if details.get("detail_schema_version") == 2 and not enc_key:
+        projection = compile_browse(out_dir, files)
+        if projection is not None:
+            candidate = {**manifest, "browse_v1": projection}
+            if len(json.dumps(candidate, separators=(",", ":"), ensure_ascii=False).encode()) <= MANIFEST_MAX_BYTES:
+                manifest = candidate
+    manifest_text = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False)
     from app_payload_network_budget import validate_payload_network_budget
 
     transfer_report = validate_payload_network_budget(
