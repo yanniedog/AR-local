@@ -170,10 +170,12 @@ def test_wire_record_preserves_all_occurrences_at_their_original_coordinates():
     expected = original_offer_evidence(item, None)
     wire = build_details([item])["retained"]["offerEvidence"]
     assert wire["schemaVersion"] == 2 and wire["sourceSha256"] == expected["sourceSha256"]
-    assert len(wire["entries"]) == len(expected["entries"])
-    for i, ((rate, bands), original) in enumerate(zip(wire["entries"], expected["entries"])):
+    assert wire["count"] == len(wire["entries"]) == len(expected["entries"])
+    for i, ((index, rate, count, bands), original) in enumerate(zip(wire["entries"], expected["entries"])):
+        assert index == i and count == len(bands)
+        assert [band[0] for band in bands] == list(range(count))
         pointer = f"{wire['path']}/{i}"
-        tiers = [dict(tierSourcePointer=f"{pointer}/tiers/{j}", **decode(band, tier_fields))
+        tiers = [dict(tierSourcePointer=f"{pointer}/tiers/{j}", **decode(band[1:], tier_fields))
                  for j, band in enumerate(bands)]
         assert original == dict(rateSourcePointer=pointer, rateIndex=i + 1, rateFamily="deposit",
                                 tiers=tiers, **decode(rate, rate_fields))
@@ -187,7 +189,7 @@ def test_presence_bits_distinguish_absent_null_blank_and_zero():
     item = dict(product(), public_pricing_source_json=capture_pricing_source(json.dumps(raw).encode()))
     value = offer_evidence(item, None)
     assert value["schemaVersion"] == 2
-    assert value["entries"][0][1] == [[0], [2, None], [1, ""], [7, "0", "", "USD"]]
+    assert value["entries"][0][3] == [[0, 0], [1, 2, None], [2, 1, ""], [3, 7, "0", "", "USD"]]
 
 
 def test_never_elide_sparse_pointers_or_unrecognised_fields():

@@ -129,6 +129,8 @@ def packed_offer_evidence(envelope: dict | None) -> dict | None:
     The low nine rate bits and low five band bits follow _RATE_FIELDS and
     _BAND_FIELDS respectively. These column orders are frozen for version 2.
     A present field always consumes one value, including nulls and blanks.
+    Keep zero-based source positions and counts to reject reordered or
+    incomplete arrays even when an incorrect package was freshly signed.
     """
     if not envelope or set(envelope) != {"schemaVersion", "sourceSha256", "entries"}:
         return envelope
@@ -151,9 +153,9 @@ def packed_offer_evidence(envelope: dict | None) -> dict | None:
             if (tier.get("tierSourcePointer") != f"{pointer}/tiers/{j}"
                     or set(tier).difference(_BAND_FIELDS, ("tierSourcePointer",))):
                 return envelope
-            tiers.append(_values(tier, _BAND_FIELDS))
-        rows.append([_values(entry, _RATE_FIELDS), tiers])
-    return dict(schemaVersion=2, sourceSha256=envelope["sourceSha256"], path=path, entries=rows)
+            tiers.append([j, *_values(tier, _BAND_FIELDS)])
+        rows.append([i, _values(entry, _RATE_FIELDS), len(tiers), tiers])
+    return dict(schemaVersion=2, sourceSha256=envelope["sourceSha256"], path=path, count=len(rows), entries=rows)
 
 
 def _values(row: dict, columns: tuple[str, ...]) -> list:
