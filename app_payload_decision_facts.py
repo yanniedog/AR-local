@@ -12,7 +12,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from urllib.parse import urlsplit
 
-from app_payload_bonus_measurements import measurements
+from app_payload_bonus_measurements import measurements, waived
 
 # Match amounts only next to a deposit verb. A tier cap, balance, fee or
 # interest percentage elsewhere in the clause must not become a deposit.
@@ -122,11 +122,23 @@ def _coverage(detail):
     return coverage
 
 
+def _deposit_amounts(text):
+    return {int(m[1].replace(",", "")) * 100 + int((m[2] or "").ljust(2, "0"))
+            for pattern in _DEPOSIT for m in pattern.finditer(text) if not waived(m)}
+
+
 def disclosure_hints(texts):
-    amounts = sorted({int(m[1].replace(",", "")) * 100 + int((m[2] or "").ljust(2, "0"))
-                      for text in texts for pattern in _DEPOSIT for m in pattern.finditer(text)})
+    amounts = sorted({n for text in texts for n in _deposit_amounts(text)})
     signals = [key for key, pattern in _SIGNALS.items() if any(re.search(pattern, t) for t in texts)]
     return amounts, signals
+
+
+def scoped_measurements(sources):
+    """An amount or measurement on one source cannot fill a sibling source."""
+    clues = measurements(sources)
+    known = {ref for clue in clues for ref in clue["sources"]}
+    unknown = [ref for ref, text in sources if text and ref not in known and not _deposit_amounts(text)]
+    return {"measurements": clues, **({"unparsedSources": unknown} if unknown else {})}
 
 
 def _bonus(row, detail, duplicate):
@@ -142,13 +154,14 @@ def _bonus(row, detail, duplicate):
     sources.extend((n, _text(e.get("text"))) for n, e in related if not e.get("tierSourcePointer"))
     texts = {s for _, s in sources if s}
     amounts, signals = disclosure_hints(texts)
-    clues = measurements(sources) if not unresolved else []
-    amounts = sorted(set(amounts) | {m["value"] for m in clues if m["kind"] == "spendMeCents"})
+    observations = scoped_measurements(sources) if not unresolved else {"measurements": []}
+    amounts = sorted(set(amounts) | {m["value"] for m in observations["measurements"]
+                                    if m["kind"] == "spendMeCents"})
     state = ("unscoped" if unresolved else "conflict" if len(amounts) > 1 else
              "missing" if not texts else "review")
     return {"rateIndex": index if type(index) is int else None, "state": state,
             "sources": [ref for ref, s in sources if s], "depositCents": amounts,
-            "signals": signals, "measurements": clues if state == "review" else []}
+            "signals": signals, **observations}
 
 
 def decision_inventory(products, sections):
@@ -198,7 +211,7 @@ def disclosure_counts(inventories):
             kinds = {m["kind"] for m in bonus.get("measurements", [])}
             measurements_by_kind.update(sorted(kinds))
             measured += bool(kinds)
-            unparsed += bonus["state"] == "review" and not (kinds or bonus["depositCents"])
+            unparsed += bonus["state"] == "review" and bool(bonus.get("unparsedSources"))
     return {"products": total, "missingFields": gaps, "bonusRows": sum(statuses.values()),
             "bonusStatus": statuses, "depositMentions": mentions, "measuredBonusRows": measured,
             "unparsedReviewRows": unparsed, "rowsByMeasurement": measurements_by_kind}

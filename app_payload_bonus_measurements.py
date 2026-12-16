@@ -19,11 +19,33 @@ _ALLOWANCES = (
 )
 
 
+_WAIVED_BEFORE = re.compile(
+    r"\b(?:(?:not required|no need|(?:do not|don['\u2019]t) (?:need|have)) to (?:make )?|"
+    r"(?:no need for|without (?:making|requiring)|(?:do not|don['\u2019]t) require) )"
+    r"(?:(?:a single|at least one|at least 1) (?:eligible )?)?$")
+_WAIVED_AFTER = re.compile(
+    r"(?: (?:of )?(?:(?:at least|a minimum of) )?(?:aud )?\$[\d,]+(?:\.\d{1,2})?)?"
+    r"(?: (?:each|per|a) (?:calendar )?month)? "
+    r"(?:(?:(?:is|are) not|(?:isn|aren)['\u2019]t|no longer) (?:required|necessary|needed|mandatory)|"
+    r"(?:(?:is|are) )?(?:optional|waived))\b")
+_NO_ACTION_NEEDED = re.compile(r" (?:(?:is|are) )?(?:required|necessary|needed|mandatory)\b")
+
+
+def waived(match, *, zero=False):
+    """Only inspect the immediate predicate. A waiver can sit next to an affirmative rule."""
+    text = match.string
+    return bool(_WAIVED_BEFORE.search(text, max(0, match.start() - 90), match.start())
+                or _WAIVED_AFTER.match(text, match.end())
+                or (zero and _NO_ACTION_NEEDED.match(text, match.end())))
+
+
 def withdrawal_limits(text):
     """Ignore general access and fee wording when extracting count clues."""
-    limits = {0} if _NO_WITHDRAWALS.search(text) else set()
+    limits = {0 for m in _NO_WITHDRAWALS.finditer(text) if not waived(m, zero=True)}
     for pattern in _ALLOWANCES:
         for match in pattern.finditer(text):
+            if waived(match):
+                continue
             count = match["count"]
             limits.add(_NUMBERS[count] if count in _NUMBERS else int(count))
     return sorted(limits)
@@ -35,12 +57,14 @@ _BONUS_CAP = re.compile(
     r"applies only on balances up to|bonus interest paid on portion of account balance up to) " + _AMOUNT)
 _SHARED = re.compile(r"\b(up to|exceeding) a combined balance of " + _AMOUNT)
 _GROWTH = (
-    re.compile(r"\bgrow " + _AMOUNT + r" by last business day of month\b"),
-    re.compile(r"\bgrow (?:your |their )?(?:(?:total )?(?:save account balances?|savings|account balance|balance|account) by )"
-               r"(?:at least |a minimum of )?" + _AMOUNT),
+    # This abbreviated term is published verbatim. Never interpret a bare
+    # "grow $X" inside an unrelated product or rewards sentence.
+    re.compile(r"^grow " + _AMOUNT + r" by last business day of month\.?$"),
+    re.compile(r"\bgrow (?:your |their )?(?:total )?(?:save account balances?|savings|account balance|balance|account) "
+               r"by (?:at least |a minimum of )?" + _AMOUNT),
     re.compile(r"\b(?:balance |balances? (?:needs? to |must )?)increase(?:s|d)? "
                r"(?:per month )?(?:of |by )?(?:at least )?" + _AMOUNT),
-    re.compile(r"\bincreases? by " + _AMOUNT + r" by the end of each calendar month\b"),
+    re.compile(r"\bbalance of the future saver account increases by " + _AMOUNT + r" by the end of each calendar month\b"),
     re.compile(r"\bat least " + _AMOUNT + r" greater than the closing balance\b"),
 )
 _ACTIVITY = re.compile(
@@ -55,14 +79,24 @@ _ONE_ONLY = re.compile(r"\bno more than one \(1\) withdrawal is made during a ca
 _ANY_GROWTH = re.compile(
     r"\b(?:higher (?:account )?balance at the end of the month|"
     r"grow your savings balance each calendar month|balance [^.]{1,80}higher than the account balance|grow your balance (?:by any amount|every month))\b")
-_NO_INTEREST = re.compile(
-    r"\b(?:(?:excluding|not including any|this excludes|excl\.|in addition to|on top of any) interest\b|interest payments don['\u2019]t count\b)")
+_GROWTH_EXCLUSION = re.compile(
+    r"\b(?:grow (?:your|their) (?:total save account balances?|savings(?: balance)?|account balance|balance|account)|"
+    r"balance (?:increased|of the future saver account increases)|higher account balance)"
+    r"(?:(?!\b(?:deposits?|withdrawals?)\b|[.;](?!\d)).){0,150}?"
+    r"(?:excluding|not including any|this excludes|on top of any) interest\b")
+_BALANCE_EXCLUSION = re.compile(
+    r"\b(?:account|closing) balance(?: on the last day of the month)? \((?:excluding|excl\.) interest\) "
+    r"[^.;]{0,100}?\b(?:higher|greater) than\b")
 _DEPOSIT = re.compile(r"\b(?:a single|at least one|at least 1) (?:eligible )?deposit\b(?! accounts?\b)")
 _NOT_DEPOSIT = re.compile(
-    r"\b(?:interest credits do not constitute a deposit|"
-    r"make at least one (?:eligible )?deposit\. interest paid into the account doesn['\u2019]t count)(?:\.|$)")
-_UNDER_21 = re.compile(r" a month for customers under 21\b(?![.,]\d)")
-_FROM_21 = re.compile(r" a month for customers 21 or over\b")
+    r"\b(?:deposits? \(excluding interest\)|add money to your account \(interest payments don['\u2019]t count\)|"
+    r"(?:interest credits do not constitute a deposit|"
+    r"interest (?:payments|credits) (?:don['\u2019]t|do not) count as (?:deposits|a deposit))(?=[.,;)]| and |$)|"
+    r"(?:deposits? (?:must )?exclude interest|"
+    r"make at least one (?:eligible )?deposit\. interest paid into the account doesn['\u2019]t count)(?:\.|$))")
+_AGE = r"(?:customers? (?:aged )?)?(under 21|21 or over)\b(?![.,]\d)"
+_AGE_BEFORE = re.compile(r"\b" + _AGE + r"[:,]? (?:you |they )?(?:must |need to )?$")
+_AGE_AFTER = re.compile(r"(?: (?:a|per|each) (?:calendar )?month)? for " + _AGE)
 _DURATION = re.compile(
     r"\b(?:(?:bonus |interest )?rate (?:is the total rate payable |[0-9.]+% )?for (?:the )?|"
     r"bonus (?:interest |rate )?for (?:the )?|"
@@ -82,88 +116,110 @@ def _cents(match, first=1):
     return int(match[first].replace(",", "")) * 100 + int((match[first + 1] or "").ljust(2, "0"))
 
 
+def _growth(text):
+    for pattern in _GROWTH:
+        for match in pattern.finditer(text):
+            if waived(match):
+                continue
+            before = _AGE_BEFORE.search(text, max(0, match.start() - 72), match.start())
+            after = _AGE_AFTER.match(text, match.end())
+            if before and after and before[1] != after[1]:
+                continue
+            qualifier = before or after
+            kind = "growthCents"
+            if qualifier:
+                kind = "growthUnder21Cents" if qualifier[1] == "under 21" else "growthFrom21Cents"
+            yield kind, _cents(match)
+    if _ANY_GROWTH.search(text) or "is higher than at the first business day of the month" in text:
+        yield "growth", 1
+    if _GROWTH_EXCLUSION.search(text) or _BALANCE_EXCLUSION.search(text):
+        yield "interestExcluded", 1
+
+
+def _transactions(text):
+    for n in withdrawal_limits(text):
+        yield "withdrawals", n
+    if _ONE_ONLY.search(text):
+        yield "withdrawals", 1
+    if _NONE.search(text):
+        yield "withdrawals", 0
+    for match in _WITHDRAWALS.finditer(text):
+        yield "withdrawals", int(match[1])
+    for pattern in (_ACTIVITY, _CARD):
+        for match in pattern.finditer(text):
+            if waived(match):
+                continue
+            n = match[1]
+            yield "activity", _WORDS[n] if n in _WORDS else int(n)
+    if any(not waived(m) for m in _DEPOSIT.finditer(text)):
+        yield "deposit", 1
+    if _NOT_DEPOSIT.search(text):
+        yield "interestNotDeposit", 1
+    for match in _SINGLE.finditer(text):
+        if not waived(match):
+            yield "singleCents", _cents(match)
+    if _SPEND.fullmatch(text):
+        yield "spendMeCents", 200_000
+
+
+def _account_terms(text):
+    for match in _AGE_OF_FUNDS.finditer(text):
+        yield "fundsOlderDays", int(match[1])
+    for match in _NO_REWARD.finditer(text):
+        yield "noBonusAboveCents", _cents(match)
+    if text == "rate calculated if the account doesn't meet bonus rate requirements":
+        yield "fallback", 1
+    if "this contribution is paid into the nominated eligible community organisation's community access account" in text:
+        yield "community", 1
+    if text.removesuffix(".") == ("if there are any withdrawals between january 1 and october 31 "
+                                  "the account will be closed and the bonus forfeited"):
+        yield "seasonalForfeit", 1
+    for match in _DURATION.finditer(text):
+        n = match[1]
+        yield "firstMonths", _WORDS[n] if n in _WORDS else int(n)
+    for match in _WITHDRAW_AMOUNT.finditer(text):
+        yield "withdrawalCents", _cents(match)
+    for match in _BONUS_CAP.finditer(text):
+        yield "bonusCapCents", _cents(match)
+    for match in _SHARED.finditer(text):
+        yield "combinedCapCents" if match[1] == "up to" else "combinedAboveCents", _cents(match, 2)
+    if "bonus rates available from time to time for selected customers" in text:
+        yield "invitation", 1
+    if "lock saver feature is enabled" in text:
+        yield "locked", 1
+    if "provide 32 days' advance notice to unlock" in text:
+        yield "noticeDays", 32
+    if "calculated daily on the portion of the balance within each balance bracket" in text:
+        yield "tierPortions", 1
+    if "bonus interest is calculated on minimum monthly balance" in text:
+        yield "lowestBalance", 1
+    if "the bonus intro rate applies for 4 months starting on the day" in text:
+        yield "firstMonths", 4
+    if "linked eligible account within sixty (60) days of membership opening" in text:
+        yield "linkedByDays", 60
+
+
+def _deadlines(text):
+    if "on or before the second last banking day" in text:
+        yield "penultimateBankingDay", 1
+    if re.search(r"(?<!on or )before the second last banking day", text):
+        yield "penultimateBankingDay", 0
+    if "on or before the last business day" in text or "by last business day" in text:
+        yield "lastBusinessDay", 1
+    if re.search(r"(?<!on or )before the last business day", text):
+        yield "lastBusinessDay", 0
+
+
 def measurements(sources):
-    """sources contain the core term or the original deposit condition index."""
+    """Sources contain the core term or the original deposit condition index."""
     values = defaultdict(dict)
-
-    def keep(kind, n, ref):
-        entries = values[kind].setdefault(n, [])
-        if ref not in entries:
-            entries.append(ref)
-
     for ref, text in sources:
         if not text:
             continue
-        for pattern in _GROWTH:
-            for match in pattern.finditer(text):
-                age = "growthUnder21Cents" if _UNDER_21.match(text, match.end()) else (
-                    "growthFrom21Cents" if _FROM_21.match(text, match.end()) else "growthCents")
-                keep(age, _cents(match), ref)
-        if (_ANY_GROWTH.search(text) or "is higher than at the first business day of the month" in text):
-            keep("growth", 1, ref)
-        if _NO_INTEREST.search(text) and re.search(r"\b(?:grow|growth|balance|deposit|deposits|higher|increased?)\b", text):
-            keep("interestExcluded", 1, ref)
-        for n in withdrawal_limits(text):
-            keep("withdrawals", n, ref)
-        if _ONE_ONLY.search(text):
-            keep("withdrawals", 1, ref)
-        if _NONE.search(text):
-            keep("withdrawals", 0, ref)
-        for match in _WITHDRAWALS.finditer(text):
-            keep("withdrawals", int(match[1]), ref)
-        for pattern in (_ACTIVITY, _CARD):
-            for match in pattern.finditer(text):
-                n = match[1]
-                keep("activity", _WORDS[n] if n in _WORDS else int(n), ref)
-        if _DEPOSIT.search(text):
-            keep("deposit", 1, ref)
-        if _NOT_DEPOSIT.search(text):
-            keep("interestNotDeposit", 1, ref)
-        for match in _SINGLE.finditer(text):
-            keep("singleCents", _cents(match), ref)
-        if _SPEND.fullmatch(text):
-            keep("spendMeCents", 200_000, ref)
-        for match in _AGE_OF_FUNDS.finditer(text):
-            keep("fundsOlderDays", int(match[1]), ref)
-        for match in _NO_REWARD.finditer(text):
-            keep("noBonusAboveCents", _cents(match), ref)
-        if text == "rate calculated if the account doesn't meet bonus rate requirements":
-            keep("fallback", 1, ref)
-        if "this contribution is paid into the nominated eligible community organisation's community access account" in text:
-            keep("community", 1, ref)
-        if text.removesuffix(".") == ("if there are any withdrawals between january 1 and october 31 "
-                                      "the account will be closed and the bonus forfeited"):
-            keep("seasonalForfeit", 1, ref)
-        for match in _DURATION.finditer(text):
-            n = match[1]
-            keep("firstMonths", _WORDS[n] if n in _WORDS else int(n), ref)
-        for match in _WITHDRAW_AMOUNT.finditer(text):
-            keep("withdrawalCents", _cents(match), ref)
-        for match in _BONUS_CAP.finditer(text):
-            keep("bonusCapCents", _cents(match), ref)
-        for match in _SHARED.finditer(text):
-            keep("combinedCapCents" if match[1] == "up to" else "combinedAboveCents", _cents(match, 2), ref)
-        if "bonus rates available from time to time for selected customers" in text:
-            keep("invitation", 1, ref)
-        if "lock saver feature is enabled" in text:
-            keep("locked", 1, ref)
-        if "provide 32 days' advance notice to unlock" in text:
-            keep("noticeDays", 32, ref)
-        if "calculated daily on the portion of the balance within each balance bracket" in text:
-            keep("tierPortions", 1, ref)
-        if "bonus interest is calculated on minimum monthly balance" in text:
-            keep("lowestBalance", 1, ref)
-        if "the bonus intro rate applies for 4 months starting on the day" in text:
-            keep("firstMonths", 4, ref)
-        if "linked eligible account within sixty (60) days of membership opening" in text:
-            keep("linkedByDays", 60, ref)
-        if "on or before the second last banking day" in text:
-            keep("penultimateBankingDay", 1, ref)
-        if re.search(r"(?<!on or )before the second last banking day", text):
-            keep("penultimateBankingDay", 0, ref)
-        if "on or before the last business day" in text or "by last business day" in text:
-            keep("lastBusinessDay", 1, ref)
-        if re.search(r"(?<!on or )before the last business day", text):
-            keep("lastBusinessDay", 0, ref)
+        for extract in (_growth, _transactions, _account_terms, _deadlines):
+            for kind, value in extract(text):
+                refs = values[kind].setdefault(value, [])
+                if ref not in refs:
+                    refs.append(ref)
     return [{"kind": kind, "value": value, "sources": refs}
             for kind, field in sorted(values.items()) for value, refs in sorted(field.items())]

@@ -40,6 +40,7 @@ def test_sibling_tiers_and_conflicts_cannot_silently_fill_a_gap():
     row, = case(entries=[other, same])["bonus"]
     assert row["state"] == "conflict" and row["depositCents"] == [1000, 200000]
     assert row["sources"] == ["term", 1]
+    assert row["measurements"] == [{"kind": "activity", "value": 5, "sources": ["term"]}]
     tier = {**same, "tierSourcePointer": "/depositRates/0/tiers/0"}
     row, = case("", [tier])["bonus"]
     assert row["state"] == "unscoped" and not row["depositCents"]

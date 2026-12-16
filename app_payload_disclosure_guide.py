@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from app_payload_bonus_measurements import measurements, withdrawal_limits
+from app_payload_bonus_measurements import withdrawal_limits
 
 SOURCES = json.loads(Path(__file__).with_name('disclosure_sources.json').read_bytes())
 BRANDS = json.loads(Path(__file__).with_name("disclosure_provider_pins.json").read_bytes())
@@ -68,7 +68,7 @@ def savings_occurrences(sections):
 
 def _tier_clues(key, detail, bonus, occurrences):
     """Keep every tier and source ordinal separate from the rate-level hints."""
-    from app_payload_decision_facts import _text, disclosure_hints
+    from app_payload_decision_facts import _text, disclosure_hints, scoped_measurements
     indices = {b["rateIndex"] for b in bonus}
     groups = {}
     for n, entry in enumerate((detail.get("rateConditions") or {}).get("entries", [])):
@@ -84,7 +84,7 @@ def _tier_clues(key, detail, bonus, occurrences):
     for (rate, pointer), texts in groups.items():
         amounts, signals = disclosure_hints(set(texts.values()))
         yield {"rateIndex": rate, "tierSourcePointer": pointer, "sources": list(texts),
-               "depositCents": amounts, "signals": signals, "measurements": measurements(texts.items())}
+               "depositCents": amounts, "signals": signals, **scoped_measurements(texts.items())}
 
 
 def guide(key, detail, inventory, day, occurrences):
@@ -143,8 +143,8 @@ def reconcile_guides(day, products, inventories, sections):
                 scope["tierSourcePointer"] = group["tierSourcePointer"]
             if different := sorted(k for k, n in kinds.items() if n > 1):
                 disagreements.append({**scope, "kinds": different})
-            if group.get("state", "review") == "review" and not (kinds or group["depositCents"]):
-                unparsed.append(scope)
+            if unknown := group.get("unparsedSources"):
+                unparsed.append({**scope, "sources": unknown})
         missing = sum(b["state"] == "missing" for b in facts["bonus"])
         missing_rows += missing
         covered = bool(value.get("productRule") and not value.get("conflict"))

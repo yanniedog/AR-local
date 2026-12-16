@@ -43,13 +43,18 @@ def test_replay_every_bonus_rate_and_preserve_scope():
                     assert entry["rateIndex"] == row["rateIndex"] and entry["rateFamily"] == "deposit"
                     assert not entry.get("tierSourcePointer")
     assert measured == 182
-    counts = disclosure_counts(inventory.values())["rowsByMeasurement"]
-    assert counts["singleCents"] == 7 and counts["interestNotDeposit"] == 3 and counts["bonusCapCents"] == 1
+    coverage = disclosure_counts(inventory.values())
+    counts = coverage["rowsByMeasurement"]
+    assert counts["singleCents"] == 7 and counts["interestNotDeposit"] == 21 and counts["bonusCapCents"] == 1
+    assert counts["interestExcluded"] == 42
     summary, report = reconcile_guides("2026-12-16", products, inventory, sections)
     assert summary["productRules"] == 23
     assert summary["missingBonusRowsWithProductRule"] == 30
     assert summary["tierEvidenceGroups"] == 22
-    assert summary["measurementDisagreements"] == 1 and summary["unparsedScopes"] == 0
+    assert summary["measurementDisagreements"] == 1
+    assert summary["unparsedScopes"] == coverage["unparsedReviewRows"] == 105
+    assert sum(len(scope["sources"]) for scope in report["unparsedScopes"]) == 127
+    assert_partial_sources(report, inventory, products)
     conflict, = report["measurementDisagreements"]
     assert conflict["product"].endswith("|NAB Reward Saver")
     assert conflict["kinds"] == ["penultimateBankingDay"] and conflict["rateIndex"] == 2
@@ -62,6 +67,23 @@ def test_replay_every_bonus_rate_and_preserve_scope():
                     entry = products[key]["rateConditions"]["entries"][ref]
                     assert entry["tierSourcePointer"] == tier["tierSourcePointer"]
                     assert entry["rateIndex"] == tier["rateIndex"]
+
+
+def assert_partial_sources(report, inventory, products):
+    gaps = {}
+    for scope in report["unparsedScopes"]:
+        key, index = scope["product"], scope["rateIndex"]
+        row, = [b for b in inventory[key]["bonus"] if b["rateIndex"] == index]
+        assert scope["sources"] == row["unparsedSources"]
+        assert set(scope["sources"]) < set(row["sources"])
+        assert not any(set(scope["sources"]) & set(m["sources"]) for m in row["measurements"])
+        gaps[key, index] = scope["sources"]
+    # A recognised target and activity must not hide other source wording.
+    boss, = [k for k in products if k.endswith("|Boss Saver")]
+    assert gaps[boss, 1] == [0, 3, 4, 5]
+    assert products[boss]["rateConditions"]["entries"][0]["text"] == "Rate available to existing customers."
+    mystate, = [k for k in products if k.startswith("MyState Bank|") and k.endswith("|Bonus Saver")]
+    assert gaps[mystate, 2] == ["term"]
 
 
 def test_repeated_evidence_and_opposite_cutoffs_remain_auditable():
@@ -82,16 +104,32 @@ def test_transaction_account_is_not_a_purchase_requirement():
     assert "purchases" in disclosure_hints(["make 5 transactions with the linked transaction account"])[1]
 
 
-def test_unparsed_or_ambiguous_scopes_stay_in_the_backlog():
-    data = {"k": {"coverage": {}, "bonus": [
-        {"rateIndex": 1, "state": "review", "depositCents": [], "measurements": []},
-        {"rateIndex": 2, "state": "review", "depositCents": [], "measurements": [
-            {"kind": "withdrawals", "value": 0}, {"kind": "withdrawals", "value": 1}]},
-    ]}}
-    summary, report = reconcile_guides("2026-12-16", {"k": {}}, data, {})
-    assert summary["measurementDisagreements"] == summary["unparsedScopes"] == 1
-    assert report["unparsedScopes"] == [{"product": "k", "rateIndex": 1}]
-    assert report["measurementDisagreements"] == [{"product": "k", "rateIndex": 2, "kinds": ["withdrawals"]}]
+@pytest.mark.parametrize("phrase", [
+    "A single deposit is not required.", "At least one deposit isn't necessary.",
+    "A single deposit of $50 is not required.", "You do not need to make at least one deposit.",
+    "No withdrawals are required.", "No withdrawal is needed.", "You are not required to deposit $500.",
+])
+def test_waived_conditions_do_not_become_requirements(phrase):
+    assert fields(phrase) == []
+    assert disclosure_hints([_text(phrase)])[0] == []
+
+
+def test_each_measurement_stays_with_its_qualifier():
+    assert fields("Customers under 21 must grow their balance by $5. "
+                  "For customers 21 or over, grow your balance by $50.") == [
+        ("growthFrom21Cents", 5000), ("growthUnder21Cents", 500)]
+    assert fields("Grow your balance by $5 per month for customers under 21.") == [("growthUnder21Cents", 500)]
+    assert fields("Grow your balance by $5 per month for customers 21 or over.") == [("growthFrom21Cents", 500)]
+    assert fields("Grow your balance by $5. Interest payments don't count as deposits.") == [
+        ("growthCents", 500), ("interestNotDeposit", 1)]
+    assert fields("Deposits (excluding interest) must exceed withdrawals.") == [("interestNotDeposit", 1)]
+    assert fields("Grow your balance by $5. Deposits must exclude interest.") == [
+        ("growthCents", 500), ("interestNotDeposit", 1)]
+    assert fields("Interest payments do not count as deposits, and grow your balance by any amount.") == [
+        ("growth", 1), ("interestNotDeposit", 1)]
+    assert fields("The fee increases by $10 by the end of each calendar month.") == []
+    assert fields("You are not required to grow your balance by $100.") == []
+    assert fields("A single deposit is not required. No withdrawals are allowed.") == [("withdrawals", 0)]
 
 
 def test_balances_growth_ages_and_withdrawal_units_do_not_collapse():
