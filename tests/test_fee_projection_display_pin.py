@@ -90,6 +90,8 @@ def test_feature_evidence_keeps_reviewed_fee_functions_unchanged():
 def test_reviewed_details_changes_leave_historical_projection_intact():
     source = Path(projection.__file__).with_name('app_payload_details.py').read_bytes().replace(b'\r\n', b'\n')
     offer_changes = (
+        (b'        if key in details and ("offerEvidence" in details[key] or "offerEvidence" in entry):\n'
+         b'            raise ValueError("duplicate product key with offer evidence")\n', b''),
         (b'from app_payload_offer_evidence import offer_evidence\n', b''),
         (b'        conditions = _rate_conditions(product)\n', b''),
         (b'"rateConditions": conditions,\n                "offerEvidence": offer_evidence(product, conditions),',

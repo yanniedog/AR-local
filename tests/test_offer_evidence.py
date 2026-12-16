@@ -8,6 +8,7 @@ import pytest
 from app_payload_details import build_details
 from app_payload_offer_evidence import offer_evidence
 from cdr_public_rates_cdr import capture_pricing_source
+from cdr_rate_conditions import extract_rate_conditions, occurrence_id, validate_rate_conditions
 
 FIXTURE = Path(__file__).parent / "fixtures/public_rates/anz-term-deposit-cdr-20261014.json"
 
@@ -44,6 +45,40 @@ def test_no_legacy_backfill_or_cross_product_substitution():
         offer_evidence(dict(item, product_id="different"), None)
     with pytest.raises(ValueError, match="source"):
         offer_evidence(item, {"sourceSha256": "0" * 64})
+
+
+def test_conflicting_product_keys_cannot_displace_captured_offer_references():
+    item = product()
+    legacy = dict(item, public_pricing_source_json=None)
+    changed = json.loads(FIXTURE.read_bytes())
+    changed["data"]["depositRates"].reverse()
+    revised = dict(item, public_pricing_source_json=capture_pricing_source(json.dumps(changed).encode()))
+    for rows in ([item, revised], [legacy, item], [item, legacy]):
+        with pytest.raises(ValueError, match="duplicate product"):
+            build_details(rows)
+
+
+@pytest.mark.parametrize("mutation", ["index", "text", "tier"])
+def test_same_digest_cannot_bind_disclosures_to_a_different_offer(mutation):
+    item = product()
+    conditions = extract_rate_conditions(FIXTURE.read_bytes(), "TD")
+    # A subset passes the independent condition schema and occurrence checks.
+    entry = next(e for e in conditions["entries"] if "tierSourcePointer" in e)
+    conditions["entries"] = [entry]
+    item["rate_conditions_json"] = json.dumps(conditions)
+    assert build_details([item])["retained"]["offerEvidence"]["sourceSha256"] == conditions["sourceSha256"]
+    if mutation == "index":
+        entry["rateIndex"] += 1
+    elif mutation == "text":
+        entry["text"] = entry["text"] + " "
+    else:
+        entry["tierSourcePointer"] = entry["tierSourcePointer"].replace("/tiers/0", "/tiers/999")
+        entry["sourcePointer"] = entry["sourcePointer"].replace("/tiers/0", "/tiers/999")
+        entry["id"] = occurrence_id(conditions["sourceSha256"], entry["sourcePointer"])
+    validate_rate_conditions(conditions)
+    item["rate_conditions_json"] = json.dumps(conditions)
+    with pytest.raises(ValueError, match="offer condition"):
+        build_details([item])
 
 
 def test_malformed_entries_do_not_shift_ordinals_or_invent_bounds():

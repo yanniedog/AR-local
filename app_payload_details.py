@@ -201,5 +201,7 @@ def build_details(products: List[Dict[str, Any]], *, include_source_documents: b
                 "sourceDocuments": source_documents(record) if include_source_documents else None,
             }
         )
+        if key in details and ("offerEvidence" in details[key] or "offerEvidence" in entry):
+            raise ValueError("duplicate product key with offer evidence")
         details[key] = entry
     return details

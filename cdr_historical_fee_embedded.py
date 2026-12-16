@@ -64,7 +64,7 @@ PRODUCT_CRITERIA_PROJECTION_SOURCES = {
 # Offer references are a sibling of fees. Keep all older receipt pairs.
 OFFER_EVIDENCE_PROJECTION_SOURCES = {
     **PRODUCT_CRITERIA_PROJECTION_SOURCES,
-    'app_payload_details.py': '652554f6085e9291fe46a440257181c68bcb5413bd44367026511fa7e3d4d608',
+    'app_payload_details.py': '4ace18dcfde824a17f404d4f27b60b13f5887f7e6a3c4c7f1884f6633270ede1',
 }
 DIRECT_FIELDS = frozenset(('amount', 'currency', 'additionalValue', 'balanceRate', 'transactionRate',
                           'accruedRate', 'accrualFrequency', 'feeCap', 'feeCapPeriod', 'feeMethodUType',

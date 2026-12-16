@@ -46,6 +46,32 @@ def _tiers(rate, pointer):
     ]
 
 
+def _verify_conditions(conditions, entries, rates):
+    """Bind separately validated disclosures to the actual ordinal, tier and source text."""
+    for condition in (conditions or {}).get("entries", []):
+        ordinal = condition["rateIndex"]
+        if type(ordinal) is not int or not 1 <= ordinal <= len(entries):
+            raise ValueError("offer condition missing rate")
+        entry = entries[ordinal - 1]
+        pointer = entry["rateSourcePointer"]
+        if condition["rateFamily"] != entry["rateFamily"] or condition["rateSourcePointer"] != pointer:
+            raise ValueError("offer condition rate pointer mismatch")
+        if "tierSourcePointer" in condition and not isinstance(entry["tiers"], list):
+            raise ValueError("offer condition malformed tier collection")
+        # validate_rate_conditions permits only keys and array indices beneath this rate.
+        value = rates[int(pointer.rsplit("/", 1)[1])]
+        suffix = condition["sourcePointer"][len(pointer) + 1:]
+        for field in suffix.split("/"):
+            if isinstance(value, dict):
+                value = value.get(field)
+            elif isinstance(value, list) and field.isdigit() and int(field) < len(value):
+                value = value[int(field)]
+            else:
+                raise ValueError("offer condition source pointer mismatch")
+        if value != condition["text"]:
+            raise ValueError("offer condition source text mismatch")
+
+
 def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | None:
     raw = product.get("public_pricing_source_json")
     dataset = product.get("dataset")
@@ -65,6 +91,7 @@ def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | N
     collection = "lendingRates" if dataset == "Mortgage" else "depositRates"
     rates = record.get(collection, [])
     if not isinstance(rates, list):
+        _verify_conditions(conditions, [], [])
         # No ordinal can be assigned. Retain the failed collection as evidence
         # without making a single occurrence eligible for financial validation.
         return dict(schemaVersion=1, sourceSha256=digest, entries=[],
@@ -85,6 +112,7 @@ def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | N
         if encoded_bytes > MAX_EVIDENCE_BYTES:
             raise ValueError("offer evidence exceeds product byte budget")
         entries.append(entry)
+    _verify_conditions(conditions, entries, rates)
     if not entries and not invalid:
         return None
     envelope = dict(schemaVersion=1, sourceSha256=digest, entries=entries)
