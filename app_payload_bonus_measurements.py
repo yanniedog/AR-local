@@ -39,12 +39,12 @@ def waived(match, *, zero=False):
                 or (zero and _NO_ACTION_NEEDED.match(text, match.end())))
 
 
-def withdrawal_limits(text):
+def withdrawal_limits(text, *, original=False):
     """Ignore general access and fee wording when extracting count clues."""
-    limits = {0 for m in _NO_WITHDRAWALS.finditer(text) if not waived(m, zero=True)}
+    limits = {0 for m in _NO_WITHDRAWALS.finditer(text) if original or not waived(m, zero=True)}
     for pattern in _ALLOWANCES:
         for match in pattern.finditer(text):
-            if waived(match):
+            if not original and waived(match):
                 continue
             count = match["count"]
             limits.add(_NUMBERS[count] if count in _NUMBERS else int(count))

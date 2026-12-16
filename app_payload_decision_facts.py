@@ -14,16 +14,21 @@ from urllib.parse import urlsplit
 
 from app_payload_bonus_measurements import measurements, waived
 
+MEASUREMENT_VERSION = 1
+
 # Match amounts only next to a deposit verb. A tier cap, balance, fee or
 # interest percentage elsewhere in the clause must not become a deposit.
 _MONEY = r"(?:aud\s*)?\$\s*(\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.(\d{1,2}))?(?![\w%]|[.,]\d|\s*(?:k|m|million)\b)"
-_DEPOSIT = [
-    # A credit target is neither a single transfer nor a balance threshold.
-    re.compile(r"^minimum " + _MONEY + r" in deposits \(credits\) to the account during the calendar month\.?$"),
+_ORIGINAL_DEPOSIT = [
     # "miniumum" is published verbatim in MOMENTUM SAVER. Match the
     # observed phrase only, without fuzzy matching unrelated money values.
     re.compile(r"\bdeposit(?:s|ed|ing)?\s+(?:(?:of|at least|totalling|a (?:minimum|miniumum) of|minimum)\s+){0,3}" + _MONEY),
     re.compile(_MONEY + r"\s+(?:or more\s+)?(?:(?:is|has to be|must be)\s+)?deposit(?:s|ed)?\b"),
+]
+_DEPOSIT = [
+    # A credit target is neither a single transfer nor a balance threshold.
+    re.compile(r"^minimum " + _MONEY + r" in deposits \(credits\) to the account during the calendar month\.?$"),
+    *_ORIGINAL_DEPOSIT,
 ]
 _SIGNALS = {
     "external": r"\b(?:external|another bank|other financial institution|non[- ]\w+.{0,32}\b(?:account|bank))\b",
@@ -35,6 +40,7 @@ _SIGNALS = {
     "purchases": r"\b(?:purchases?|transactions?(?! accounts?\b)|card payments?|direct debits?|bpay)\b",
     "restricted": r"\b(?:exclud\w*|except|not eligible|do(?:es)? not count|must remain|lock(?:ed)?|notice)\b",
 }
+_ORIGINAL_SIGNALS = {**_SIGNALS, "purchases": r"\b(?:purchases?|transactions?|card payments?|direct debits?|bpay)\b"}
 # Financial actions require a scoped fee name. CDR categories such as
 # TRANSACTION, PERIODIC and UPFRONT include many unrelated services.
 _ACCOUNT_FEES = {
@@ -124,14 +130,16 @@ def _coverage(detail):
     return coverage
 
 
-def _deposit_amounts(text):
+def _deposit_amounts(text, *, original=False):
+    patterns = _ORIGINAL_DEPOSIT if original else _DEPOSIT
     return {int(m[1].replace(",", "")) * 100 + int((m[2] or "").ljust(2, "0"))
-            for pattern in _DEPOSIT for m in pattern.finditer(text) if not waived(m)}
+            for pattern in patterns for m in pattern.finditer(text) if original or not waived(m)}
 
 
-def disclosure_hints(texts):
-    amounts = sorted({n for text in texts for n in _deposit_amounts(text)})
-    signals = [key for key, pattern in _SIGNALS.items() if any(re.search(pattern, t) for t in texts)]
+def disclosure_hints(texts, *, original=False):
+    amounts = sorted({n for text in texts for n in _deposit_amounts(text, original=original)})
+    patterns = _ORIGINAL_SIGNALS if original else _SIGNALS
+    signals = [key for key, pattern in patterns.items() if any(re.search(pattern, t) for t in texts)]
     return amounts, signals
 
 
@@ -166,25 +174,27 @@ def scoped_measurements(sources):
     return result
 
 
-def _bonus(row, detail, duplicate):
+def _bonus(row, detail, duplicate, *, original=False):
     # Even an apparently identical tier must not borrow a sibling's clause.
     index = row.get("rate_index")
     scoped = type(index) is int and index > 0 and not duplicate
     entries = (detail.get("rateConditions") or {}).get("entries") or []
     related = [(n, e) for n, e in enumerate(entries)
-               if scoped and e.get("rateFamily") == "deposit" and type(e.get("rateIndex")) is int
-               and e["rateIndex"] == index]
+               if scoped and e.get("rateFamily") == "deposit" and (original or type(e.get("rateIndex")) is int)
+               and e.get("rateIndex") == index]
     unresolved = not scoped or any(e.get("tierSourcePointer") for _, e in related)
     sources = [("term", _text(row.get("term")))]
     sources.extend((n, _text(e.get("text"))) for n, e in related if not e.get("tierSourcePointer"))
     texts = {s for _, s in sources if s}
-    amounts, signals = disclosure_hints(texts)
-    observations = scoped_measurements(sources) if not unresolved else {"measurements": []}
+    amounts, signals = disclosure_hints(texts, original=original)
+    observations = {}
+    if not original:
+        observations = scoped_measurements(sources) if not unresolved else {"measurements": []}
     # A tier makes effective eligibility uncertain. Preserve the parent
     # rate separately for comparison. No inference across duplicate indices.
-    if scoped and unresolved and texts:
+    if not original and scoped and unresolved and texts:
         observations["rateOnly"] = scoped_measurements(sources)
-    amounts = sorted(set(amounts) | {m["value"] for m in observations["measurements"]
+    amounts = sorted(set(amounts) | {m["value"] for m in observations.get("measurements", [])
                                     if m["kind"] == "spendMeCents"})
     state = ("unscoped" if unresolved else "conflict" if len(amounts) > 1 else
              "missing" if not texts else "review")
@@ -193,7 +203,7 @@ def _bonus(row, detail, duplicate):
             "signals": signals, **observations}
 
 
-def decision_inventory(products, sections):
+def decision_inventory(products, sections, *, original=False):
     """One result per detail, one bonus assessment per published bonus row."""
     savings = defaultdict(list)
     families = defaultdict(set)
@@ -206,12 +216,15 @@ def decision_inventory(products, sections):
     for key, detail in products.items():
         rows = savings.get(key, [])
         occurrences = Counter(r.get("rate_index") for r in rows)
-        bonus = [_bonus(row, detail, occurrences[row.get("rate_index")] != 1) for row in rows
+        bonus = [_bonus(row, detail, occurrences[row.get("rate_index")] != 1, original=original) for row in rows
                  if _text(row.get("rate_type")) == "bonus" or _text(row.get("ribbon_deposit_kind")) == "bonus"]
         coverage = _coverage(detail)
         if coverage["conditions"] == "missing" and any(b["sources"] for b in bonus):
             coverage["conditions"] = "row"
-        yield key, {"version": 1, "coverage": coverage, "feeRefs": _fee_index(detail, families[key]), "bonus": bonus}
+        facts = {"version": 1, "coverage": coverage, "feeRefs": _fee_index(detail, families[key]), "bonus": bonus}
+        if not original:
+            facts["measurementVersion"] = MEASUREMENT_VERSION
+        yield key, facts
 
 
 def attach_decision_facts(products, sections, day=None):

@@ -13,10 +13,10 @@ SOURCES = json.loads(Path(__file__).with_name('disclosure_sources.json').read_by
 BRANDS = json.loads(Path(__file__).with_name("disclosure_provider_pins.json").read_bytes())
 
 
-def current(day):
+def current(day, sources=SOURCES):
     try:
-        return (date.fromisoformat(SOURCES["reviewed"]) <= date.fromisoformat(day)
-                <= date.fromisoformat(SOURCES["reviewBy"]))
+        return (date.fromisoformat(sources["reviewed"]) <= date.fromisoformat(day)
+                <= date.fromisoformat(sources["reviewBy"]))
     except (TypeError, ValueError):
         return False
 
@@ -32,25 +32,25 @@ def _identity(key, detail):
     return identity.get("dataset")
 
 
-def _matches_brand(key, detail):
+def _matches_brand(key, detail, brands):
     # A register name and CDR brand can differ. Permit only a reviewed
     # mapping, never fuzzy matching or a conflicting retained provider.
     bank = key.partition("|")[0]
     brand = detail["standardized"]["identity"].get("provider")
     display = detail.get("displayIdentity", {})
-    return (isinstance(display, dict) and isinstance(brand, str) and brand in (bank, BRANDS.get(bank))
+    return (isinstance(display, dict) and isinstance(brand, str) and brand in (bank, brands.get(bank))
             and display.get("provider", brand) == brand)
 
 
-def _product_clues(description):
+def _product_clues(description, *, original):
     # Never promote a marketing fragment (some providers cut off in the
     # middle of a clause) to a tier requirement. Preserve its original path.
     from app_payload_decision_facts import _text, disclosure_hints
     text = _text(description)
-    limits = withdrawal_limits(text)
+    limits = withdrawal_limits(text, original=original)
     if not limits and not re.search(r'\b(?:bonus|reward|interest|deposit\w*)\b', text):
         return None
-    amounts, signals = disclosure_hints({text})
+    amounts, signals = disclosure_hints({text}, original=original)
     if amounts or signals:
         clues = {"source": "description", "signals": signals, "depositCents": amounts}
         if limits:
@@ -66,7 +66,7 @@ def savings_occurrences(sections):
                    for row in sections.get("Savings", {}).get("rates", []))
 
 
-def _tier_clues(key, detail, bonus, occurrences):
+def _tier_clues(key, detail, bonus, occurrences, *, original):
     """Keep every tier and source ordinal separate from the rate-level hints."""
     from app_payload_decision_facts import _text, disclosure_hints, scoped_measurements
     indices = {b["rateIndex"] for b in bonus}
@@ -82,28 +82,32 @@ def _tier_clues(key, detail, bonus, occurrences):
             continue
         groups.setdefault((rate, pointer), {})[n] = _text(entry["text"])
     for (rate, pointer), texts in groups.items():
-        amounts, signals = disclosure_hints(set(texts.values()))
+        amounts, signals = disclosure_hints(set(texts.values()), original=original)
+        observations = {} if original else scoped_measurements(texts.items())
         yield {"rateIndex": rate, "tierSourcePointer": pointer, "sources": list(texts),
-               "depositCents": amounts, "signals": signals, **scoped_measurements(texts.items())}
+               "depositCents": amounts, "signals": signals, **observations}
 
 
-def guide(key, detail, inventory, day, occurrences):
+def guide(key, detail, inventory, day, occurrences, *, original_catalog=None):
     """Product-wide facts with independent links and dates. No tier inference."""
     section = _identity(key, detail)
     if section not in {"Mortgage", "TD", "Savings"}:
         return None
+    original = original_catalog is not None
+    sources = original_catalog["sources"] if original else SOURCES
+    brands = original_catalog["brands"] if original else BRANDS
     result = {}
     bonus = inventory["bonus"] if section == "Savings" else []
-    clues = _product_clues(detail.get("description")) if bonus else None
+    clues = _product_clues(detail.get("description"), original=original) if bonus else None
     if clues:
         result["context"] = clues
-    if bonus and (tiers := list(_tier_clues(key, detail, bonus, occurrences))):
+    if bonus and (tiers := list(_tier_clues(key, detail, bonus, occurrences, original=original))):
         result["tiers"] = tiers
-    library = SOURCES["libraries"].get(key.split("|", 1)[0], {})
+    library = sources["libraries"].get(key.split("|", 1)[0], {})
     url = library.get("all") or library.get("Mortgage" if section == "Mortgage" else "deposit")
     gaps = [k for k in ("terms", "pricing", "fees") if inventory["coverage"][k] == "missing"]
-    rule = SOURCES["rules"].get(key) if bonus else None
-    if current(day) and (url or rule) and _matches_brand(key, detail):
+    rule = sources["rules"].get(key) if bonus else None
+    if current(day, sources) and (url or rule) and _matches_brand(key, detail, brands):
         if url and gaps:
             result["providerReference"] = url
         if rule and (detail.get("links") or {}).get("overview") == rule["overview"]:
@@ -118,8 +122,14 @@ def guide(key, detail, inventory, day, occurrences):
                     or len(limits) > 1 or ("withdrawals" in rule and any(n != rule["withdrawals"] for n in limits))):
                 result["conflict"] = True
         if "providerReference" in result or "productRule" in result:
-            result.update(reviewed=SOURCES["reviewed"], reviewBy=SOURCES["reviewBy"])
+            result.update(reviewed=sources["reviewed"], reviewBy=sources["reviewBy"])
     return {"version": 1, **result} if result else None
+
+
+def extension_drift(products, field, expected):
+    """Require exact field presence and JSON types, including true versus 1."""
+    return [k for k, p in products.items() if (field in p) != (k in expected)
+            or json.dumps(p.get(field), sort_keys=True) != json.dumps(expected.get(k), sort_keys=True)]
 
 
 def reconcile_guides(day, products, inventories, sections):
@@ -162,13 +172,11 @@ def reconcile_guides(day, products, inventories, sections):
                             "providerReference": bool(value.get("providerReference")),
                             "productRule": covered, "conflict": bool(value.get("conflict"))})
     published = sum("decisionGuide" in p for p in products.values())
-    # The currently deployed legacy format omits both extensions. An
-    # inventoried edition must account for every expected guide, even if
-    # both the version markers and the guides were stripped together.
+    # This is the current generation's projection. The publication audit
+    # independently selects the older contract when a measured edition
+    # has not yet been published.
     has_guides = published or any("decisionFacts" in p for p in products.values())
-    drift = [k for k, p in products.items() if ("decisionGuide" in p) != (k in expected)
-             or json.dumps(p.get("decisionGuide"), sort_keys=True) != json.dumps(expected.get(k), sort_keys=True)
-             ] if has_guides else []
+    drift = extension_drift(products, "decisionGuide", expected) if has_guides else []
     stats = {"providerReferences": references, "productRules": sum("productRule" in v for v in expected.values()),
              "missingBonusRowsWithProductRule": review_rows,
              "missingBonusRowsWithoutProductRule": missing_rows - review_rows,

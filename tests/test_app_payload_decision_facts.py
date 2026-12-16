@@ -70,6 +70,7 @@ def test_missing_inventory_among_published_products_is_drift_but_legacy_remains_
             "sections": {s: {"rates": [{"product_key": s}]} for s in ("Mortgage", "TD", "Savings")}}
     details = {"products": {s: {} for s in core["sections"]}}
     assert not audit(core, details)["inconsistent"]
+    details["decision_measurement_version"] = 1
     attach_decision_facts(details["products"], core["sections"])
     assert not audit(core, details)["inconsistent"]
     del details["products"]["TD"]["decisionFacts"]

@@ -124,6 +124,7 @@ def test_missing_extensions_cannot_discard_the_entire_inventory_as_legacy(remove
     products = details["products"]
     legacy = audit(core, details)
     assert not legacy["guideDrift"] and not legacy["inconsistent"]
+    details["decision_measurement_version"] = 1
     attach_decision_facts(products, core["sections"], DAY)
     report = audit(core, details)
     assert not report["guideDrift"] and not report["inconsistent"]
