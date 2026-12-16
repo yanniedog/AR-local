@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from app_payload_details import build_details
-from app_payload_offer_evidence import offer_evidence
+from app_payload_offer_evidence import offer_evidence, original_offer_evidence, packed_offer_evidence
 from cdr_public_rates_cdr import capture_pricing_source
 from cdr_rate_conditions import extract_rate_conditions, occurrence_id, validate_rate_conditions
 
@@ -21,7 +21,7 @@ def product():
 
 def test_offer_original_indices_and_all_scopes_have_one_source():
     item = product()
-    value = build_details([item])["retained"]["offerEvidence"]
+    value = original_offer_evidence(item, None)
     assert value["sourceSha256"] == hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     record = json.loads(item["public_pricing_source_json"])["record"]
     assert len(value["entries"]) == len(record["depositRates"]) > 0
@@ -153,3 +153,57 @@ def test_excessive_evidence_never_silently_truncates(monkeypatch):
     monkeypatch.setattr("app_payload_offer_evidence.MAX_EVIDENCE_BYTES", 300)
     with pytest.raises(ValueError, match="budget"):
         offer_evidence(product(), None)
+
+
+def test_wire_record_preserves_all_occurrences_at_their_original_coordinates():
+    rate_fields = ("rate", "comparisonRate", "currency", "applicationType", "applicationFrequency",
+                   "calculationFrequency", "additionalValue", "depositRateType", "lendingRateType")
+    tier_fields = ("minimumValue", "maximumValue", "currency", "unitOfMeasure", "rateApplicationMethod")
+
+    def decode(values, fields):
+        mask, *rest = values
+        names = [key for index, key in enumerate(fields) if mask & (1 << index)]
+        assert len(names) == len(rest)
+        return dict(zip(names, rest))
+
+    item = product()
+    expected = original_offer_evidence(item, None)
+    wire = build_details([item])["retained"]["offerEvidence"]
+    assert wire["schemaVersion"] == 2 and wire["sourceSha256"] == expected["sourceSha256"]
+    assert len(wire["entries"]) == len(expected["entries"])
+    for i, ((rate, bands), original) in enumerate(zip(wire["entries"], expected["entries"])):
+        pointer = f"{wire['path']}/{i}"
+        tiers = [dict(tierSourcePointer=f"{pointer}/tiers/{j}", **decode(band, tier_fields))
+                 for j, band in enumerate(bands)]
+        assert original == dict(rateSourcePointer=pointer, rateIndex=i + 1, rateFamily="deposit",
+                                tiers=tiers, **decode(rate, rate_fields))
+
+
+def test_presence_bits_distinguish_absent_null_blank_and_zero():
+    raw = json.loads(FIXTURE.read_bytes())
+    rate = raw["data"]["depositRates"][0]
+    rate["tiers"] = [{}, {"maximumValue": None}, {"minimumValue": ""},
+                     {"minimumValue": 0, "maximumValue": "", "currency": "USD"}]
+    item = dict(product(), public_pricing_source_json=capture_pricing_source(json.dumps(raw).encode()))
+    value = offer_evidence(item, None)
+    assert value["schemaVersion"] == 2
+    assert value["entries"][0][1] == [[0], [2, None], [1, ""], [7, "0", "", "USD"]]
+
+
+def test_never_elide_sparse_pointers_or_unrecognised_fields():
+    for kind in ("tier", "ordinal", "sparse", "unknown", "extra", "family"):
+        envelope = original_offer_evidence(product(), None)
+        entry = next(row for row in envelope["entries"] if row["tiers"])
+        if kind == "tier":
+            entry["tiers"][0]["tierSourcePointer"] += "/0"
+        elif kind == "ordinal":
+            entry["rateIndex"] += 1
+        elif kind == "sparse":
+            envelope["invalidRatePointers"] = ["/data/depositRates/99"]
+        elif kind == "unknown":
+            entry["tiers"][0]["unreviewed"] = "USD"
+        elif kind == "extra":
+            entry["extra"] = None
+        else:
+            entry["rateFamily"] = "lending"
+        assert packed_offer_evidence(envelope) is envelope

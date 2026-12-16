@@ -72,7 +72,7 @@ def _verify_conditions(conditions, entries, rates):
             raise ValueError("offer condition source text mismatch")
 
 
-def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | None:
+def original_offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | None:
     raw = product.get("public_pricing_source_json")
     dataset = product.get("dataset")
     if not raw or dataset not in {"Mortgage", "TD", "Savings"}:
@@ -121,3 +121,46 @@ def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | N
     if len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_EVIDENCE_BYTES:
         raise ValueError("offer evidence exceeds product byte budget")
     return envelope
+
+
+def packed_offer_evidence(envelope: dict | None) -> dict | None:
+    """Encode dense, structurally valid rates. Retain explicit v1 pointers otherwise.
+
+    The low nine rate bits and low five band bits follow _RATE_FIELDS and
+    _BAND_FIELDS respectively. These column orders are frozen for version 2.
+    A present field always consumes one value, including nulls and blanks.
+    """
+    if not envelope or set(envelope) != {"schemaVersion", "sourceSha256", "entries"}:
+        return envelope
+    entries = envelope["entries"]
+    if envelope["schemaVersion"] != 1 or not entries:
+        return envelope
+    path = entries[0]["rateSourcePointer"].rsplit("/", 1)[0]
+    family = entries[0]["rateFamily"]
+    if path not in (f"/data/{family}Rates", f"/{family}Rates") or family not in ("deposit", "lending"):
+        return envelope
+    rows = []
+    for i, entry in enumerate(entries):
+        pointer = f"{path}/{i}"
+        if (entry["rateIndex"] != i + 1 or entry["rateFamily"] != family
+                or entry["rateSourcePointer"] != pointer or not isinstance(entry["tiers"], list)
+                or set(entry).difference(_RATE_FIELDS, ("rateIndex", "rateFamily", "rateSourcePointer", "tiers"))):
+            return envelope
+        tiers = []
+        for j, tier in enumerate(entry["tiers"]):
+            if (tier.get("tierSourcePointer") != f"{pointer}/tiers/{j}"
+                    or set(tier).difference(_BAND_FIELDS, ("tierSourcePointer",))):
+                return envelope
+            tiers.append(_values(tier, _BAND_FIELDS))
+        rows.append([_values(entry, _RATE_FIELDS), tiers])
+    return dict(schemaVersion=2, sourceSha256=envelope["sourceSha256"], path=path, entries=rows)
+
+
+def _values(row: dict, columns: tuple[str, ...]) -> list:
+    mask = sum(1 << i for i, key in enumerate(columns) if key in row)
+    return [mask, *(row[key] for key in columns if key in row)]
+
+
+def offer_evidence(product: dict[str, Any], conditions: dict | None) -> dict | None:
+    """Validate the full references and their byte budget before wire encoding."""
+    return packed_offer_evidence(original_offer_evidence(product, conditions))
