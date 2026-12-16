@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 COMPILER = Path(__file__).parent / "contracts" / "browse-compiler.cjs"
-COMPILER_SHA = "f3a4034cfec33f8ed3cfee6c3823b88b30c7f4caf825566408551fb14e8a9bef"
+COMPILER_SHA = "bfed28bb13f8df755d299ffad8e3422112c186436af7f76b68fe1a0e32e03318"
 MAX_PRODUCTS = 16384
 MAX_CORE_DECODED = 48 * 1024 * 1024
 MAX_DETAILS_DECODED = 144 * 1024 * 1024
@@ -52,15 +52,20 @@ def compile_browse(core_wire: bytes, details_wire: bytes, files: dict) -> dict |
     except (OSError, subprocess.SubprocessError):
         print("[app_payload] browse index unavailable, using full details", file=sys.stderr)
         return None
-    if len(output) > 8192:
+    if len(output) > MAX_PRODUCTS // 2 + 128:
         raise ValueError("Oversized browse index")
     result = json.loads(output)
     if result is None:
         return None
-    count, bits = result["count"], result["bits"]
-    if (type(count) is not int or not 0 < count <= MAX_PRODUCTS or not isinstance(bits, str)
-            or not re.fullmatch("[0-9a-f]+", bits) or len(bits) != 2 * ((count + 7) // 8)
-            or count % 8 and int(bits[-2:], 16) >> (count % 8)):
+    count = result["count"]
+    if type(count) is not int or not 0 < count <= MAX_PRODUCTS:
         raise ValueError("Invalid browse index")
+    for field in ("bits", "page_bits"):
+        bits = result.get(field)
+        if (not isinstance(bits, str) or not re.fullmatch("[0-9a-f]+", bits)
+                or len(bits) != 2 * ((count + 7) // 8)
+                or count % 8 and int(bits[-2:], 16) >> (count % 8)):
+            raise ValueError("Invalid browse index")
     return {"compiler_sha256": COMPILER_SHA, "core_sha256": files["core"]["sha256"],
-            "details_sha256": files["details"]["sha256"], "count": count, "bits": bits}
+            "details_sha256": files["details"]["sha256"], "count": count,
+            "bits": result["bits"], "page_bits": result["page_bits"]}

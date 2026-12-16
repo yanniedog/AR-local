@@ -86,9 +86,10 @@ assets.
 | Economic sidecar (on demand) | 1 MiB |
 
 The optional `browse_v1` field in the selected manifest is bounded to 16,384
-products and counts against the existing manifest limit. One bit per unique
-product in Mortgage, Savings, TD first-occurrence order records the Android
-standard-view decision, least-significant bit first. Its two file hashes and
+products and counts against the existing manifest limit. Two independent bits
+per unique product in Mortgage, Savings, TD first-occurrence order record the
+Android standard-view and lender-page decisions, least-significant bit first.
+Only full page validation can authorize a link. The two file hashes and
 compiler hash are part of the revision identity. It adds no asset or request.
 Older clients ignore it. Incomplete editions, missing compiler support or
 unsupported projections retain full-details loading. No provider wording or

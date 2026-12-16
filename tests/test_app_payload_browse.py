@@ -37,13 +37,13 @@ def test_compact_gate_uses_android_rules_and_binds_both_assets(tmp_path):
     manifest = edition(tmp_path)
     assert json.loads((tmp_path / "manifest.json").read_bytes()) == manifest
     # The independent full-details Android comparison admitted positions
-    # 355, 2401, 2425, 2426 and 2956. Duplicate tiers each consume one bit per product.
+    # 355, 2401, 2425, 2426 and 2956. Tiers share eligibility and rate-page bits.
     assert capture()["source"]["positions"] == [355, 384, 1902, 2396, 2401, 2425, 2426, 2955, 2956]
     assert manifest["browse_v1"] == {
         "compiler_sha256": browse.COMPILER_SHA,
         "core_sha256": manifest["files"]["core"]["sha256"],
         "details_sha256": manifest["files"]["details"]["sha256"],
-        "count": 9, "bits": "7101",
+        "count": 9, "bits": "7101", "page_bits": "1b00",
     }
     changed = copy.deepcopy(manifest)
     changed["browse_v1"]["bits"] = "ff01"
@@ -74,6 +74,18 @@ def test_optional_projection_drops_before_manifest_exceeds_budget(tmp_path, monk
     assert "browse_v1" not in reduced
     assert (tmp_path / "manifest.json").stat().st_size <= limit
     assert reduced["files"] == with_projection["files"]
+
+
+@pytest.mark.parametrize("pages", [None, "81", "f", "zz"])
+def test_incomplete_or_invalid_rate_pages_never_open_browse(monkeypatch, pages):
+    from types import SimpleNamespace
+
+    data = {"count": 1, "bits": "01", "page_bits": pages}
+    monkeypatch.setattr(browse.shutil, "which", lambda _: "node")
+    monkeypatch.setattr(browse.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=json.dumps(data).encode()))
+    files = {key: {"bytes": 1, "sha256": hashlib.sha256(b"x").hexdigest()} for key in ("core", "details")}
+    with pytest.raises(ValueError, match="Invalid browse index"):
+        browse.compile_browse(b"x", b"x", files)
 
 
 def test_never_publish_partial_projection(tmp_path, monkeypatch):
