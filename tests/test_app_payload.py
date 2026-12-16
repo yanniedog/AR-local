@@ -335,6 +335,7 @@ def test_build_history_assets_includes_behaviour(tmp_path):
     # Ledger starts on the 2026-05-05 RBA hike day; BankX raises its (matched) rate
     # 25 bps by 2026-05-13 -> a measurable hike pass-through of 8 days.
     _write_history_day(runs, "2026-05-05", [loan("BankX", "X|1", "0.0600")])
+    _write_history_day(runs, "2026-05-12", [loan("BankX", "X|1", "0.0600")])
     exports = _write_history_day(runs, "2026-05-13", [loan("BankX", "X|1", "0.0625")])
     _history, bank_history = _history_assets_from(exports, "2026-05-13")
 
@@ -348,6 +349,22 @@ def test_build_history_assets_includes_behaviour(tmp_path):
     assert hike["bps_median"] == 25.0
     assert hike["ratio_median"] == 1.0
     assert hike["confidence"] == "insufficient"  # n = 1, early ledger
+
+
+def test_daily_events_require_adjacent_observations_in_the_same_section(tmp_path):
+    runs = tmp_path / "runs"
+
+    def quote(rate):
+        return {"provider": "Alpha", "dataset": "Savings", "product_key": "A|1",
+                "rate_family": "deposit", "rate": rate}
+
+    _write_history_day(runs, "2026-06-25", [quote("0.0400")])
+    _write_history_day(runs, "2026-06-27", [quote("0.0500")])
+    _write_history_day(runs, "2026-06-28", [dict(quote("0.0510"), dataset="TD")])
+    _write_history_day(runs, "2026-06-29", [quote("0.0600")])
+    exports = _write_history_day(runs, "2026-06-30", [quote("0.0650")])
+    _, history = _history_assets_from(exports, "2026-06-30")
+    assert [event["date"] for event in history["events"]] == ["2026-06-30"]
 
 
 def test_build_history_assets_bank_series_and_events(tmp_path):

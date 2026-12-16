@@ -16,16 +16,11 @@ from time import monotonic
 from app_payload_common import CORE_RATE_FIELDS, VALID_SECTIONS, compact, section_filter
 from app_payload_mobile import _history_dates
 from app_payload_bank_rate_source import historical_banks
-from app_payload_detail_vocab import STANDARDIZED_CORE_FIELDS
-
-OBSERVATION_FIELDS = frozenset({
-    "rate", "comparison_rate", "ongoing_rate", "last_updated", "rate_index",
-    "exact_alert_eligible", "bank_rate_tier", "balance_scope_evidence",
-}) | STANDARDIZED_CORE_FIELDS
+from app_payload_tier_identity import OBSERVATIONS as OBSERVATION_FIELDS, tier_identity
 
 
 def tier_signature(row):
-    return json.dumps({k: v for k, v in row.items() if k not in OBSERVATION_FIELDS},
+    return json.dumps(tier_identity(row),
                       sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -93,6 +88,12 @@ class _History:
         self.date_index = {day: index for index, day in enumerate(dates)}
         self.seen = set()
         self.last_invalid = {}
+        # A compact sequence may omit a missing calendar day entirely. Drop
+        # any previous change even when a constant-value span crosses the gap.
+        self.last_gap = max(
+            (i for i, (a, b) in enumerate(zip(dates, dates[1:]))
+             if (date.fromisoformat(b) - date.fromisoformat(a)).days != 1), default=-1)
+
         for section in VALID_SECTIONS:
             self.ids[section], self.sections[section], self.row_tiers[section] = {}, [], []
             for row in core["sections"][section]["rates"]:
@@ -136,7 +137,7 @@ class _History:
                 if not row.get("product_key") or type(index) is not int:
                     continue
                 move = latest_tier_move(self.dates, self.sections[section][tier], rate_percent(row.get("rate")),
-                                        self.last_invalid.get((section, tier), -1))
+                                        max(self.last_gap, self.last_invalid.get((section, tier), -1)))
                 entries = by_product.setdefault(row["product_key"], {})
                 # An index collision cannot identify a selected occurrence.
                 entries[index] = None if index in entries else move

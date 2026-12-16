@@ -1,5 +1,14 @@
 # Ready history compiler
 
+## Calendar and identity compatibility candidate (2026-12-16)
+
+Copied from AR-app #826 at commit `19ce9e96e35c29d12e383a093dbce79ddea033ee`.
+Compiler SHA-256 is `e93ea8cc988985a2edf3c1167d6b8034eb1c04a7b336daf0caeb23aceea1791e`.
+The v1 tier contract is shared with the Python auditor and the native reader.
+The retained fixture must reproduce exactly with only the compiler receipt changed.
+Production activation requires the compatible reader and protected release evidence.
+The earlier candidate entries below describe historical pins.
+
 ## Expanded-source compatibility candidate (2026-11-14)
 
 The current pair is copied byte-for-byte from AR-app PR486, reviewed source

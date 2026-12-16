@@ -288,6 +288,8 @@ def build_history_assets(
     for index, (date, rates) in enumerate(default_observations() if observations is None else observations):
         if index >= len(dates) or date != dates[index]:
             raise ValueError("History observations differ from the declared dates")
+        if index and (_date.fromisoformat(date) - _date.fromisoformat(dates[index - 1])).days != 1:
+            prev_best = {section: {} for section in VALID_SECTIONS}
         stats_for_day: Dict[str, Dict[str, Tuple[float, float, int]]] = {}
         if rates:
             for section in VALID_SECTIONS:
@@ -301,6 +303,7 @@ def build_history_assets(
                     points_by_section[section].append({"date": date, **point})
                 providers = _section_day(rows, section, normalized_rate_value)
                 if not providers:
+                    prev_best[section] = {}
                     continue
                 lower_is_best = section == "Mortgage"
                 section_stats: Dict[str, Tuple[float, float, int]] = {}

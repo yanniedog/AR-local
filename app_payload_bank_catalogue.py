@@ -8,7 +8,8 @@ import re
 from collections import OrderedDict
 from copy import deepcopy
 
-from app_payload_bank_rates import OBSERVATION_FIELDS, rate_percent
+from app_payload_bank_rates import rate_percent
+from app_payload_tier_identity import tier_identity
 from app_payload_common import VALID_SECTIONS
 from app_payload_details import _detail_items
 from app_payload_feature_facts import feature_facts
@@ -197,7 +198,7 @@ class StreamedRetainedEvidence:
 
 def historical_descriptor(row):
     """Project CSV's explicit boolean encoding without changing source evidence."""
-    result = {key: value for key, value in row.items() if key not in OBSERVATION_FIELDS}
+    result = tier_identity(row)
     if "ribbon_normalized" in result:
         value = result["ribbon_normalized"]
         if type(value) is bool:
