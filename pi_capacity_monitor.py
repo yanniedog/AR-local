@@ -298,7 +298,7 @@ def _maybe_notify(
     if now.timestamp() - last < ALERT_COOLDOWN_SECONDS and last_status == report["status"]:
         # A prior email can succeed while the incident revision remains pending.
         if state.get("github_delivery") in {"QUEUED", "FAILED"}:
-            _github_capacity_alert(report, healthy=False)
+            return _github_capacity_alert(report, healthy=False)
         return True
     delivery = report.get("notification", {})
     # Same-severity retry window only; severity changes may update GitHub immediately.
@@ -328,7 +328,9 @@ def _maybe_notify(
     if email_sent:
         report["notification"]["channel"] = "email"
         _mark_alert_success(report, now, "SENT")
-        return True
+        # The reminder cooldown belongs to the sent email. A pending
+        # GitHub revision remains independently visible and retryable.
+        return github_ok
     if github_ok:
         report["notification"]["channel"] = "github"
         _mark_alert_success(report, now, "SENT_GITHUB")
@@ -386,7 +388,8 @@ def main(argv: list[str] | None = None) -> int:
     data_root = args.data_root.expanduser().resolve()
     state_path = (args.state or _state_path()).expanduser().resolve()
     report, delivered = _sample_and_notify(data_root, state_path, args.notify)
-    keys = ("status", "filesystem", "growth_bytes_per_day_p90", "runway_days", "policy", "notification")
+    keys = ("status", "filesystem", "growth_bytes_per_day_p90", "runway_days", "policy",
+            "warning_target_bytes", "shortfall_bytes", "notification", "github_delivery")
     print(json.dumps({key: report[key] for key in keys if key in report}, sort_keys=True))
     return 0 if delivered else 1
 

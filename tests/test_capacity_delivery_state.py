@@ -12,6 +12,7 @@ import pi_capacity_monitor as monitor
 def configured(tmp_path, monkeypatch):
     clock = [datetime(2026, 11, 14, tzinfo=timezone.utc)]
     monkeypatch.setattr(monitor, "_now", lambda: clock[0])
+    monkeypatch.setattr(monitor, "_github_capacity_alert_status", lambda *_args, **_kwargs: "FAILED")
     monkeypatch.setattr(monitor, "email_configured", lambda: True)
     monkeypatch.setattr(monitor.shutil, "disk_usage", lambda _: SimpleNamespace(
         total=1000 * monitor.GIB, used=800 * monitor.GIB, free=200 * monitor.GIB))
@@ -61,8 +62,34 @@ def test_unconfigured_notification_is_truthful_and_keeps_retry_reservation(tmp_p
     assert monitor.main(args[:-1]) == 0  # Sampling remains independent from optional delivery.
 
 
+def test_sent_email_does_not_mask_unconfirmed_github_or_resend_during_cooldown(tmp_path, monkeypatch, capsys):
+    clock, state, args = configured(tmp_path, monkeypatch)
+    receipts = iter(["QUEUED", "FAILED", "DELIVERED", "DELIVERED"])
+    sent = []
+    monkeypatch.setattr(monitor, "_github_capacity_alert_status", lambda *_a, **_kw: next(receipts))
+    monkeypatch.setattr(monitor, "send_email", lambda *_args: sent.append(clock[0]) is None)
+
+    for expected in ("QUEUED", "FAILED", "DELIVERED"):
+        assert monitor.main(args) == (0 if expected == "DELIVERED" else 1)
+        result = json.loads(capsys.readouterr().out)
+        assert result["github_delivery"] == expected
+        assert result["warning_target_bytes"] == 250 * monitor.GIB
+        assert result["shortfall_bytes"] == 50 * monitor.GIB
+        saved = json.loads(state.read_text())
+        assert saved["github_delivery"] == expected
+        assert saved["notification"]["status"] == "SENT"
+        assert len(sent) == 1 and saved["last_alert_at"] == sent[0].timestamp()
+        clock[0] += timedelta(hours=1)
+
+    # Delivered GitHub receipt and email cooldown now suppress both channels.
+    assert monitor.main(args) == 0 and len(sent) == 1
+    clock[0] = sent[0] + timedelta(seconds=monitor.ALERT_COOLDOWN_SECONDS)
+    assert monitor.main(args) == 0 and len(sent) == 2
+
+
 def test_concurrent_monitor_waits_for_delivery_outcome_before_reading(tmp_path, monkeypatch):
     _, state, args = configured(tmp_path, monkeypatch)
+    monkeypatch.setattr(monitor, "_github_capacity_alert_status", lambda *_args, **_kwargs: "DELIVERED")
     sending, release, second_started, second_read = (Event() for _ in range(4))
     read_state = monitor._read_state
     reads, sent = [], []

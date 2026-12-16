@@ -14,9 +14,11 @@
 - warning: below 250 GiB free or 180 days estimated runway;
 - critical: below 100 GiB free or 60 days estimated runway.
 
-Delivery tries SMTP (`/etc/ar-local/notify.env`) first, then falls back to the
-GitHub incident spool (`CAPACITY_PRESSURE` via `pi_github_alerts`) when email is
-missing or fails. Neither path deletes evidence. Owner disposition of large
+Delivery tries SMTP (`/etc/ar-local/notify.env`) and independently reconciles the
+GitHub incident spool (`CAPACITY_PRESSURE` via `pi_github_alerts`). The command prints
+the warning target, remaining shortfall and each delivery outcome. With `--notify`,
+a pending incident revision returns a nonzero status even if email succeeded. The
+email cooldown remains in effect during GitHub retries. Neither path deletes evidence. Owner disposition of large
 stale restore/freeze/stage trees remains a separate Jan-gated ops action.
 
 No retained CDR evidence may be retired until a byte-verified, independently restorable, off-Pi object-locked copy exists. Storage pressure is handled by adding capacity or verified tiering, not silent deletion. Temporary build/cache cleanup must remain separately allowlisted and must never traverse retained run evidence.
@@ -24,9 +26,13 @@ No retained CDR evidence may be retired until a byte-verified, independently res
 ### Verified archival and capacity planning
 
 Run `python3 pi_archive_inventory.py --data-root <data-root>` under shared queue admission.
-The report inspects known export paths older than 90 Hobart days. It reports logical
-sizes and an optimistic runway. No row grants permission to remove a file.
-A missing growth series means unknown runway. Account for active ingest, retries,
+Use `--state <path>` if the monitor state lives outside `<data-root>/state/capacity-monitor.json`.
+The report inspects primary and revised exports older than 90 Hobart days, including
+SQLite WAL, shared memory and rollback journal files. Assess all members under each
+export path together. The scan skips links and fails if the combined day and revision
+directory listings exceed 16,384 entries. It reports logical sizes and an optimistic
+runway. No row grants permission to remove a file.
+A missing state file or growth series means unknown runway. Account for active ingest, retries,
 backups, canary and restore scratch space before allocating storage.
 
 1. Keep the current generation, all rollback checkpoints, active database and WAL
