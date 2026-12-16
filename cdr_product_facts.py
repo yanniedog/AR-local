@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
+from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_rate_normalize import normalized_rate_value, rate_divisor
 
@@ -329,7 +330,8 @@ def _leaf_facts(record: Mapping[str, Any], product_key: str) -> Iterator[Dict[st
             return
         parent = ancestors[-1][1] if ancestors else {}
         kind, canonical = _path_context(path)
-        if path.startswith("depositRates[") and is_withdrawal_penalty_disclosure(record, parent):
+        if ((path.startswith("depositRates[") and is_withdrawal_penalty_disclosure(record, parent))
+                or (path.startswith("lendingRates[") and is_lending_loading(parent))):
             # Keep the observed source fields discoverable without assigning the
             # placeholder a comparable numeric rate or rate-type parameter.
             kind = "condition"
@@ -614,6 +616,8 @@ def compact_facts(record: Mapping[str, Any], product_key: str) -> List[Dict[str,
         rates = [item for item in (record.get(key) or []) if isinstance(item, Mapping)]
         divisor = rate_divisor(rates, family)
         for rate in rates:
+            if family == "lending" and is_lending_loading(rate):
+                continue
             if family == "deposit" and is_withdrawal_penalty_disclosure(record, rate):
                 continue
             rate_type = str(rate.get(type_key) or "OTHER")

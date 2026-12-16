@@ -166,6 +166,10 @@ def _rate_projections(
     evidence_by_uid: Mapping[str, str],
     observation_date: str,
 ) -> list[dict[str, Any]]:
+    # The trusted restore bundle reads existing observations and deliberately
+    # excludes producer-side disclosure classification.
+    from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
+
     output = []
     for raw in rows:
         if not isinstance(raw, Mapping):
@@ -176,6 +180,13 @@ def _rate_projections(
         index = raw.get("rate_index")
         if isinstance(index, bool) or not isinstance(index, int) or index < 1:
             raise ObservationError("rate_index must be a positive integer")
+        if raw.get("rate") == "" and raw.get("public_rate_disposition") in (
+            "adjustment", WITHDRAWAL_PENALTY_DISPOSITION,
+        ):
+            # Adjustment evidence stays in the captured source. Preserve the
+            # original rate indices and fail on any other missing price.
+            _evidence_id(raw, frozenset({evidence_by_uid[uid]}), "rate")
+            continue
         rate = parse_rate_string(raw.get("rate"))
         comparison_raw = raw.get("comparison_rate")
         comparison = None if comparison_raw in (None, "") else parse_rate_string(comparison_raw)

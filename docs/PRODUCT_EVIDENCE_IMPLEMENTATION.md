@@ -346,9 +346,9 @@ Do not run `scripts/backfill_app_payload.py` over preserved originals. Its
 `dry_run` branch can call `build_payload` into `exports/app-payload` when missing;
 `--force` bypasses failed observation gates; dates-index failure is nonfatal in
 that legacy workflow. It is not a safe repair controller. Likewise,
-`cdr_rate_normalize.py` uses magnitude-based divisors and a small-lending-rate
-multiplier; historical re-export must not silently run prices through those
-heuristics. Normalize only where explicit field/schema/source evidence establishes
+`cdr_rate_normalize.py` retains legacy magnitude-based divisors. The small
+lending rate multiplier was removed. Historical re-export must not silently
+run prices through these heuristics. Normalize only where explicit field/schema/source evidence establishes
 the unit, retain original values, and quarantine ambiguous/mixed scales.
 
 Before any correction publishes: verify source invariance, exact row/membership
