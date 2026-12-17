@@ -37,7 +37,7 @@ def test_canary_rebuilds_inventory_from_export_and_rejects_changed_inventory():
     candidate = build_details(products)
     apply_detail_standardization(products, candidate, sections)
     attach_decision_facts(candidate, sections, "2026-09-13")
-    namespace = dict(exported=source, run_date="2026-09-13", details={"products": candidate}, build_details=build_details,
+    namespace = dict(exported=source, exports=None, run_date="2026-09-13", details={"products": candidate}, build_details=build_details,
                      SECTIONS=SECTIONS, canonical_digest=canonical_digest)
     exec(reconcile, namespace)
     candidate[products[0]["product_key"]]["decisionFacts"]["version"] = 2

@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import OrderedDict
 import errno
-import gzip
 import json
 import mimetypes
 import os
@@ -24,6 +22,11 @@ from urllib.parse import parse_qs, urlparse
 
 from ar_local_pi_runtime import latest_exports_root, selected_exports_root
 from ar_local_ingest_schedule import DAILY_INGEST_SCHEDULE_LABEL, latest_daily_due_utc, next_daily_due_utc
+from cdr_dashboard_cache import (
+    FILE_BYTES, HISTORY_BYTES, SECTION_BYTES, Body, CacheBusy, CachedFiles, CompressedBody, Entry,
+    ResponseCache, materialize, maybe_gzip,
+)
+from cdr_dashboard_sqlite import PendingExportJournal, export_reader
 from cdr_dashboard_bank_sql import (
     bank_rate_columns,
     bank_rate_select_list,
@@ -33,7 +36,7 @@ from cdr_dashboard_bank_sql import (
     restore_legacy_td_payments,
     select_bank_history_rows,
 )
-from cdr_dashboard_history_coverage import history_inventory, read_selected_history, compact_contribution_coverage
+from cdr_dashboard_history_coverage import database_signature, history_inventory, read_selected_history, compact_contribution_coverage
 from cdr_dashboard_history_transport import encode as encode_history_transport
 from cdr_economic_local import (
     economic_catalog_payload,
@@ -65,10 +68,10 @@ MAX_ARTIFACT_CACHE_ENTRIES = 4
 MAX_HISTORY_CACHE_ENTRIES = 8
 DEFAULT_HISTORY_RUN_LIMIT = 90
 # Columns dropped from the wire vs. earlier revisions: run_date and dataset (constant
-# per response — the envelope already names both), rate_family (server now applies the
+# per response â€” the envelope already names both), rate_family (server now applies the
 # section filter, so the client no longer needs it), comparison_rate (never rendered
 # anywhere in the dashboard), taxonomy_path (not rendered by the section table),
-# and brand_name/brand (not real columns — the legacy SELECT
+# and brand_name/brand (not real columns â€” the legacy SELECT
 # emitted them as '' and compact_bank_row stripped them anyway). The client hydrates
 # dataset/rate_family per-row from the response section so existing filters and the
 # history identity hash keep matching.
@@ -107,7 +110,7 @@ BANK_HISTORY_COLUMNS = (
     # dataset and rate_family stay in the SELECT so canonicalize_history_row can
     # still key off dataset for Mortgage rows AND the unscoped /api/banks/history
     # endpoint (which mixes Mortgage/Savings/TD) keeps its row provenance. The
-    # /api/banks/history/section path drops them post-canonicalise — see
+    # /api/banks/history/section path drops them post-canonicalise â€” see
     # read_bank_history_db below.
     "dataset",
     "rate_family",
@@ -137,7 +140,7 @@ BANK_HISTORY_COLUMNS = (
     "interest_payment",
     "feature_set",
     # account_class is deterministic from product_name + category (already in the
-    # identity below), so it is intentionally NOT a HISTORY_IDENTITY_FIELD — adding
+    # identity below), so it is intentionally NOT a HISTORY_IDENTITY_FIELD â€” adding
     # it would split every product's history line at the schema-7 cutover where
     # legacy rows read '' and new rows read 'standard'/'non_standard'. Carry-forward
     # synth rows copy it via dict(template) in fill_history_gaps, so the value still
@@ -151,11 +154,12 @@ VALID_BANK_SECTIONS = frozenset(("Mortgage", "Savings", "TD"))
 
 
 def connect_readonly(path: Path) -> ContextManager[sqlite3.Connection]:
-    # Preserve the server's connection hooks for existing callers and tests.
-    return _connect_bank_readonly(path, connector=_connect_readonly, register=register_bank_category_filter)
+    connector = export_reader(path, _connect_readonly)
+    return _connect_bank_readonly(path, connector=connector, register=register_bank_category_filter)
+
 
 # Banking dashboard SPA entry URLs (client app.js sectionToPath / sectionFromPathname).
-# Must serve dashboard/index.html — not site_root/savings/ (a directory → 404).
+# Must serve dashboard/index.html â€” not site_root/savings/ (a directory â†’ 404).
 DASHBOARD_BANKING_SECTION_PATHS = frozenset(
     (
         "/",
@@ -200,67 +204,20 @@ HISTORY_IDENTITY_FIELDS = (
 
 _RUN_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-# gzip the dashboard's bulky JSON/JS/CSS responses on the wire. The Mortgage
-# section payload is ~4 MB of JSON that crushes to ~80 KB; history is similar.
-# Compressed bytes are stored alongside the raw bytes in each upstream cache
-# (section_cache, history_cache, CachedFiles), so the lifetime of the gz
-# matches the lifetime of the raw it was produced from — no separate
-# fingerprint-keyed cache that could mis-serve when id() is reused.
-GZIP_MIN_BYTES = 512
-GZIP_LEVEL = 6
-_GZIP_COMPRESSIBLE_PREFIXES = (
-    "text/",
-    "application/json",
-    "application/javascript",
-    "image/svg+xml",
-)
 RETIRED_SECTOR_KEY = "en" + "ergy"  # Keep split so the removal audit catches real runtime references.
-_latest_manifest_cache_lock = threading.Lock()
-_latest_manifest_cache: OrderedDict[tuple[str, float, int], Tuple[bytes, bytes | None]] = OrderedDict()
 
 
-def _content_type_is_compressible(ctype: str) -> bool:
-    low = (ctype or "").lower()
-    return any(low.startswith(prefix) for prefix in _GZIP_COMPRESSIBLE_PREFIXES)
-
-
-def maybe_gzip(body: bytes, ctype: str) -> bytes | None:
-    """Return gz-encoded body when it's worth compressing, else None."""
-    if not body or len(body) < GZIP_MIN_BYTES or not _content_type_is_compressible(ctype):
-        return None
-    return gzip.compress(body, compresslevel=GZIP_LEVEL)
-
-
-def sanitized_latest_manifest_payload(cache: "CachedFiles", path: Path) -> Tuple[bytes, bytes | None]:
-    stat = path.stat()
-    cache_key = (str(path), stat.st_mtime, stat.st_size)
-    with _latest_manifest_cache_lock:
-        cached = _latest_manifest_cache.get(cache_key)
-        if cached is not None:
-            _latest_manifest_cache.move_to_end(cache_key)
-            return cached
-    raw = cache.read(path)
+def _sanitize_latest(raw: bytes) -> bytes:
     payload = json.loads(raw.decode("utf-8"))
     if not isinstance(payload, dict):
-        entry = (raw, maybe_gzip(raw, "application/json"))
-        with _latest_manifest_cache_lock:
-            if len(_latest_manifest_cache) >= MAX_ARTIFACT_CACHE_ENTRIES:
-                _latest_manifest_cache.popitem(last=False)
-            _latest_manifest_cache[cache_key] = entry
-        return entry
+        return raw
     payload.pop(RETIRED_SECTOR_KEY, None)
     payload.pop(f"{RETIRED_SECTOR_KEY}_counts", None)
     files = payload.get("files")
     if isinstance(files, dict):
         files.pop(f"{RETIRED_SECTOR_KEY}_json", None)
         files.pop(f"{RETIRED_SECTOR_KEY}_xlsx", None)
-    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    entry = (body, maybe_gzip(body, "application/json"))
-    with _latest_manifest_cache_lock:
-        if len(_latest_manifest_cache) >= MAX_ARTIFACT_CACHE_ENTRIES:
-            _latest_manifest_cache.popitem(last=False)
-        _latest_manifest_cache[cache_key] = entry
-    return entry
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
 def _client_accepts_gzip(accept_encoding: str) -> bool:
@@ -277,7 +234,7 @@ def _client_accepts_gzip(accept_encoding: str) -> bool:
                     if float(value) == 0:
                         return False
                 except ValueError:
-                    # Malformed q-value — fall back to "accept" (we already know
+                    # Malformed q-value â€” fall back to "accept" (we already know
                     # the token is "gzip"; a bad q shouldn't disable the encoding).
                     pass
         return True
@@ -371,8 +328,8 @@ def read_bank_history_db(db_path: Path, max_run_date: str, section: str) -> list
             # dataset and rate_family are needed by canonicalize_history_row
             # (Mortgage branch) and by callers of the unscoped endpoint to
             # identify which section a row belongs to. When we're scoped to
-            # a single section those two fields are constant — the client
-            # already knows them from the request — so drop them after
+            # a single section those two fields are constant â€” the client
+            # already knows them from the request â€” so drop them after
             # canonicalisation to save the wire cost.
             canonicalize_history_row(item)
             if section:
@@ -387,7 +344,7 @@ def history_index_key(row: dict[str, object]) -> str:
 
     Mirrors ``dashboard/utils.js historyIndexKey`` exactly (same field list, same
     ``\\u0001`` separator) so the server can restrict compact history to identities
-    present on the anchor date — matching the dashboard's filteredHistoryRows.
+    present on the anchor date â€” matching the dashboard's filteredHistoryRows.
     """
     return "".join(str(row.get(field) or "") for field in HISTORY_IDENTITY_FIELDS)
 
@@ -407,7 +364,7 @@ def fill_history_gaps(
     computed from the same set of products as adjacent days, so the ribbon
     does not jump just because one holder failed to respond.
 
-    Carry-forward does NOT extend a product beyond its last observed date —
+    Carry-forward does NOT extend a product beyond its last observed date â€”
     a product that disappears for good (CDR delisting) drops out of the
     cohort from then on, which is the correct behaviour.
 
@@ -450,7 +407,7 @@ def fill_history_gaps(
             while prior_idx + 1 < len(present) and present[prior_idx + 1] < date:
                 prior_idx += 1
             if prior_idx + 1 < len(present) and present[prior_idx + 1] == date:
-                # date is already present — advance pointer past it for next iter.
+                # date is already present â€” advance pointer past it for next iter.
                 prior_idx += 1
                 continue
             if prior_idx < 0:
@@ -596,37 +553,6 @@ def resolve_site_root(explicit: Path | None) -> Path:
     )
 
 
-class CachedFiles:
-    def __init__(self, exports_root: Path):
-        self.exports_root = exports_root.resolve()
-        self.memory: Dict[Path, Tuple[float, bytes, bytes | None]] = {}
-
-    def _entry(self, path: Path) -> Tuple[Path, float, bytes, bytes | None]:
-        resolved = path.resolve()
-        if self.exports_root not in resolved.parents and resolved != self.exports_root:
-            raise FileNotFoundError(path)
-        stat = resolved.stat()
-        cached = self.memory.get(resolved)
-        if cached and cached[0] == stat.st_mtime:
-            return resolved, cached[0], cached[1], cached[2]
-        data = resolved.read_bytes()
-        self.memory[resolved] = (stat.st_mtime, data, None)
-        return resolved, stat.st_mtime, data, None
-
-    def read(self, path: Path) -> bytes:
-        _, _, data, _ = self._entry(path)
-        return data
-
-    def gz_for(self, path: Path, ctype: str) -> bytes | None:
-        resolved, mtime, data, gz = self._entry(path)
-        if gz is not None:
-            return gz
-        gz = maybe_gzip(data, ctype)
-        if gz is not None:
-            self.memory[resolved] = (mtime, data, gz)
-        return gz
-
-
 class ExportResolver:
     def __init__(self, exports_value: str, runs_root: Path):
         self.exports_value = exports_value
@@ -680,14 +606,13 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
     bank_assets_root = site_root / "assets" / "banks"
     artifact_caches: Dict[Path, CachedFiles] = {}
     artifact_cache_lock = threading.Lock()
-    dashboard_cache = CachedFiles(DASHBOARD_ROOT)
-    site_cache = CachedFiles(site_root)
-    # Each entry stores (raw_json, gz_json). gz is computed once at cache-insert
-    # time and lives exactly as long as the raw — no cross-payload aliasing.
-    history_cache: Dict[tuple, Tuple[bytes, bytes | None]] = {}
-    history_cache_lock = threading.Lock()
-    section_cache: OrderedDict[Tuple[str, str, str, float, int], Tuple[bytes, bytes | None]] = OrderedDict()
-    section_cache_lock = threading.Lock()
+    file_responses = ResponseCache(512, FILE_BYTES)
+    dashboard_cache = CachedFiles(DASHBOARD_ROOT, file_responses)
+    site_cache = CachedFiles(site_root, file_responses)
+    # One full history can materialize millions of rows. Keep section capacity
+    # independent and cap cold waiters instead of queuing unlimited threads.
+    history_cache = ResponseCache(MAX_HISTORY_CACHE_ENTRIES, HISTORY_BYTES, builders=1, max_pending=8)
+    section_cache = ResponseCache(MAX_ARTIFACT_CACHE_ENTRIES * 3, SECTION_BYTES, builders=2, max_pending=12)
 
     def artifact_cache(exports_root: Path | None = None) -> Tuple[Path, CachedFiles]:
         exports_root = (exports_root or export_resolver.root()).resolve()
@@ -700,7 +625,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
             if len(artifact_caches) >= MAX_ARTIFACT_CACHE_ENTRIES:
                 oldest_root = next(iter(artifact_caches))
                 artifact_caches.pop(oldest_root)
-            cached = CachedFiles(exports_root)
+            cached = CachedFiles(exports_root, file_responses)
             artifact_caches[exports_root] = cached
             return exports_root, cached
 
@@ -760,7 +685,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
             )
             params = [run_date, section, *filter_params]
             # The default dashboard view hides non-standard accounts (FX / HELOC /
-            # green / at-call / …). Exclude them from the ribbon aggregate too, so
+            # green / at-call / â€¦). Exclude them from the ribbon aggregate too, so
             # the chart bootstrap and the headline lowest/highest rate match the
             # toggle's default (off) instead of surfacing a hidden product's rate.
             # Older DBs without the column treat everything as standard.
@@ -784,15 +709,12 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         return body, maybe_gzip(body, "application/json")
 
-    def bank_section_payload(run_date: str, section: str) -> Tuple[bytes, bytes | None]:
+    def bank_section_payload(run_date: str, section: str) -> Entry:
         db_path = bank_db_for_date(run_date)
-        stat = db_path.stat()
-        cache_key = (run_date, section, str(db_path), stat.st_mtime, stat.st_size)
-        with section_cache_lock:
-            cached = section_cache.get(cache_key)
-            if cached is not None:
-                section_cache.move_to_end(cache_key)
-                return cached
+        cache_key = (run_date, section, database_signature(db_path))
+        return section_cache.resolve(cache_key, lambda: build_section(db_path, run_date, section))
+
+    def build_section(db_path: Path, run_date: str, section: str) -> bytes:
         rows = read_bank_section_db(db_path, run_date, section)
         body = json.dumps(
             {
@@ -804,12 +726,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
             separators=(",", ":"),
             ensure_ascii=False,
         ).encode("utf-8")
-        entry = (body, maybe_gzip(body, "application/json"))
-        with section_cache_lock:
-            if len(section_cache) >= MAX_ARTIFACT_CACHE_ENTRIES * 3:
-                section_cache.popitem(last=False)
-            section_cache[cache_key] = entry
-        return entry
+        return body
 
     def latest_manifest_run_date() -> str:
         exports_root, cache = artifact_cache()
@@ -852,13 +769,14 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         return body, maybe_gzip(body, "application/json")
 
     def bank_history_payload(max_run_date: str, section: str = "", *, dictionary: bool = False,
-                             allow_groups: bool = False) -> Tuple[bytes, bytes | None]:
+                             allow_groups: bool = False) -> Entry:
         inventory = bank_history_inventory(max_run_date)
         cache_key = (max_run_date, section, inventory.signature, dictionary, allow_groups)
-        with history_cache_lock:
-            cached = history_cache.get(cache_key)
-            if cached is not None:
-                return cached
+        return history_cache.resolve(
+            cache_key, lambda: build_history(inventory, max_run_date, section, dictionary, allow_groups)
+        )
+
+    def build_history(inventory, max_run_date: str, section: str, dictionary: bool, allow_groups: bool) -> bytes:
         rows, run_dates, coverage = read_selected_history(inventory, read_bank_history_db, max_run_date, section)
         filled_rows, carry_forward_count = fill_history_gaps(rows, run_dates)
         payload = {
@@ -875,17 +793,11 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                 raise BadRequestError(str(exc)) from exc
         else:
             body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        entry = (body, maybe_gzip(body, "application/json"))
-        with history_cache_lock:
-            if len(history_cache) >= MAX_HISTORY_CACHE_ENTRIES:
-                oldest_key = next(iter(history_cache))
-                history_cache.pop(oldest_key)
-            history_cache[cache_key] = entry
-        return entry
+        return body
 
     def bank_history_compact_payload(
         max_run_date: str, section: str, include_non_standard: bool = False
-    ) -> Tuple[bytes, bytes | None]:
+    ) -> Entry:
         """Compact per-day, per-provider history aggregate for one section.
 
         Replaces shipping raw per-product history rows: each day is aggregated
@@ -896,10 +808,11 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         """
         inventory = bank_history_inventory(max_run_date)
         cache_key = (f"compact:{int(include_non_standard)}:{max_run_date}", section, inventory.signature)
-        with history_cache_lock:
-            cached = history_cache.get(cache_key)
-            if cached is not None:
-                return cached
+        return history_cache.resolve(
+            cache_key, lambda: build_compact(inventory, max_run_date, section, include_non_standard)
+        )
+
+    def build_compact(inventory, max_run_date: str, section: str, include_non_standard: bool) -> bytes:
         # Reuse the raw read + gap-fill so the compact aggregate is identity-faithful
         # to /api/banks/history/section (carry-forward over transient ingest gaps),
         # then aggregate each day with the shared comparison-rate kernel.
@@ -936,12 +849,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
             "history_coverage": coverage,
         }
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        entry = (body, maybe_gzip(body, "application/json"))
-        with history_cache_lock:
-            if len(history_cache) >= MAX_HISTORY_CACHE_ENTRIES:
-                history_cache.pop(next(iter(history_cache)))
-            history_cache[cache_key] = entry
-        return entry
+        return body
 
     def warm_common_files() -> None:
         for rel in (
@@ -963,8 +871,8 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
             "utils.js",
         ):
             try:
-                dashboard_cache.read(DASHBOARD_ROOT / rel)
-            except FileNotFoundError:
+                dashboard_cache.response(DASHBOARD_ROOT / rel, "text/plain")
+            except (FileNotFoundError, CacheBusy):
                 pass
         for site_rel in (
             "theme.js",
@@ -973,12 +881,12 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
             "ar-ribbon-tree.js",
         ):
             try:
-                site_cache.read(site_root / site_rel)
-            except FileNotFoundError:
+                site_cache.response(site_root / site_rel, "text/plain")
+            except (FileNotFoundError, CacheBusy):
                 print(f"Site static missing: {site_root / site_rel}")
         try:
-            site_cache.read(site_root / "assets" / "branding" / "ar-mark.svg")
-        except FileNotFoundError:
+            site_cache.response(site_root / "assets" / "branding" / "ar-mark.svg", "image/svg+xml")
+        except (FileNotFoundError, CacheBusy):
             print(f"Site static missing: {site_root / 'assets' / 'branding' / 'ar-mark.svg'}")
         try:
             exports_root, cache = artifact_cache()
@@ -991,7 +899,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                 # Full-history responses are built on demand. Warming both the
                 # dated and undated variants duplicated months of rows in RAM
                 # before the dashboard could accept its first request.
-        except (FileNotFoundError, json.JSONDecodeError, sqlite3.Error):
+        except (FileNotFoundError, CacheBusy, json.JSONDecodeError, sqlite3.Error):
             pass
 
     if preload:
@@ -1001,7 +909,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             try:
-                body, ctype, gz = self.route(parsed.path, parse_qs(parsed.query))
+                body, ctype, gz = self._route(parsed.path, parse_qs(parsed.query))
                 encoding = None
                 if gz is not None and _client_accepts_gzip(self.headers.get("Accept-Encoding", "")):
                     body = gz
@@ -1014,7 +922,16 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                     self.send_header("Content-Encoding", encoding)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                if isinstance(body, CompressedBody):
+                    body.write_to(self.wfile)
+                else:
+                    self.wfile.write(body)
+            except (CacheBusy, PendingExportJournal):
+                self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Retry-After", "5")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
             except ProxyUpstreamError as exc:
                 self.send_response(exc.status)
                 self.send_header("Content-Type", exc.content_type)
@@ -1049,10 +966,15 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         def log_message(self, fmt: str, *args: object) -> None:
             print(fmt % args)
 
-        def _serve_file(self, cache: CachedFiles, target: Path, ctype: str) -> Tuple[bytes, str, bytes | None]:
-            return cache.read(target), ctype, cache.gz_for(target, ctype)
+        def _serve_file(self, cache: CachedFiles, target: Path, ctype: str) -> Tuple[Body, str, bytes | None]:
+            body, gz = cache.response(target, ctype)
+            return body, ctype, gz
 
         def route(self, path: str, query: Dict[str, list[str]]) -> Tuple[bytes, str, bytes | None]:
+            body, ctype, gz = self._route(path, query)
+            return materialize(body), ctype, gz
+
+        def _route(self, path: str, query: Dict[str, list[str]]) -> Tuple[Body, str, bytes | None]:
             if path in ("/terms", "/terms/"):
                 return self._serve_file(dashboard_cache, DASHBOARD_ROOT / "terms.html", "text/html; charset=utf-8")
             if path in ("/calculator", "/calculator/"):
@@ -1095,7 +1017,9 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                 return self._serve_file(site_cache, target, ctype)
             if path == "/api/latest":
                 exports_root, cache = artifact_cache()
-                body, gz = sanitized_latest_manifest_payload(cache, exports_root / "dashboard-cache" / "latest.json")
+                body, gz = cache.response(
+                    exports_root / "dashboard-cache" / "latest.json", "application/json", _sanitize_latest
+                )
                 return body, "application/json; charset=utf-8", gz
             if path == "/api/ingest-schedule":
                 body = ingest_schedule_payload()
@@ -1180,12 +1104,11 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                 return body, "application/json; charset=utf-8", gz
             if is_economic_data_page_path(path):
                 target = resolve_site_public_file(site_root, path)
-                body = site_cache.read(target)
                 ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
                 if (ctype or "").startswith("text/html"):
-                    injected = inject_local_dashboard_css(body)
+                    injected = inject_local_dashboard_css(site_cache.read(target))
                     return injected, "text/html; charset=utf-8", maybe_gzip(injected, "text/html")
-                return body, ctype, site_cache.gz_for(target, ctype)
+                return self._serve_file(site_cache, target, ctype)
             if path.startswith("/site/"):
                 target = (site_root / path.removeprefix("/site/")).resolve()
                 site_resolved = site_root.resolve()
