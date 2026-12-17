@@ -92,8 +92,17 @@ def test_installed_custody(monkeypatch, tmp_path, failure):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux account and group checks")
-@pytest.mark.parametrize("uid,groups", [(0, []), (1000, [1000, 27]), (1000, [0]), (1000, [1000])])
-def test_dedicated_login_identity(monkeypatch, uid, groups):
+@pytest.mark.parametrize("uid,groups,group_name,members,allowed", [
+    (0, [], login.ROLE, [], False),
+    (1000, [1000, 27], login.ROLE, [], False),
+    (1000, [0], login.ROLE, [], False),
+    (1000, [1000], "sudo", [], False),
+    (1000, [1000], login.ROLE, ["other"], False),
+    (1000, [1000], login.ROLE, [], True),
+    (1000, [], login.ROLE, [login.ROLE], True),
+])
+def test_dedicated_login_identity(monkeypatch, uid, groups, group_name, members, allowed):
+    import grp
     import pwd
     account = SimpleNamespace(pw_name=login.ROLE, pw_shell=str(login.LOGIN), pw_gid=1000)
     fake_os = SimpleNamespace(getuid=lambda: uid, geteuid=lambda: uid, getgroups=lambda: groups,
@@ -102,7 +111,8 @@ def test_dedicated_login_identity(monkeypatch, uid, groups):
     monkeypatch.setattr(login, "sys", SimpleNamespace(flags=SimpleNamespace(isolated=1, no_site=1, dont_write_bytecode=1)))
     monkeypatch.setattr(login, "__file__", str(login.LOGIN))
     monkeypatch.setattr(pwd, "getpwuid", lambda _: account)
-    if uid == 1000 and groups == [1000]:
+    monkeypatch.setattr(grp, "getgrgid", lambda _: SimpleNamespace(gr_name=group_name, gr_mem=members))
+    if allowed:
         login.check_identity()
     else:
         with pytest.raises(ValueError):
@@ -162,6 +172,31 @@ def test_missing_population_does_not_claim_an_empty_result(tmp_path):
         '{"run_date":"2026-11-12","provider_population":{"status":"unknown","findings":[]}}'
     )
     assert report.day_report(root)[0]["population"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("contents", [b'{"total":', b"null", None])
+def test_invalid_export_never_replaced_with_an_older_success(tmp_path, monkeypatch, capsys, contents):
+    root = tmp_path / "runs" / "2026-11-13"
+    exported = root / "_exports" / "ingest-status.json"
+    legacy = root / "banks" / "ingest-status.json"
+    exported.parent.mkdir(parents=True)
+    legacy.parent.mkdir()
+    legacy.write_bytes((ROOT / "tests/fixtures/coverage-report-20261113.json").read_bytes())
+    assert report.main([str(tmp_path)]) == 0
+    assert "failure_rows=11" in capsys.readouterr().out
+    if contents is None:
+        original = report.readonly_fd
+
+        def denied(path, **kwargs):
+            if Path(path) == exported:
+                raise PermissionError
+            return original(path, **kwargs)
+
+        monkeypatch.setattr(report, "readonly_fd", denied)
+    else:
+        exported.write_bytes(contents)
+    assert report.main([str(tmp_path)]) == (3 if contents is None else 2)
+    assert "failure_rows=UNKNOWN" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux directory handles")

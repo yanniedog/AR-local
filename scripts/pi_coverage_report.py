@@ -55,13 +55,13 @@ def run_names(path):
         os.close(fd)
 
 
-def load(path, limit=4 << 20):
+def load(path, limit=4 << 20, *, missing=None):
     try:
         with os.fdopen(readonly_fd(path), "rb") as handle:
             data = handle.read(limit + 1)
         return json.loads(data) if len(data) <= limit else None
     except FileNotFoundError:
-        return None
+        return missing
     except OSError as error:
         DENIED.append(error)
         return None
@@ -198,11 +198,18 @@ def shape(node):
 
 
 def day_report(root):
-    status = load(os.path.join(root, "_exports", "ingest-status.json"), 64 << 20)
-    if status is None:
-        status = load(os.path.join(root, "banks", "ingest-status.json"), 64 << 20)
-    report = status_report(status) if status is not None else journal_report(os.path.join(root, "banks", "failures.jsonl"))
-    report["source"] = "ingest-status" if status is not None else "primary-journal"
+    # Only a missing file permits fallback. A broken export must remain unknown.
+    missing = object()
+    for directory in ("_exports", "banks"):
+        status = load(os.path.join(root, directory, "ingest-status.json"), 64 << 20, missing=missing)
+        if status is not missing:
+            report = status_report(status)
+            report["source"] = "ingest-status"
+            break
+    else:
+        status = None
+        report = journal_report(os.path.join(root, "banks", "failures.jsonl"))
+        report["source"] = "primary-journal"
     value = load(os.path.join(root, "_exports", "provider-population-report.json"))
     block = value.get("provider_population") if isinstance(value, dict) else None
     report["population"] = "NOT_CHECKED"

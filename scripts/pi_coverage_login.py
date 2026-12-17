@@ -48,12 +48,15 @@ def trusted_file(path, expected):
 
 
 def check_identity():
+    import grp
     import pwd
     # No general-purpose shell, second user, inherited administrative group or root.
     uid = os.getuid()
     account = pwd.getpwuid(uid)
+    group = grp.getgrgid(account.pw_gid)
     if (uid == 0 or uid != os.geteuid() or account.pw_name != ROLE or account.pw_shell != str(LOGIN)
             or account.pw_gid == 0 or os.getgid() != account.pw_gid or os.getegid() != account.pw_gid
+            or group.gr_name != ROLE or set(group.gr_mem) - {ROLE}
             or set(os.getgroups()) - {account.pw_gid} or Path(__file__) != LOGIN
             or not sys.flags.isolated or not sys.flags.no_site or not sys.flags.dont_write_bytecode):
         raise ValueError
