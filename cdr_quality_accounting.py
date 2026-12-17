@@ -25,7 +25,7 @@ SQLITE_RATE_FIELDS = tuple(key for key in RATE_FIELDS if key not in {"category",
 
 def rate_rows_digest(rows: list[dict], *, sqlite_fields: bool = False) -> str:
     normalized = []
-    fields = SQLITE_RATE_FIELDS if sqlite_fields else RATE_FIELDS
+    fields = SQLITE_RATE_FIELDS if sqlite_fields else (*RATE_FIELDS, "interest_payment")
     for row in rows:
         values = {key: str(row.get(key) if row.get(key) is not None else "") for key in fields}
         for key in ("rate", "comparison_rate", "term_months", "rate_index"):
@@ -138,7 +138,8 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
     excluded_rows = []
     from app_payload_history_projection import payable_rows
     source_rates = rates
-    rates = payable_rows(products, source_rates)
+    payment_changes = []
+    rates = payable_rows(products, source_rates, changes=payment_changes)
     for number, row in enumerate(rates):
         provider = by_provider[str(row.get("provider") or "")]
         provider["rates"] += 1
@@ -173,6 +174,7 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
         except (ValueError, TypeError, RecursionError):
             malformed_details.append(number)
     return {
+        "deposit_payment_projection": {"count": len(payment_changes), "sha256": canonical_digest(payment_changes)},
         "accounting": payload_accounting(products, rates), "provider_products": dict(by_provider),
         "published_rate_digests": {section: rate_rows_digest([r for r in rates
                                     if r.get("dataset") == section and exclusion_reason(r) is None]) for section in SECTIONS},
