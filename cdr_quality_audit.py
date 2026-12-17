@@ -152,6 +152,8 @@ def _audit_locked(data_root: Path, run_date: str, *, output: Path, scrub: bool,
         warnings.append("legacy_sources_lack_original_contract_binding")
     if current and (current["observation_state"] != "complete" or current["status"].get("total")):
         warnings.append("current_upstream_coverage_incomplete")
+    if current and current.get("mortgage_title_conflicts"):
+        warnings.append("mortgage_title_conflicts_require_disposition")
     if history["missing_retained_dates"]:
         warnings.append("historical_calendar_gaps")
     from cdr_quality_section_coverage import unexplained_membership_gaps
