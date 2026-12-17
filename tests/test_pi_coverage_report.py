@@ -121,7 +121,8 @@ def test_journal_fallback_never_sums_revision_duplicates(tmp_path):
         (root / "banks").mkdir(parents=True)
         (root / "banks" / "failures.jsonl").write_text(json.dumps(row) + "\n")
     value, status = report.day_report(str(tmp_path))
-    assert status is None and value["total"] == 1
+    assert status is None and value["total"] is None
+    assert value["reported_total"] == 1 and not value["sample_complete"]
     assert value["source"] == "primary-journal"
 
 
