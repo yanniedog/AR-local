@@ -92,6 +92,28 @@ def test_imported_observer_helpers_require_deployment(name):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="hosted canary uses Linux shell/date")
+@pytest.mark.parametrize("timestamp,code", [("", 1), ("  ", 1), ("n/a", 1), ("01:12:34", 1),
+                                             ("Sat 2026-11-14 01:12:34 UTC", 0),
+                                             ("2026-11-31 01:12:34 UTC", 1)])
+def test_hosted_canary_requires_a_recorded_daily_exit(timestamp, code):
+    source = (Path(__file__).parents[1] / "deploy/pi/quality-canary-worker.sh").read_text()
+    snippet = source[source.index("D_ACTIVE="):source.index("D_NOW=")]
+    service = """set -euo pipefail
+systemctl() {
+    case "$4" in
+        ActiveState) echo inactive ;;
+        Result) echo success ;;
+        ExecMainExitTimestamp) printf '%s\\n' "$EXIT_TIMESTAMP" ;;
+        *) exit 1 ;;
+    esac
+}
+"""
+    result = subprocess.run(["bash", "-c", service + snippet], env={**os.environ, "EXIT_TIMESTAMP": timestamp},
+                            capture_output=True, text=True, timeout=5)
+    assert result.returncode == code, result.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="hosted canary uses Linux shell/date")
 @pytest.mark.parametrize("clock,completed,code", [("0015","2026-11-13",0), ("0015","2026-11-14",1),
     ("0330","2026-11-14",0), ("2200","2026-11-14",0), ("2359","2026-11-13",1)])
 def test_hosted_canary_compares_latest_due_date(clock, completed, code):

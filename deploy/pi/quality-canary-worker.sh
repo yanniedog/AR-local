@@ -179,7 +179,11 @@ D_ACTIVE="$(systemctl show ar-local-daily.service -p ActiveState --value)"
 D_RESULT="$(systemctl show ar-local-daily.service -p Result --value)"
 D_EXIT="$(systemctl show ar-local-daily.service -p ExecMainExitTimestamp --value)"
 [ "$D_ACTIVE" = inactive ] && [ "$D_RESULT" = success ] || { echo "daily ingest not terminally successful ($D_ACTIVE/$D_RESULT)"; exit 1; }
-D_DAY="$(TZ=Australia/Hobart date -d "$D_EXIT" +%F 2>/dev/null || echo none)"
+# An inactive unit can report success with no exit timestamp after a reboot.
+# GNU date parses an empty string as midnight today. Require a dated exit.
+[[ "$D_EXIT" =~ [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]][0-9]{2}:[0-9]{2}:[0-9]{2} ]] \
+  || { echo "daily ingest exit timestamp missing or incomplete"; exit 1; }
+D_DAY="$(TZ=Australia/Hobart date -d "$D_EXIT" +%F 2>/dev/null)" || exit 1
 D_NOW="$(TZ=Australia/Hobart date '+%F %H%M')"
 D_EXPECTED="${D_NOW% *}"
 D_HM="${D_NOW#* }"
