@@ -9,7 +9,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.lvrRatioToPercent = void 0;
 exports.benchmarkLvrFloor = benchmarkLvrFloor;
 exports.parseLvrRange = parseLvrRange;
+exports.hasLvrBounds = hasLvrBounds;
 exports.lvrRangeForRow = lvrRangeForRow;
+exports.historyLvrTier = historyLvrTier;
 exports.lvrRangeContains = lvrRangeContains;
 exports.matchesLvrTier = matchesLvrTier;
 exports.matchesLvrRow = matchesLvrRow;
@@ -45,11 +47,20 @@ function parseLvrRange(value) {
     const lo = scale(Number(match[2] ?? match[3]));
     return lo >= 0 && lo <= 100 ? { lo, hi: Infinity, inclusive: match[1] === '>=' } : null;
 }
+function hasLvrBounds(row) {
+    return row.lvr_min !== undefined || row.lvr_max !== undefined
+        || row.lvr_min_inclusive !== undefined || row.lvr_max_inclusive !== undefined;
+}
 function lvrRangeForRow(row) {
     if (!row)
         return null;
     const hasMin = typeof row.lvr_min === 'number' && Number.isFinite(row.lvr_min);
     const hasMax = typeof row.lvr_max === 'number' && Number.isFinite(row.lvr_max);
+    if ((row.lvr_min !== undefined && !hasMin) || (row.lvr_max !== undefined && !hasMax)
+        || (row.lvr_min_inclusive !== undefined && (!hasMin || typeof row.lvr_min_inclusive !== 'boolean'))
+        || (row.lvr_max_inclusive !== undefined && (!hasMax || typeof row.lvr_max_inclusive !== 'boolean'))) {
+        return null;
+    }
     if (hasMin || hasMax) {
         const lo = hasMin ? row.lvr_min : 0;
         const hi = hasMax ? row.lvr_max : Infinity;
@@ -62,6 +73,20 @@ function lvrRangeForRow(row) {
         return null;
     }
     return parseLvrRange(row.lvr_tier);
+}
+function decimalPercent(value) {
+    const [mantissa, exponent] = String(value).split('e-');
+    return exponent ? '0.' + '0'.repeat(Number(exponent) - 1) + mantissa.replace('.', '') : mantissa;
+}
+function historyLvrTier(row) {
+    if (!hasLvrBounds(row))
+        return row.lvr_tier ?? null;
+    const range = lvrRangeForRow(row);
+    if (!range)
+        throw new Error('Invalid mortgage LVR endpoints');
+    const lower = (range.inclusive ? '>=' : '>') + decimalPercent(range.lo);
+    const upper = range.hi === Infinity ? '' : (range.hiInclusive === false ? '-<' : '-<=') + decimalPercent(range.hi);
+    return 'lvr_' + lower + upper + '%';
 }
 function lvrRangeContains(range, value) {
     return Number.isFinite(value) && value > 0 &&
@@ -99,7 +124,8 @@ function matchesLvrRow(row, selected) {
         return true;
     if (!row)
         return false;
-    return matchesAvailableLvrRange(lvrRangeForRow(row), row.lvr_tier, selected);
+    const available = lvrRangeForRow(row);
+    return matchesAvailableLvrRange(available, hasLvrBounds(row) ? undefined : row.lvr_tier, selected);
 }
 })(modules["./lvrRange"], id => modules[id.replace("../data/", "./")]);
 modules["./accountClass"] = {};
@@ -111,13 +137,14 @@ exports.isKnownNonStandardProduct = isKnownNonStandardProduct;
 const lvrRange_1 = require("./lvrRange");
 function hasUnspecifiedMortgageLvr(row) {
     const path = (row.taxonomy_path ?? '').toUpperCase().split('.');
+    const explicit = (0, lvrRange_1.hasLvrBounds)(row);
     const mortgage = row.category?.toUpperCase() === 'RESIDENTIAL_MORTGAGES' ||
         path[0] === 'HOME_LOAN' || row.lvr_tier !== undefined ||
-        typeof row.lvr_min === 'number' || typeof row.lvr_max === 'number' ||
+        explicit ||
         !!(row.loan_purpose || row.security_purpose || row.repayment_type || row.ribbon_repayment_type);
     if (!mortgage)
         return false;
-    if (typeof row.lvr_min === 'number' || typeof row.lvr_max === 'number') {
+    if (explicit) {
         return (0, lvrRange_1.lvrRangeForRow)(row) === null;
     }
     if (row.lvr_tier?.trim())
@@ -918,6 +945,7 @@ modules["./rateClassification"] = {};
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.isNonStandard = isNonStandard;
+exports.conditionalDepositKind = conditionalDepositKind;
 exports.isConditionalDepositRate = isConditionalDepositRate;
 exports.isBroadlyAvailable = isBroadlyAvailable;
 const accountClass_1 = require("./accountClass");
@@ -930,19 +958,21 @@ function isNonStandard(row) {
         return true;
     return (0, accountClass_1.isKnownNonStandardProduct)(row);
 }
+function conditionalDepositKind(row) {
+    const tokens = typeof row.taxonomy_path === 'string' ? row.taxonomy_path.toLowerCase().split('.') : [];
+    if (row.category === 'RESIDENTIAL_MORTGAGES' || tokens[0] === 'home_loan')
+        return null;
+    for (const field of [row.ribbon_deposit_kind, row.rate_structure, row.ribbon_rate_structure, ...tokens]) {
+        const value = typeof field === 'string' ? field.toLowerCase().trim() : '';
+        if (value === 'bonus')
+            return 'bonus';
+        if (value === 'introductory' || value === 'intro')
+            return 'intro';
+    }
+    return null;
+}
 function isConditionalDepositRate(row) {
-    if (row.category === 'RESIDENTIAL_MORTGAGES' || row.taxonomy_path === 'HOME_LOAN' || row.taxonomy_path?.startsWith('HOME_LOAN.'))
-        return false;
-    const depositKind = (row.ribbon_deposit_kind ?? '').toLowerCase().trim();
-    const rateStructure = (row.rate_structure ?? row.ribbon_rate_structure ?? '').toLowerCase().trim();
-    if (depositKind === 'bonus' || depositKind === 'introductory' || depositKind === 'intro') {
-        return true;
-    }
-    if (rateStructure === 'bonus' || rateStructure === 'introductory' || rateStructure === 'intro') {
-        return true;
-    }
-    const pathTokens = (row.taxonomy_path ?? '').toUpperCase().split('.');
-    return pathTokens.some((token) => token === 'BONUS' || token === 'INTRO' || token === 'INTRODUCTORY');
+    return conditionalDepositKind(row) !== null;
 }
 function isBroadlyAvailable(row, detail) {
     if (!row)
