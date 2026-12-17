@@ -65,3 +65,71 @@ test('calculator selects eligible retained public NAB rows without changing obse
   assert.equal(candidates(rows, { lvrPct: 95.01 }).length, 0);
   assert.equal(JSON.stringify(rows), original);
 });
+
+const { projectionBalance, withinBalanceRange } = require('../dashboard/calculator-eligibility.js');
+
+test('exact disclosed cents remain inclusive without admitting the next cent', () => {
+  const cases = JSON.parse(readFileSync(new URL('../tests/fixtures/deposit-balance-20261217.json', import.meta.url)));
+  for (const { fields } of Object.values(cases)) {
+    const tier = fields.tiers[0];
+    const range = { balance_min: tier.minimumValue, balance_max: tier.maximumValue };
+    assert.equal(withinBalanceRange(range, projectionBalance(tier.minimumValue)), true);
+    if (tier.maximumValue != null) assert.equal(withinBalanceRange(range, projectionBalance(tier.maximumValue)), true);
+    if (tier.maximumValue === '999999999999.99') assert.equal(withinBalanceRange(range, '1e12'), false);
+  }
+});
+
+test('unrepresentable inputs never qualify by rounding or by dropping a malformed endpoint', () => {
+  assert.equal(projectionBalance('1.29e3'), 1290);
+  assert.equal(projectionBalance(''), 0);
+  assert.equal(projectionBalance('0.001'), 0.001);
+  assert.equal(withinBalanceRange({ balance_max: '299.9999' }, 300), false);
+  assert.equal(withinBalanceRange({ balance_max: '299.9999' }, 299.99), true);
+  for (const raw of ['9007199254740993', '1000000.00000000001', '1e100000', 'bad', '-0.009']) {
+    assert.ok(Number.isNaN(projectionBalance(raw)), raw);
+  }
+  assert.equal(withinBalanceRange({ balance_min: '9007199254740993' }, '9007199254740992'), false);
+  assert.equal(withinBalanceRange({ balance_max: '9007199254740992' }, '9007199254740993'), false);
+  assert.equal(withinBalanceRange({ balance_min: '0', balance_max: 'invalid' }, 1), false);
+  assert.equal(withinBalanceRange({ balance_min: '0', balance_max: '0' }, 0), true);
+  assert.equal(withinBalanceRange({ balance_max: '0' }, 0.01), false);
+});
+
+test('savings and term principal use the original form token before coercion', () => {
+  const input = { value: '99999999999999', validity: { badInput: false } };
+  const context = {
+    window: { LocalCdrUtils: {}, AR: { calculatorEligibility: require('../dashboard/calculator-eligibility.js') } },
+    document: { getElementById: () => input },
+  };
+  const source = readFileSync(new URL('../dashboard/calculator.js', import.meta.url), 'utf8');
+  vm.runInNewContext(source.replace('  init();', '  window.amounts = () => [savingsInputs().balance, tdInputs().principal];'), context);
+  assert.ok(context.window.amounts().every(n => n === 99999999999999));
+  input.value = '1.29e3';
+  assert.ok(context.window.amounts().every(n => n === 1290));
+  input.value = '9007199254740993';
+  assert.ok(context.window.amounts().every(Number.isNaN));
+  input.value = '';
+  input.validity.badInput = true;
+  assert.ok(context.window.amounts().every(Number.isNaN));
+});
+
+test('invalid deposit inputs clear the previous charts and eligible results', () => {
+  const element = () => ({ appendChild() {}, value: '', validity: {}, options: [] });
+  const input = { ...element(), value: '1000000.00000000001' };
+  const context = {
+    window: { LocalCdrUtils: {}, AR: { calculatorEligibility: require('../dashboard/calculator-eligibility.js') } },
+    document: { getElementById: id => ['s-balance', 't-principal'].includes(id) ? input : element(),
+      createElement: element },
+  };
+  const source = readFileSync(new URL('../dashboard/calculator.js', import.meta.url), 'utf8');
+  vm.runInNewContext(source.replace('  init();', '  window.subject = { state, renderSavings, renderTd };'), context);
+  const { state, renderSavings, renderTd } = context.window.subject;
+  for (const render of [renderSavings, renderTd]) {
+    const cleared = [];
+    for (const key of Object.keys(state.charts)) state.charts[key] = { clear: () => cleared.push(key) };
+    state.candidatesCache = [Symbol('prior result')];
+    render([]);
+    assert.deepEqual(cleared.sort(), ['benefit', 'projection']);
+    assert.equal(state.candidatesCache.length, 0);
+  }
+});
