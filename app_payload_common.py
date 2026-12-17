@@ -22,9 +22,10 @@ APP_MIN_VERSION = "1.0.0"
 # pipeline. Uploads get a longer budget than metadata calls.
 SUBPROCESS_TIMEOUT_SEC = 30
 SUBPROCESS_UPLOAD_TIMEOUT_SEC = 600
-# Compatibility export for older callers. Publication preserves every existing
-# file. Revision selectors reuse fixed names and data lives on separate tags.
-KEEP_RECENT_ASSETS = 48
+# Content-addressed assets accumulate on the rolling release; GitHub caps a release at
+# 1000 assets. Keep the current manifest's assets plus a recent buffer (covers any
+# in-flight client still holding the just-superseded manifest) and prune older ones.
+KEEP_RECENT_ASSETS = 48  # backfill window (~2 assets/day)
 MAX_EMBEDDED_LOGO_BYTES = 64 * 1024
 
 VALID_SECTIONS = ("Mortgage", "Savings", "TD")
