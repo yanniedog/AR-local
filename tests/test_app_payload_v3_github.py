@@ -427,7 +427,8 @@ def test_batched_candidate_census_stays_below_api_budget_over_1000_releases(
     def run(args, **_kwargs):
         calls.append(list(args))
         payload = refs if "matching-refs" in args[-1] else releases
-        return subprocess.CompletedProcess(args, 0, json.dumps([payload]), "")
+        pages = "\n".join(json.dumps(payload[i:i+100]) for i in range(0, len(payload), 100))
+        return subprocess.CompletedProcess(args, 0, pages, "")
 
     monkeypatch.setattr(backend, "_run", run)
 
@@ -435,7 +436,7 @@ def test_batched_candidate_census_stays_below_api_budget_over_1000_releases(
 
     assert len(records) == 1001
     assert len(calls) == 2
-    assert all("--paginate" in call and "--slurp" in call for call in calls)
+    assert all("--paginate" in call and "--jq" in call and "--slurp" not in call for call in calls)
     assert calls[1][-1].endswith("?per_page=100")
     conservative_paginated_requests = sum(
         (len(items) + 99) // 100 for items in (releases, refs)
@@ -458,7 +459,7 @@ def test_batched_candidate_census_rejects_moved_or_missing_tag_provenance(
         "assets": [{"name": f"{'a' * 64}.json"}],
     }
     backend = GitHubPromotionBackend()
-    outputs = iter((json.dumps([[release]]), json.dumps([[]])))
+    outputs = iter((json.dumps([release]), json.dumps([])))
     monkeypatch.setattr(
         backend,
         "_run",
@@ -478,7 +479,7 @@ def test_candidate_census_accepts_exact_draft_without_published_tag():
         "draft": True, "prerelease": False, "target_commitish": PRODUCER_COMMIT,
         "assets": [],
     }
-    outputs = iter((json.dumps([[release]]), json.dumps([[]])))
+    outputs = iter((json.dumps([release]), json.dumps([])))
     backend = GitHubPromotionBackend(
         runner=lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, next(outputs), "")
     )

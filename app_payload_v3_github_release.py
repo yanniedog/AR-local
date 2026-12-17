@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import subprocess
 import tempfile
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app_payload_secure_upload import classify_asset, publication_key, decode_public_bytes
+from app_payload_publication_listing import github_pages
 from release_transport import OVERHEAD
 from app_payload_v3_state import (
     CANDIDATE_TAG_PREFIX,
@@ -255,7 +255,7 @@ class GitHubReleaseMixin:
 
     def list_candidate_releases(self) -> Sequence[CandidateReleaseRecord]:
         release_result = self._run(
-            ["gh", "api", "--paginate", "--slurp",
+            ["gh", "api", "--paginate", "--jq", ".",
              f"repos/{self.repo}/releases?per_page=100"]
         )
         if release_result.returncode != 0:
@@ -265,7 +265,7 @@ class GitHubReleaseMixin:
             )
         encoded_prefix = urllib.parse.quote(f"tags/{CANDIDATE_TAG_PREFIX}", safe="/")
         ref_result = self._run(
-            ["gh", "api", "--paginate", "--slurp",
+            ["gh", "api", "--paginate", "--jq", ".",
              f"repos/{self.repo}/git/matching-refs/{encoded_prefix}?per_page=100"]
         )
         if ref_result.returncode != 0:
@@ -301,19 +301,13 @@ class GitHubReleaseMixin:
     @staticmethod
     def _candidate_pages(release_json: str, ref_json: str):
         try:
-            release_pages, ref_pages = json.loads(release_json), json.loads(ref_json)
-            if not isinstance(release_pages, list) or any(
-                not isinstance(page, list) for page in release_pages
-            ) or not isinstance(ref_pages, list) or any(
-                not isinstance(page, list) for page in ref_pages
-            ):
-                raise TypeError("candidate pages are not arrays")
+            release_pages, ref_pages = github_pages(release_json), github_pages(ref_json)
             releases = [item for page in release_pages for item in page]
             refs = [item for page in ref_pages for item in page]
             if any(not isinstance(item, Mapping) for item in (*releases, *refs)):
                 raise TypeError("candidate census entry is not an object")
             return releases, refs
-        except (json.JSONDecodeError, TypeError) as error:
+        except (ValueError, TypeError, RecursionError) as error:
             raise PromotionError("complete candidate listing is malformed") from error
 
     @staticmethod

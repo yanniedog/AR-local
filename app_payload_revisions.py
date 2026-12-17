@@ -239,15 +239,15 @@ def publish_verified_aliases(
     if pre_promotion_guard:
         pre_promotion_guard()
     dated = publish_payload(publication.archive_dir, repo=repo, tag=dated_tag(run_date), **guard)
-    if pre_promotion_guard and need_latest:
-        pre_promotion_guard()
-    latest = (publish_payload(publication.archive_dir, repo=repo, tag=DEFAULT_TAG, **guard)
-              if need_latest else False)
     if update_latest and not need_latest:
         from publication_status import refresh_current
         refresh_current(repo, expected_dated=publication.manifest)
     if not dated:
         raise RuntimeError("dated compatibility alias not verified")
+    if pre_promotion_guard and need_latest:
+        pre_promotion_guard()
+    latest = (publish_payload(publication.archive_dir, repo=repo, tag=DEFAULT_TAG, **guard)
+              if need_latest else False)
     return publication.manifest, dated, latest
 
 

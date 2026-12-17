@@ -922,9 +922,6 @@ def build_and_publish_dual(
         if pre_promotion_guard:
             pre_promotion_guard()
         published_dated = publish_payload(revision.archive_dir, repo=repo, tag=dated_tag(run_date), **guard_kwargs)
-        if pre_promotion_guard and need_latest:
-            pre_promotion_guard()
-        published_latest = publish_payload(revision.archive_dir, repo=repo, tag=DEFAULT_TAG, **guard_kwargs) if need_latest else False
         if update_latest and not need_latest:
             # Historical promotion changes index ciphertext. Keep the operational
             # receipt bound to it without regressing the current rolling alias.
@@ -932,6 +929,9 @@ def build_and_publish_dual(
             refresh_current(repo, expected_dated=revision.manifest)
         if not published_dated:
             raise RuntimeError("dated compatibility alias not verified")
+        if pre_promotion_guard and need_latest:
+            pre_promotion_guard()
+        published_latest = publish_payload(revision.archive_dir, repo=repo, tag=DEFAULT_TAG, **guard_kwargs) if need_latest else False
         return revision.manifest, published_dated, published_latest
 
     dated = dated_tag(run_date)

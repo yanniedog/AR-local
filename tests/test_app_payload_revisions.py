@@ -174,7 +174,7 @@ def test_source_observation_changes_revision_even_when_assets_match(tmp_path):
     assert delta["assets_changed"] == []
 
 
-@pytest.mark.parametrize("historical,dated_success", [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize("historical,dated_success", [(False, True), (True, True), (True, False), (False, False)])
 def test_dual_build_promotes_full_revision_before_compatibility_aliases(tmp_path, monkeypatch, historical, dated_success):
     import app_payload
     import app_payload_build
@@ -231,7 +231,7 @@ def test_dual_build_promotes_full_revision_before_compatibility_aliases(tmp_path
                 exports, repo=REPO, state_dir=tmp_path / "persistent", source_observation=provenance,
             )
         assert store.promotions == 1
-        assert calls == [f"app-payload-{DAY}", "receipt:" + REPO]
+        assert calls == [f"app-payload-{DAY}"] + (["receipt:" + REPO] if historical else [])
         return
     manifest, dated, latest = app_payload_build.build_and_publish_dual(
         exports, repo=REPO, state_dir=tmp_path / "persistent", source_observation=provenance,

@@ -34,6 +34,7 @@ from app_payload_common import (
     SUBPROCESS_UPLOAD_TIMEOUT_SEC,
     VALID_SECTIONS,
     _load_json,
+    dated_tag,
     section_filter,
     utc_now_iso,
 )
@@ -414,7 +415,10 @@ def build_v2_sidecar(
     if not run_date or not core_sha or not details_sha:
         raise ValueError("v1 manifest must provide run_date plus core/details sha256")
     generated_at = utc_now_iso()
-    release_base = f"https://github.com/{repo}/releases/download/{tag}"
+    # Revision publication has already committed the matching dated alias.
+    # Only the small manifest-v2.json selector belongs on the rolling tag.
+    data_tag = dated_tag(run_date) if "payload_revision" in v1_manifest else tag
+    release_base = f"https://github.com/{repo}/releases/download/{data_tag}"
     out_dir.mkdir(parents=True, exist_ok=True)
     history = build_product_history(exports_dir, run_date=run_date)
     history["core_sha"] = core_sha
@@ -554,6 +558,54 @@ def _replace_v2_manifest(
         raise RevisionError("v2 selector failed exact public readback")
 
 
+def _insight_destination(store, tag, manifest, base):
+    """Resolve from the trusted v1 selection, never from an upload URL."""
+    from app_payload_publication_assets import verify_selected_head
+    from app_payload_revisions_state import decode_document
+
+    day = manifest["run_date"]
+    if base.get("run_date") != day:
+        raise RevisionError("v2 base date differs")
+    destination = tag
+    if "payload_revision" in base:
+        destination = dated_tag(day)
+        raw = store.read(tag, "manifest.json", require_encrypted=True)
+        if (not raw or decode_document(raw) != base
+                or manifest.get("tag") != base.get("tag") or manifest.get("repo") != store.repo
+                or store.read(destination, "manifest.json", require_encrypted=True) != raw):
+            raise RevisionError("v2 requires matching encrypted rolling and dated v1 aliases")
+        verify_selected_head(store, base, raw, latest=True)
+    for kind, entry in manifest["files"].items():
+        name = f"v2-{kind.replace('_', '-')}-{day}-{entry['sha256'][:12]}.json.gz"
+        if entry["name"] != name or entry["url"] != store.url(destination, name):
+            raise RevisionError("v2 insight route differs from its v1 publication")
+    return destination
+
+
+def _upload_insights(store, tag, destination, manifest, data_assets):
+    """Preflight both complete inventories before the first insight write."""
+    from app_payload_publication_listing import check_release_capacity, list_asset_names
+
+    gh, repo = store.gh, store.repo
+    rolling = list_asset_names(gh, repo, tag, runner=subprocess.run)
+    digests = {entry["name"]: entry["sha256"] for entry in manifest["files"].values()}
+    if destination == tag:
+        existing = rolling
+        check_release_capacity(tag, rolling, {V2_MANIFEST_FILENAME, *digests})
+    else:
+        check_release_capacity(tag, rolling, {V2_MANIFEST_FILENAME})
+        existing = list_asset_names(gh, repo, destination, runner=subprocess.run)
+        check_release_capacity(destination, existing, set(digests))
+    uploads = [path for path in data_assets if path.name not in existing]
+    if uploads:
+        secure_upload(  # nosec B603
+            [gh, "release", "upload", destination, *map(str, uploads), "--repo", repo],
+            runner=subprocess.run, expected_sha256=digests,
+            check=True, timeout=SUBPROCESS_UPLOAD_TIMEOUT_SEC,
+        )
+    return len(uploads)
+
+
 def publish_v2_sidecar(
     payload_dir: Path,
     *,
@@ -600,23 +652,6 @@ def publish_v2_sidecar(
             f"reason=v1_base_mismatch live_status={v1_status} exit=0"
         )
         return False
-    release = subprocess.run(  # nosec B603
-        [gh, "release", "view", tag, "--repo", repo], capture_output=True, text=True,
-        timeout=SUBPROCESS_TIMEOUT_SEC, check=False,
-    )
-    if release.returncode != 0:
-        raise RuntimeError("v1 rolling release is absent; refusing to create it from v2")
-    listed = subprocess.run(  # nosec B603
-        [gh, "release", "view", tag, "--repo", repo, "--json", "assets", "-q", ".assets[].name"],
-        capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC, check=False,
-    )
-    existing = set(listed.stdout.split()) if listed.returncode == 0 else set()
-    uploads = [path for path in data_assets if path.name not in existing]
-    if uploads:
-        secure_upload(  # nosec B603
-            [gh, "release", "upload", tag, *map(str, uploads), "--repo", repo], runner=subprocess.run,
-            check=True, timeout=SUBPROCESS_UPLOAD_TIMEOUT_SEC,
-        )
     live = json.loads(predecessor) if predecessor is not None else None
     live_date = str((live or {}).get("run_date") or "")
     our_date = str(manifest.get("run_date") or "")
@@ -628,21 +663,27 @@ def publish_v2_sidecar(
             f"reason=live_newer live_run_date={live_date}"
         )
         return False
+    destination = _insight_destination(store, tag, manifest, live_v1)
+    uploaded = _upload_insights(store, tag, destination, manifest, data_assets)
     incoming_tag = archive_v2(incoming_raw, payload_dir / "v2-preservation", store=store,
                               source_tag=tag, payload_dir=payload_dir)
     # A content-addressed name is not evidence by itself: verify every published
     # insight before allowing its mutable selector to point at it.
     for entry in manifest["files"].values():
-        public = store.read(tag, entry["name"], entry["bytes"], require_encrypted=True)
+        public = store.read(destination, entry["name"], entry["bytes"], require_encrypted=True)
         if public is None or len(public) != entry["bytes"] or digest(public) != entry["sha256"]:
             raise RevisionError("v2 public insight failed hash/size readback")
     preserved_manifest = payload_dir / "v2-preservation" / incoming_tag / V2_MANIFEST_FILENAME
-    _replace_v2_manifest(gh, repo, tag, preserved_manifest, predecessor, store)
+    _insight_destination(store, tag, manifest, live_v1)
+    if predecessor != incoming_raw:
+        _replace_v2_manifest(gh, repo, tag, preserved_manifest, predecessor, store)
+    elif store.read(tag, V2_MANIFEST_FILENAME, MAX_V2_MANIFEST_BYTES, require_encrypted=True) != incoming_raw:
+        raise RevisionError("v2 selector changed during retry")
     try:
         _prune_v2_assets(gh, repo, tag, set(names))
     except Exception as exc:  # noqa: BLE001
         print(f"[app_payload_v2] asset prune skipped (non-fatal): {exc}")
-    print(f"[app_payload_v2] publish succeeded run_date={our_date} new_data_assets={len(uploads)} exit=0")
+    print(f"[app_payload_v2] publish succeeded run_date={our_date} new_data_assets={uploaded} exit=0")
     return True
 
 

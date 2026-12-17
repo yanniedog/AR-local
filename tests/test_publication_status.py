@@ -85,6 +85,18 @@ def test_identical_verified_retry_does_not_clobber_receipt(publication):
     assert store.writes == [status.NAME, status.NAME]
 
 
+def listing(args, names, *, failed=False):
+    if args[1:3] == ['release', 'view']:
+        return SimpleNamespace(returncode=0)
+    assert args[1] == 'api' and '--slurp' not in args
+    assets = [dict(id=i, name=name) for i, name in enumerate(names, 1)]
+    if '--paginate' in args:
+        output = '\n'.join(json.dumps(assets[i:i+100]) for i in range(0, len(assets), 100)) or '[]'
+    else:
+        output = json.dumps(dict(id=1, tag_name=status.TAG, assets=assets))
+    return SimpleNamespace(returncode=int(failed), stdout=output)
+
+
 @pytest.mark.parametrize('changed', [False, True])
 def test_matching_alias_is_authenticated_without_replacement(publication, tmp_path, monkeypatch, changed):
     import app_payload
@@ -99,8 +111,7 @@ def test_matching_alias_is_authenticated_without_replacement(publication, tmp_pa
     if changed:
         store.objects[store.url(status.TAG, 'manifest.json')] = encrypt_transport(raw + b' ', KEY)
     def view(args, **kwargs):
-        assert args[1:3] == ['release', 'view']
-        return SimpleNamespace(returncode=0, stdout='\n'.join(names))
+        return listing(args, names)
     monkeypatch.setattr(app_payload, '_gh_available', lambda: 'technical-gh')
     monkeypatch.setattr(app_payload, '_gh_authed', lambda _: True)
     monkeypatch.setattr(app_payload, '_live_manifest_status', lambda *_: ('present', live))
@@ -122,18 +133,71 @@ def test_unsafe_inventory_stops_before_alias_upload(publication, tmp_path, monke
     archive = tmp_path / 'state' / 'revisions' / DAY / 'r000001'
 
     def view(args, **kwargs):
-        assert args[1:3] == ['release', 'view']
-        if '--json' not in args:
-            return SimpleNamespace(returncode=0)
-        return SimpleNamespace(returncode=int(failure == 'unknown'),
-                               stdout='\n'.join(f'asset-{i}' for i in range(1000)))
+        return listing(args, [f'asset-{i}' for i in range(1000)], failed=failure == 'unknown')
 
     monkeypatch.setattr(app_payload, '_gh_available', lambda: 'technical-gh')
     monkeypatch.setattr(app_payload, '_gh_authed', lambda _: True)
     monkeypatch.setattr(app_payload.subprocess, 'run', view)
-    with pytest.raises(RevisionError, match='before upload'):
+    monkeypatch.setattr('app_payload_revisions_github.GitHubRevisionStore', lambda *a, **kw: store)
+    with pytest.raises(RevisionError, match='capacity' if failure == 'exhausted' else 'listing failed'):
         publish_payload(archive, repo=REPO)
     assert store.writes == []
+
+
+@pytest.mark.parametrize('fault', [None, 'moved-head', 'missing-immutable', 'wrong-route'])
+def test_full_rolling_v1_publishes_only_verified_manifest(publication, tmp_path, monkeypatch, fault):
+    import app_payload
+    from app_payload_publish import publish_payload
+
+    store, raw = publication
+    manifest = json.loads(raw)
+    archive = tmp_path / 'state' / 'revisions' / DAY / 'r000001'
+    controls = ['manifest.json', 'manifest-v2.json', 'dates-index.json', status.NAME]
+    names = controls + [f'retained-{i}' for i in range(996)]
+    uploads = []
+    index = store.url(status.TAG, 'dates-index.json')
+    core = manifest['files']['core']
+    if fault == 'missing-immutable':
+        del store.objects[core['url']]
+    if fault == 'wrong-route':
+        core['url'] = store.url(status.TAG, core['name'])
+        revised = json.dumps(manifest).encode()
+        (archive / 'manifest.json').write_bytes(revised)
+        store.objects[store.url(manifest['tag'], 'manifest.json')] = encrypt_transport(revised, KEY)
+        current = json.loads(store.read(status.TAG, 'dates-index.json'))
+        from app_payload_revisions_state import digest
+        current['revision_heads'][DAY]['manifest_sha256'] = digest(revised)
+        store.objects[index] = encrypt_transport(json.dumps(current).encode(), KEY)
+
+    def runner(args, **kwargs):
+        if args[1:3] == ['release', 'upload']:
+            assert args[3] == status.TAG and '--clobber' in args
+            paths = [Path(arg) for arg in args[4:args.index('--repo')]]
+            assert [p.name for p in paths] == ['manifest.json']
+            uploads.append(paths[0].name)
+            store.objects[store.url(status.TAG, 'manifest.json')] = paths[0].read_bytes()
+            return SimpleNamespace(returncode=0)
+        return listing(args, names)
+
+    def guard():
+        if fault == 'moved-head':
+            del store.objects[index]
+
+    monkeypatch.setattr(app_payload, '_gh_available', lambda: 'technical-gh')
+    monkeypatch.setattr(app_payload, '_gh_authed', lambda _: True)
+    monkeypatch.setattr(app_payload, '_live_manifest_status', lambda *_: ('missing', None))
+    monkeypatch.setattr(app_payload, '_update_release_title', lambda *_: None)
+    monkeypatch.setattr(app_payload.subprocess, 'run', runner)
+    monkeypatch.setattr('app_payload_revisions_github.GitHubRevisionStore', lambda *a, **kw: store)
+    monkeypatch.setattr('app_payload_v2_archive.GitHubRevisionStore', lambda *a, **kw: store)
+    if fault:
+        with pytest.raises(ValueError, match='index|asset|immutable'):
+            publish_payload(archive, repo=REPO, pre_promotion_guard=guard)
+        assert not uploads and not store.writes
+    else:
+        assert publish_payload(archive, repo=REPO, pre_promotion_guard=guard)
+        assert uploads == ['manifest.json'] and store.writes == [status.NAME]
+        assert store.read(status.TAG, 'manifest.json', require_encrypted=True) == raw
 
 
 def test_replacement_does_not_need_an_extra_asset_slot():

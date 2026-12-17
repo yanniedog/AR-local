@@ -421,10 +421,17 @@ def publish_payload(
         )
         return False
 
-    if has_evidence(manifest):
-        from app_payload_revisions_github import GitHubRevisionStore
-        from app_payload_publication_assets import verify_selected_remote
-        verify_selected_remote(GitHubRevisionStore(repo, gh=gh), manifest, payload_dir, inventory)
+    from app_payload_revisions_github import GitHubRevisionStore
+    from app_payload_publication_assets import verify_selected_head, verify_selected_remote
+    store = GitHubRevisionStore(repo, gh=gh)
+    selected_rolling = rolling and "payload_revision" in manifest
+    if selected_rolling:
+        # The selected manifest and every one of its asset routes must be
+        # independently recoverable from the immutable release. Existing
+        # rolling data files stay untouched, including displaced revisions.
+        verify_selected_remote(store, manifest, payload_dir, inventory, rolling_bytes=manifest_bytes)
+    elif has_evidence(manifest):
+        verify_selected_remote(store, manifest, payload_dir, inventory)
         # Evidence URLs always name the verified immutable revision. Aliases
         # retain their financial copies; duplicating every lazy shard here only
         # consumes release slots and cannot serve an additional consumer route.
@@ -447,7 +454,7 @@ def publish_payload(
         [gh, "release", "view", tag, "--repo", repo],
         capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC,
     )
-    if view.returncode != 0:
+    if view.returncode != 0 and not selected_rolling:
         # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
         _app_payload("subprocess").run(
             [gh, "release", "create", tag, "--repo", repo, "--title", title,
@@ -461,7 +468,7 @@ def publish_payload(
     # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
     from app_payload_publication_listing import check_release_capacity, list_asset_names
     from app_payload_revisions_state import RevisionError
-    if has_evidence(manifest):
+    if has_evidence(manifest) or "payload_revision" in manifest:
         existing = list_asset_names(gh, repo, tag, runner=_app_payload("subprocess").run)
     else:
         listed = _app_payload("subprocess").run(
@@ -472,9 +479,13 @@ def publish_payload(
             raise RevisionError("could not verify existing release inventory before upload")
         existing = set(listed.stdout.splitlines())
         existing.discard("")
+    if selected_rolling:
+        # Still authenticate retained copies on a retry. A corrupt existing
+        # object can shadow the service's fallback and must not be ignored.
+        data_assets = [asset for asset in data_assets if asset.name in existing]
     required = {a.name for a in data_assets} | {manifest_path.name}
     if tag == DEFAULT_TAG and manifest.get("payload_revision"):
-        required.update({DATES_INDEX_FILENAME, "publication-status.json"})
+        required.update({DATES_INDEX_FILENAME, "publication-status.json", "manifest-v2.json"})
     check_release_capacity(tag, existing, required)
     to_upload = [a for a in data_assets if a.name not in existing]
     if to_upload:
@@ -486,8 +497,6 @@ def publish_payload(
                 runner=_app_payload("subprocess").run, expected_sha256=expected,
                 check=True, timeout=SUBPROCESS_UPLOAD_TIMEOUT_SEC,
             )
-    from app_payload_revisions_github import GitHubRevisionStore
-    store = GitHubRevisionStore(repo, gh=gh)
     for asset in data_assets:
         # A content-addressed name does not prove encryption. Legacy plaintext
         # requires separately verified migration before ordinary publication.
@@ -532,6 +541,8 @@ def publish_payload(
         with pre_promotion_fence() if pre_promotion_fence else nullcontext():
             if pre_promotion_guard:
                 pre_promotion_guard()
+            if selected_rolling:
+                verify_selected_head(store, manifest, manifest_bytes, latest=True)
             if store.read(tag, "manifest.json", require_encrypted=True) != manifest_bytes:
                 raise RevisionError("compatibility alias changed during retry")
         if tag == DEFAULT_TAG:
@@ -561,6 +572,8 @@ def publish_payload(
     with pre_promotion_fence() if pre_promotion_fence else nullcontext():
         if pre_promotion_guard:
             pre_promotion_guard()
+        if selected_rolling:
+            verify_selected_head(store, manifest, manifest_bytes, latest=True)
         try:
             # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
             secure_upload(
