@@ -240,11 +240,11 @@ def test_actual_alias_publisher_keeps_recursive_inventory_without_duplicate_lazy
     monkeypatch.setattr('publication_status.publish',lambda *a,**k:None)
     def run(argv,**kwargs):
         if argv[1]=='api':
+            values=[dict(id=i+1,name=name) for i,(_,name) in enumerate(
+                key for key in store.objects if key[0]==tag)]
             if '--paginate' in argv:
-                values=[dict(id=i+1,name=name) for i,(_,name) in enumerate(
-                    key for key in store.objects if key[0]==tag)]
-                output=json.dumps([values])
-            else:output=json.dumps(dict(id=1,tag_name=tag))
+                output=json.dumps(values)
+            else:output=json.dumps(dict(id=1,tag_name=tag,assets=values))
         elif argv[1:3]==['release','upload']:
             paths=[Path(p) for p in argv[4:argv.index('--repo')]];uploads.append([p.name for p in paths])
             for path in paths:store.objects[tag,path.name]=decrypt_transport(path.read_bytes(),lambda _:key)
@@ -271,10 +271,13 @@ def test_actual_alias_publisher_keeps_recursive_inventory_without_duplicate_lazy
     store.objects[missing]=original;store.reads.clear()
     assert publisher.publish_payload(selected.archive_dir,repo=DEFAULT_REPO,tag=tag)
     alias_names={name for release,name in store.objects if release==tag}
-    assert protected==([] if dated else [expected]) and expected-lazy <= alias_names
+    copies = expected-lazy if dated else set()
+    assert protected==([] if dated else [expected]) and expected & alias_names == copies
     assert lazy.isdisjoint(alias_names) and store.objects[tag,'unknown-preserve']==b'untouched'
     assert {name for release,name,encrypted in store.reads if release==selected.manifest['tag'] and encrypted} >= expected
-    assert {name for release,name,encrypted in store.reads if release==tag and encrypted} >= expected-lazy
+    assert {name for release,name,encrypted in store.reads if release==tag and encrypted} >= copies
+    if not dated:
+        assert uploads == [['manifest.json']]
     assert lazy.isdisjoint({name for batch in uploads for name in batch})
     assert uploads[-1]==['manifest.json'] and all(len(batch)<=16 for batch in uploads)
     # Previously the missing-alias path left an empty, unbound backup directory.
@@ -288,21 +291,27 @@ def test_actual_alias_publisher_keeps_recursive_inventory_without_duplicate_lazy
     assert len(uploads)==prior_uploads and store.objects[tag,'unknown-preserve']==b'untouched'
 
 
-@pytest.mark.parametrize('fault',[None,'failed','duplicate','wrong-tag','oversized'])
+@pytest.mark.parametrize('fault',[None,'failed','duplicate','wrong-tag','oversized','short','truncated','replaced'])
 def test_complete_authenticated_listing_keeps_all_pages_and_unknown_assets(fault):
     from app_payload_publication_listing import list_asset_names
     calls=[];pages=[[{'id':i+1,'name':f'asset-{i}'} for i in range(100)], [{'id':101,'name':'unknown-preserve'}]]
+    assets = deepcopy(pages[0] + pages[1])
     if fault=='duplicate':pages[-1][0]['name']='asset-0'
     if fault=='oversized':pages=[[]]*101
+    if fault=='short':pages.pop()
+    if fault=='replaced':assets[-1]['id']=200
     def runner(argv,**kwargs):
         calls.append(argv)
-        value=pages if '--paginate' in argv else {'id':1,'tag_name':'wrong' if fault=='wrong-tag' else DEFAULT_TAG}
-        return SimpleNamespace(returncode=1 if fault=='failed' else 0,stdout=json.dumps(value))
+        if '--paginate' in argv:
+            output = '\n'.join(map(json.dumps, pages)) + ('[{' if fault=='truncated' else '')
+        else:
+            output = json.dumps(dict(id=1, tag_name='wrong' if fault=='wrong-tag' else DEFAULT_TAG, assets=assets))
+        return SimpleNamespace(returncode=1 if fault=='failed' else 0,stdout=output)
     if fault:
         with pytest.raises(RevisionError):list_asset_names('gh',DEFAULT_REPO,DEFAULT_TAG,runner=runner)
     else:
         assert len(list_asset_names('gh',DEFAULT_REPO,DEFAULT_TAG,runner=runner))==101
-        assert '--paginate' in calls[-1] and '--slurp' in calls[-1]
+        assert '--paginate' in calls[-1] and '--jq' in calls[-1] and '--slurp' not in calls[-1]
 
 
 def test_every_evidence_filename_is_are2_only(tmp_path,monkeypatch):

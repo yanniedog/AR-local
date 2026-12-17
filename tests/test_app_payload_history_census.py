@@ -95,16 +95,18 @@ def test_calendar_gaps_are_visible_and_capacity_is_separate():
         "2026-10-07", "2026-10-08", "2026-10-09", "2026-10-10"]
     assert capacity(825, 10)["whole_days_without_pruning"] == 17
     assert capacity(1000, 1)["whole_days_without_pruning"] == 0
+    assert capacity(836, 0)["whole_days_without_pruning"] is None
+    assert capacity(836, 0)["remaining_slots"] == 164
     with pytest.raises(ValueError):
-        capacity(825, 0)
+        capacity(825, -1)
 
 
 def test_cli_validates_before_delivery_even_after_a_completed_day(tmp_path, capsys, monkeypatch):
     root, _, _ = mirror(tmp_path)
     capsys.readouterr()
     args = ["census", str(root), "--index-sha256", pin(root), "--rolling-assets", "825", "--new-per-day"]
-    monkeypatch.setattr(sys, "argv", [*args, "0"])
-    with pytest.raises(ValueError, match="positive daily additions"):
+    monkeypatch.setattr(sys, "argv", [*args, "-1"])
+    with pytest.raises(ValueError, match="nonnegative daily additions"):
         audit.main()
     assert not capsys.readouterr().out
 
@@ -124,6 +126,10 @@ def test_cli_validates_before_delivery_even_after_a_completed_day(tmp_path, caps
     assert edition["date"] == summary["start"]
     assert summary["verified_days"] == 1
     assert summary["capacity"] == capacity(825, 10)
+    monkeypatch.setattr(sys, "argv", [*args, "0"])
+    audit.main()
+    _, steady = map(json.loads, capsys.readouterr().out.splitlines())
+    assert steady["capacity"] == capacity(825, 0)
 
 
 def test_index_pin_blocks_structurally_valid_replacement(tmp_path):

@@ -295,42 +295,64 @@ def test_source_failure_during_archive_readback_cannot_advance_selected_head(set
     assert any(tag.endswith('-r000001') for tag, _ in store.objects)  # Retained staging is not acceptance.
 
 
-def test_source_failure_during_alias_asset_upload_cannot_replace_the_manifest(setup, tmp_path, monkeypatch):
+@pytest.mark.parametrize('rolling', [False, True])
+def test_source_failure_during_alias_transfer_cannot_replace_the_manifest(setup, tmp_path, monkeypatch, rolling):
     from types import SimpleNamespace
     import app_payload
     import app_payload_publish as publisher
-    from app_payload_revisions_github import GitHubRevisionStore
-    from tests.test_app_payload_revisions import build_payload, REPO
+    from app_payload_common import DEFAULT_TAG
+    from release_transport import encrypt_transport
+    from tests.test_app_payload_revisions import build_payload, MemoryStore, publish, REPO, DAY
+    from tests.test_publication_status import WireStore, KEY
     evidence, _, candidate, _, _, _, _, _, captured = setup
     selected = runtime.publication_kwargs(tmp_path, captured, captured)
-    payload = tmp_path / 'alias-payload'
-    manifest = build_payload(payload)
-    # Publication identity is control metadata, independent of public prices.
-    manifest['payload_revision'] = {'schema_version': 1, 'revision': 1, 'generation_id': 'revision-control',
-                                    'bundle_sha256': '1' * 64, 'parent_revision': None}
-    atomic_write_json(payload / 'manifest.json', manifest)
+    key = tmp_path / 'wire-key'
+    key.write_text(KEY.hex())
+    monkeypatch.setenv('AR_LOCAL_PAYLOAD_KEY_FILE', str(key))
+    root = tmp_path / 'alias'
+    build_payload(root / 'payload')
+    private = MemoryStore()
+    revision = publish(root, private)
+    store = WireStore({private.url(tag, name): encrypt_transport(raw, KEY)
+                       for (tag, name), raw in private.objects.items()})
+    target = DEFAULT_TAG if rolling else 'app-payload-' + DAY
     uploads = []
 
-    def asset_upload(args, **kwargs):
-        uploads.append(args)
-        assert not any(Path(name).name == 'manifest.json' for name in args[4:args.index('--repo')])
+    def fail_source():
         newer = copy.deepcopy(candidate)
         newer['programmes'][0]['freshness']['state'] = 'failed'
         with runtime.public_snapshot_fence(evidence):
             retained(evidence, newer)
 
-    monkeypatch.setattr(publisher, 'publication_key', lambda: bytes(range(32)))
+    def inventory(gh, repo, tag, **kwargs):
+        assert tag == target
+        # Rolling verifies immutable bytes before inventory and adds no data.
+        if rolling:
+            fail_source()
+        return set()
+
+    def asset_upload(args, **kwargs):
+        assert not rolling and args[3] == target
+        for path in args[4:args.index('--repo')]:
+            assert Path(path).name != 'manifest.json'
+            store.objects[store.url(target, Path(path).name)] = encrypt_transport(Path(path).read_bytes(), KEY)
+        uploads.append(args)
+        fail_source()
+
+    monkeypatch.setattr('app_payload_publication_listing.list_asset_names', inventory)
     monkeypatch.setattr(publisher, 'secure_upload', asset_upload)
     monkeypatch.setattr(app_payload, '_gh_available', lambda: 'gh')
     monkeypatch.setattr(app_payload, '_gh_authed', lambda _: True)
     monkeypatch.setattr(app_payload, '_live_manifest_status', lambda *_: ('missing', None))
     monkeypatch.setattr(app_payload.subprocess, 'run', lambda *_a, **_k: SimpleNamespace(returncode=0, stdout='', stderr=''))
-    monkeypatch.setattr(GitHubRevisionStore, 'read', lambda _self, _tag, name, *_a, **_k: (payload / name).read_bytes())
+    monkeypatch.setattr('app_payload_revisions_github.GitHubRevisionStore', lambda *a, **kw: store)
     monkeypatch.setattr('app_payload_v2_archive.preserve_current_v2', lambda *_a, **_k: None)
     with pytest.raises(runtime.SupersededCandidate):
-        publisher.publish_payload(payload, repo=REPO, pre_promotion_guard=selected['pre_promotion_guard'],
+        publisher.publish_payload(revision.archive_dir, repo=REPO, tag=target,
+                                  pre_promotion_guard=selected['pre_promotion_guard'],
                                   pre_promotion_fence=selected['pre_promotion_fence'])
-    assert len(uploads) == 1
+    assert len(uploads) == (0 if rolling else 1)
+    assert store.url(target, 'manifest.json') not in store.objects
 
 
 def source_event(evidence, candidate, status='dirty', *, label='accepted-source-status-control'):

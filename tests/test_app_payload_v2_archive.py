@@ -30,11 +30,11 @@ class Store(GitHubRevisionStore):
             raise RevisionError('read budget exceeded')
         return raw
 
-    def read_url(self, url, limit):
+    def read_url(self, url, limit, *, require_encrypted=False):
         prefix = f'https://github.com/{self.repo}/releases/download/'
         assert url.startswith(prefix)
         tag, name = url[len(prefix):].split('/')
-        return self.read(tag, name, limit)
+        return self.read(tag, name, limit, require_encrypted=require_encrypted)
 
     def ensure_release(self, tag):
         self.actions.append(('ensure', tag))
@@ -212,6 +212,21 @@ def test_immutable_archive_cannot_be_mutated_or_pruned(tmp_path):
 def transport(monkeypatch, store, before_alias=None):
     def run(command, **kwargs):
         args = command[1:]
+        if args[0] == 'api':
+            if '--paginate' in args:
+                release_id = int(args[-1].split('/')[-2])
+                target = TAG if release_id == 1 else 'app-payload-' + DAY
+            else:
+                target = args[-1].split('/')[-1]
+                assert target in {TAG, 'app-payload-' + DAY}
+            names = sorted(name for tag, name in store.objects if tag == target)
+            objects = [dict(id=i + 1, name=name) for i, name in enumerate(names)]
+            if '--paginate' in args:
+                pages = [objects[i:i + 100] for i in range(0, len(objects), 100)] or [[]]
+                data = '\n'.join(map(json.dumps, pages))
+            else:
+                data = json.dumps(dict(id=1 if target == TAG else 2, tag_name=target, assets=objects))
+            return subprocess.CompletedProcess(command, 0, data, '')
         if args[:2] == ['release', 'view']:
             return subprocess.CompletedProcess(command, 0,
                 '\n'.join(name for tag, name in store.objects if tag == args[2]), '')
@@ -323,6 +338,89 @@ def test_incoming_archive_failure_never_replaces_a_preserved_predecessor(tmp_pat
     assert store.read(archive.archive_tag(new), archive.RECEIPT) is None
     monkeypatch.setattr(v2, '_prune_v2_assets', lambda *_: 0)
     assert v2.publish_v2_sidecar(tmp_path, repo=store.repo) is True
+
+DATED = 'app-payload-' + DAY
+
+
+def selected_base(store):
+    value = base(store)
+    tag = DATED + '-r000001'
+    value.update(repo=store.repo, tag=tag)
+    for entry in value['files'].values():
+        name = entry['name']
+        entry['url'] = store.url(tag, name)
+        store.objects[tag, name] = store.objects[DATED, name] = store.objects.pop((TAG, name))
+    bundle = bundle_sha256(value)
+    identity = dict(revision=1, generation_id='sha256-' + bundle, bundle_sha256=bundle)
+    value['payload_revision'] = dict(schema_version=1, **identity)
+    raw = canonical(value)
+    for release in (tag, DATED, TAG):
+        store.objects[release, 'manifest.json'] = raw
+    head = dict(**identity, manifest_url=store.url(tag, 'manifest.json'), manifest_sha256=digest(raw))
+    store.objects[TAG, 'dates-index.json'] = canonical(dict(schema_version=1, dates=[DAY], count=1,
+        latest_date=DAY, revision_protocol=1, revision_heads={DAY: head}))
+    return value
+
+
+def staged_insights(store, tmp_path):
+    base_manifest = selected_base(store)
+    _, incoming = sidecar(store, base_manifest, 'incoming', tmp_path)
+    incoming.update(repo=store.repo, tag=base_manifest['tag'])
+    for entry in incoming['files'].values():
+        entry['url'] = store.url(DATED, entry['name'])
+    (tmp_path / archive.MANIFEST).write_bytes(canonical(incoming))
+    return incoming
+
+
+def fill_release(store, tag, slots=0):
+    used = sum(release == tag for release, _ in store.objects)
+    for i in range(1000 - slots - used):
+        store.objects[tag, f'preserve-{i}'] = b'untouched'
+
+
+def test_full_rolling_release_only_replaces_verified_selectors(tmp_path, monkeypatch):
+    store = Store()
+    incoming = staged_insights(store, tmp_path)
+    old, _ = sidecar(store, json.loads(store.read(TAG, 'manifest.json')), 'old')
+    fill_release(store, TAG)
+    before = dict(store.objects)
+    transport(monkeypatch, store)
+    assert v2.publish_v2_sidecar(tmp_path, repo=store.repo)
+    assert store.read(TAG, archive.MANIFEST) == canonical(incoming)
+    assert store.read(archive.archive_tag(old), archive.MANIFEST) == old
+    assert {name for release, name in store.objects if release == TAG} == {
+        name for release, name in before if release == TAG}
+    assert all(store.objects[key] == data for key, data in before.items() if key != (TAG, archive.MANIFEST))
+    for entry in incoming['files'].values():
+        assert store.read_url(entry['url'], entry['bytes']) == (tmp_path / entry['name']).read_bytes()
+        assert store.read(TAG, entry['name']) is None
+    actions = list(store.actions)
+    assert v2.publish_v2_sidecar(tmp_path, repo=store.repo)
+    assert not [action for action in store.actions[len(actions):] if action[0] == 'upload']
+
+
+@pytest.mark.parametrize('fault', ['wrong-date', 'mixed', 'rolling-full', 'dated-full', 'unselected'])
+def test_invalid_v2_target_stops_before_any_insight_upload(tmp_path, monkeypatch, fault):
+    store = Store()
+    incoming = staged_insights(store, tmp_path)
+    if fault == 'wrong-date':
+        store.objects[DATED, 'manifest.json'] = b'{}'
+    if fault == 'mixed':
+        entry = incoming['files']['product_history']
+        entry['url'] = store.url(TAG, entry['name'])
+        (tmp_path / archive.MANIFEST).write_bytes(canonical(incoming))
+    if fault == 'rolling-full':
+        fill_release(store, TAG)
+    if fault == 'dated-full':
+        fill_release(store, DATED, slots=1)
+    if fault == 'unselected':
+        del store.objects[TAG, 'dates-index.json']
+    before = dict(store.objects)
+    transport(monkeypatch, store)
+    with pytest.raises((RevisionError, ValueError), match='aliases|route|capacity|index'):
+        v2.publish_v2_sidecar(tmp_path, repo=store.repo)
+    assert store.objects == before
+
 
 @pytest.fixture(autouse=True)
 def private_publication_key(tmp_path, monkeypatch):

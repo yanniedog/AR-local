@@ -66,6 +66,37 @@ coverage corrections advance the revision even if core rates are unchanged.
    archive, then verify their exact public bytes. Optional assets are never
    merged from another generation.
 
+### Bounded rolling release
+
+Revision publication keeps four stable names on `app-payload-latest`.
+They are `manifest.json`, `dates-index.json`, `publication-status.json` and
+`manifest-v2.json`. Existing data files remain available. The dated alias
+must succeed first. Before advertising the rolling v1 manifest the publisher
+checks the selected index, generation, exact encrypted revision manifest and
+every immutable asset against the staged bytes. A retained rolling copy must
+still authenticate. Selection is checked again at promotion and on retries.
+
+If the reviewed history compiler changes, an old readiness receipt cannot
+authorize a retry. Rebuild from the same selected export only after matching
+the observation, date and contract digest. Preserve the old immutable bytes
+and issue a new revision for changed content. A malformed receipt, changed
+source or broken compiler pin still blocks reuse.
+
+Download v1 data using the selected manifest's immutable URLs. The
+[app-data service](../services/app-data/README.md) can also recover the nine
+legacy v1 routes for a selected revision. New v2 insight URLs use the
+matching dated release. Both v1 aliases must agree with the public selection
+before upload and again before replacing the v2 selector. Preserve prior v2
+selectors and assets at their original URLs and in the existing archives.
+Unversioned legacy publications retain their original layout.
+
+Compare the authenticated tag inventory against every paginated asset ID
+and name. Stop on disagreement, missing capacity or failed readback. At the
+limit, replacement of existing controls remains possible. A missing control
+needs a free slot. Keep the pending receipt and all earlier assets on failure.
+For rollback retain the service fallback and use the previous tested producer
+only after its full compatibility batch fits. Never remove immutable data.
+
 A killed index replacement can leave GitHub's mutable asset absent. On restart,
 the coordinator restores the latest prepared predecessor (or the already
 committed index when a receipt exists), without clobbering a newly appearing
@@ -81,9 +112,8 @@ Returning to an earlier bundle creates a new revision with the current parent.
 
 The legacy refresher refuses to regenerate an index after public revision
 adoption, including when an environment flag was accidentally omitted. Legacy
-alias writes cannot downgrade a revision-aware manifest, and pruning only acts
-on the rolling alias. Immutable revision and legacy-preservation releases are
-never pruned by this publisher.
+alias writes cannot downgrade a revision-aware manifest. Normal publication
+never prunes rolling, dated, revision or preservation releases.
 
 ## Verification
 

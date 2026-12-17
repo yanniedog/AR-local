@@ -113,6 +113,42 @@ def test_ready_rejects_wrong_receipt_authority(tmp_path, field):
                         run_date=manifest["run_date"], core_sha256=manifest["files"]["core"]["sha256"])
 
 
+def test_retry_rebuilds_only_with_matching_source_after_compiler_change(tmp_path, monkeypatch):
+    import app_payload_bank_history_ready_asset as ready
+    import app_payload_revisions as revisions
+    from tests.test_app_payload_revisions import CONSUMER
+
+    manifest, _, _ = real_bundle(tmp_path)
+    day = manifest["run_date"]
+    source = dict(generation_id="retained-observation", contract_digest="d" * 64, observation_date=day)
+    manifest["source_observation"] = source
+    public = revisions.RevisionPublication(tmp_path, manifest, {}, False)
+    monkeypatch.setenv("AR_APP_REVISION_CONSUMER_SHA", CONSUMER)
+    monkeypatch.setattr(revisions, "verified_public_head", lambda *args, **kwargs: public)
+    selected = dict(source)
+    monkeypatch.setattr("app_payload_bank_rate_source.require_selected_current_export",
+                        lambda *_: selected)
+
+    def retry():
+        return revisions.verified_retry_source(day, exports_dir=tmp_path, state_dir=tmp_path,
+                                               repo=manifest["repo"], store=object(), observation=source)
+
+    assert retry() is public
+    compiler, _ = ready.compiler_identity()
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    monkeypatch.setattr(ready, "compiler_identity", lambda: (compiler, "b" * 64))
+    with pytest.raises(ready.ReadyCompilerMismatch):
+        ready.validate_local_asset(manifest, tmp_path)
+    assert retry() is None
+    selected["generation_id"] = "different-observation"
+    with pytest.raises(ValueError, match="Retry source differs"):
+        retry()
+    selected = None
+    with pytest.raises(ready.ReadyCompilerMismatch):
+        retry()
+    assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+
+
 def test_ready_compilation_failure_defers_publication(tmp_path, monkeypatch):
     import app_payload_bank_history_ready_asset as asset
     def fail(_):

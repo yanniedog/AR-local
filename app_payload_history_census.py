@@ -161,11 +161,11 @@ def gaps(start: date, end: date, observed: set[str]) -> list[str]:
 
 def capacity(existing, daily_new):
     """A no-pruning scenario. Rolling assets never establish historical coverage."""
-    if type(existing) is not int or existing < 0 or type(daily_new) is not int or daily_new <= 0:
-        raise ValueError("Expected actual asset count and positive daily additions")
+    if type(existing) is not int or existing < 0 or type(daily_new) is not int or daily_new < 0:
+        raise ValueError("Expected actual asset count and nonnegative daily additions")
     remaining = RELEASE_ASSET_LIMIT - existing
     return dict(rolling_assets=existing, remaining_slots=remaining, assumed_new_assets_per_day=daily_new,
-                whole_days_without_pruning=max(0, remaining) // daily_new)
+                whole_days_without_pruning=max(0, remaining) // daily_new if daily_new else None)
 
 
 def read_index(root, *, index_sha256, repo=DEFAULT_REPO):

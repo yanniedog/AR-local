@@ -109,22 +109,39 @@ def verify_publication_root(root, manifest):
                         controls=publication_controls(root, manifest))
 
 
-def verify_selected_remote(store, manifest, root, inventory):
-    """Aliases cannot advertise an uncommitted or incomplete evidence revision."""
+def verify_selected_head(store, manifest, raw, *, latest=False):
+    """Bind the exact candidate bytes to the authenticated public selection."""
     from app_payload_common import DEFAULT_TAG
-    from app_payload_revisions_state import decode_document, validate_index
-    tag = _evidence_tag(manifest)
+    from app_payload_revisions_state import bundle_sha256, decode_document, revision_tag, validate_index
+    identity = manifest.get('payload_revision')
+    require(type(identity) is dict and type(identity.get('schema_version')) is int
+            and identity['schema_version'] == 1 and manifest.get('repo') == store.repo,
+            'invalid revision identity or repository')
+    tag = revision_tag(manifest['run_date'], identity.get('revision'))
+    require(manifest.get('tag') == tag and identity.get('bundle_sha256') == bundle_sha256(manifest)
+            and canonical(decode_document(raw)) == canonical(manifest), 'immutable revision binding differs')
     index_raw = store.read(DEFAULT_TAG, 'dates-index.json', require_encrypted=True)
-    require(index_raw is not None, 'selected evidence index is missing')
+    require(index_raw is not None, 'selected revision index is missing')
     index = decode_document(index_raw); validate_index(index, repo=store.repo)
-    raw, _ = read_stable(Path(root)/'manifest.json', 65536)
-    identity = manifest['payload_revision']; head = index.get('revision_heads', {}).get(manifest['run_date'], {})
-    require(all(head.get(key) == identity[key] for key in ('revision','generation_id','bundle_sha256'))
+    head = index.get('revision_heads', {}).get(manifest['run_date'], {})
+    require((not latest or (index.get('latest_date') == manifest['run_date']
+                            and type(index.get('count')) is int and index['count'] == len(index['dates'])))
+            and all(head.get(key) == identity.get(key) for key in ('revision','generation_id','bundle_sha256'))
             and head.get('manifest_sha256') == digest(raw)
-            and head.get('manifest_url') == store.url(tag,'manifest.json'), 'evidence revision is not selected')
+            and head.get('manifest_url') == store.url(tag,'manifest.json'), 'revision is not selected')
+    return tag
+
+
+def verify_selected_remote(store, manifest, root, inventory, *, rolling_bytes=None):
+    """Aliases cannot advertise an uncommitted or incomplete revision."""
+    from app_payload_revisions_state import MAX_DOCUMENT_BYTES
+    raw, _ = read_stable(Path(root)/'manifest.json', MAX_DOCUMENT_BYTES)
+    require(rolling_bytes is None or rolling_bytes == raw, 'rolling manifest changed before verification')
+    tag = verify_selected_head(store, manifest, raw, latest=rolling_bytes is not None)
     require(store.read(tag,'manifest.json',len(raw),require_encrypted=True) == raw,
             'immutable evidence manifest readback differs')
     for key, entry in inventory:
-        observed = store.read_url(asset_url(manifest,key,entry,repo=store.repo,inventory=inventory),
-                                  entry['bytes'],require_encrypted=True)
+        url = asset_url(manifest, key, entry, repo=store.repo, inventory=inventory)
+        require(url == store.url(tag, entry['name']), 'asset leaves selected immutable revision')
+        observed = store.read_url(url, entry['bytes'],require_encrypted=True)
         require(observed == checked_asset_bytes(root,entry), 'immutable evidence asset readback differs')

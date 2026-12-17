@@ -20,6 +20,9 @@ Run `python app_payload_history_census.py MIRROR --index-sha256 SHA256 --start 2
 An optional pair of arguments `--rolling-assets N --new-per-day M` models the
 current rolling slot limit with a measured inventory and an explicit growth
 scenario. Supply fresh counts from a complete release listing, including controls.
+For selected revisions with all four controls present, use `--new-per-day 0`.
+The forecast then reports the free slots and a null day limit because this
+publication path consumes no new rolling slots.
 The result assumes no pruning. It does not predict churn or authorise retirement.
 
 The output is newline-delimited JSON. Each dated record contains its manifest
