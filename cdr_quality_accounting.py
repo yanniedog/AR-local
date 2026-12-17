@@ -66,9 +66,12 @@ def exclusion_reason(row: Mapping[str, Any], *, public_rates_enabled: bool = Fal
         return "out_of_section_category"
     if section_filter(str(section), dict(row), require_absolute=public_rates_enabled):
         return None
-    if row.get("rate") is None or str(row.get("rate")).strip() in {"", "null", "None"}:
-        return "no_rate"
     from cdr_public_rates_legacy import ADJUSTMENTS
+    if row.get("rate") is None or str(row.get("rate")).strip() in {"", "null", "None"}:
+        if (section == "Mortgage" and row.get("public_rate_disposition") == "adjustment"
+                and row.get("repayment_type") == "INTEREST_ONLY"):
+            return "lending_adjustment"
+        return "no_rate"
     if public_rates_enabled and row.get("rate_type") in ADJUSTMENTS or section == 'Mortgage' and row.get('rate_type') == 'DISCOUNT':
         return "discount_not_absolute_rate"
     if public_rates_enabled and row.get('public_rate_disposition') in {'from', 'range'}:
@@ -133,12 +136,15 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
     products_with_rates: set[str] = set()
     exclusions_by_product: dict[str, Counter[str]] = defaultdict(Counter)
     excluded_rows = []
+    from app_payload_history_projection import payable_rows
+    source_rates = rates
+    rates = payable_rows(products, source_rates)
     for number, row in enumerate(rates):
         provider = by_provider[str(row.get("provider") or "")]
         provider["rates"] += 1
         reason = exclusion_reason(row)
         provider["published_rates"] += reason is None
-        row_hashes[canonical_digest(row)] += 1
+        row_hashes[canonical_digest(source_rates[number])] += 1
         if (row.get("dataset"), row.get("provider"), row.get("product_id")) not in identities:
             orphan.append(number)
         product_key = str(row.get("product_key") or "")
@@ -164,7 +170,7 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
         try:
             if not isinstance(json.loads(product.get("details_json") or "null"), dict):
                 malformed_details.append(number)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             malformed_details.append(number)
     return {
         "accounting": payload_accounting(products, rates), "provider_products": dict(by_provider),

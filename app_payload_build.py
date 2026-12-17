@@ -365,6 +365,8 @@ def _compute_payload(
     banks, _, _ = read_banks(banks_path, expected=expected)
     rates: List[Dict[str, Any]] = banks.get("rates") or []
     products: List[Dict[str, Any]] = banks.get("products") or []
+    from app_payload_history_projection import payable_rows
+    rates = payable_rows(products, rates)
     from cdr_public_rates_legacy import annotate_legacy_rates
     if public_rates_enabled:
         annotate_legacy_rates(products, rates)
@@ -402,7 +404,7 @@ def _compute_payload(
             "ribbon": aggregate_ribbon(section_rows, section),
         }
 
-    details_products = build_details(products)
+    details_products = build_details(products, exports=exports_dir)
     apply_detail_standardization(products, details_products, sections)
     attach_decision_facts(details_products, sections, run_date)
     if not archive_snapshot:
