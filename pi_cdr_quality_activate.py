@@ -6,6 +6,7 @@ import getpass
 import gzip
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -409,14 +410,28 @@ def canary(args) -> dict:
     return result
 
 
+def hosted_queue_unit():
+    """Bind hosted replay to the actual admitting service, never caller text."""
+    group = Path("/proc/self/cgroup").read_text(encoding="ascii")
+    owner = re.fullmatch(r"0::/system\.slice/(ar-local-queue-task-[0-9a-f]{32}\.service)\n?", group)
+    if not owner:
+        raise ValueError("hosted replay requires its transient AR-local queue unit")
+    return owner[1]
+
+
 def _run_canary_unit(args, authorization, extension, closing) -> dict:
     """Run the protected full suite. Only the admitting caller can issue its receipt."""
     from pi_cdr_quality_window import deadline
+    owner = hosted_queue_unit() if getattr(args, "hosted_quality", False) else None
     cache_options = verified_cache_options(args)
     if cache_options:
         from cdr_quality_cache import VerifiedAuditCache
         cache = VerifiedAuditCache(args.verified_cache, args.verified_cache_sha256, source_root=args.source)
-        cache.close()
+        try:
+            if owner and cache.manifest["origin"]["commit"] != args.expected_commit:
+                raise ValueError("hosted cache origin differs from approved candidate")
+        finally:
+            cache.close()
     unit = f"ar-local-quality-canary-{uuid.uuid4().hex[:12]}.service"
     pressure_profile = getattr(args, "pressure_profile", "legacy")
     if pressure_profile not in {"legacy", "allocation-v1"}:
@@ -454,6 +469,10 @@ def _run_canary_unit(args, authorization, extension, closing) -> dict:
                   "CPUQuota=200%", "LimitAS=3G",
                   "IOWeight=10", "TasksMax=256", "OOMPolicy=stop", "KillMode=control-group",
                   "TimeoutStopSec=30s", f"RuntimeMaxSec={runtime}s"]
+    if owner:
+        # Stop the replay before its queue unit on cancellation, including
+        # shutdown between receipt creation and the systemd-run acknowledgement.
+        properties += [f"BindsTo={owner}", f"After={owner}"]
     if "memory" in Path("/sys/fs/cgroup/cgroup.controllers").read_text().split():
         properties += ["MemoryHigh=2500M", "MemoryMax=3G", "MemorySwapMax=0"]
     if cache_options:
@@ -772,6 +791,7 @@ def main(argv=None) -> int:
     parser.add_argument("--verified-cache", type=Path)
     parser.add_argument("--verified-cache-sha256")
     parser.add_argument("--pressure-profile", choices=("legacy", "allocation-v1"), default="legacy")
+    parser.add_argument("--hosted-quality", action="store_true")
     parser.add_argument("--canary-minutes", type=int, choices=(90, 150), default=90)
     parser.add_argument("--ci-binding", type=Path)
     parser.add_argument("--app-acceptance", type=Path)
@@ -782,6 +802,8 @@ def main(argv=None) -> int:
     add_arguments(parser)
     args = parser.parse_args(argv)
     try:
+        if args.hosted_quality and args.command != "canary":
+            raise ValueError("hosted quality admission is for the canary parent only")
         if args.command != "canary" and args.pressure_profile != "legacy":
             raise ValueError("pressure profile is selected only by the canary parent")
         if args.command == "activate" and (not args.manifest or not args.manifest_sha256):

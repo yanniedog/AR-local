@@ -33,8 +33,12 @@ def canary_args(tmp_path, monkeypatch):
     return args
 
 
-def test_unit_receipt_is_complete_before_launch_and_survives_launcher_failure(canary_args, monkeypatch):
+@pytest.mark.parametrize("hosted", [False, True])
+def test_unit_receipt_is_complete_before_launch_and_survives_launcher_failure(canary_args, monkeypatch, hosted):
     args = canary_args
+    args.hosted_quality = hosted
+    owner = "ar-local-queue-task-" + "0" * 32 + ".service"
+    monkeypatch.setattr(activate, "hosted_queue_unit", lambda: owner)
     observed = []
     def launch(command, **kwargs):
         receipt = json.loads((args.operation / "canary-unit.json").read_bytes())
@@ -46,6 +50,8 @@ def test_unit_receipt_is_complete_before_launch_and_survives_launcher_failure(ca
                      "MemoryMax=3G", "MemorySwapMax=0", "KillMode=control-group",
                      f"ReadOnlyPaths={args.production}", f"ReadOnlyPaths={args.data_root}"):
             assert "--property=" + prop in command
+        for dependency in ("BindsTo", "After"):
+            assert (f"--property={dependency}={owner}" in command) == hosted
         assert kwargs["timeout"] == 5460
         assert not (args.operation / "canary-service.txt").exists()
         observed.append(receipt)
@@ -57,6 +63,36 @@ def test_unit_receipt_is_complete_before_launch_and_survives_launcher_failure(ca
     with pytest.raises(FileExistsError):
         activate.canary(args)
     assert len(observed) == 1
+
+
+def test_hosted_parent_derived_only_from_our_transient_cgroup(monkeypatch):
+    unit = "ar-local-queue-task-" + "a" * 32 + ".service"
+    valid = "0::/system.slice/" + unit + "\n"
+    def read(path, **kwargs):
+        assert path == Path("/proc/self/cgroup")
+        return group
+    monkeypatch.setattr(Path, "read_text", read)
+    group = valid
+    assert activate.hosted_queue_unit() == unit
+    for group in (valid + valid, valid.replace("system.slice", "user.slice"),
+                  valid.replace(unit, "ar-local-daily.service"), valid.replace(unit, unit + "/child")):
+        with pytest.raises(ValueError, match="queue unit"):
+            activate.hosted_queue_unit()
+
+
+def test_hosted_canary_rejects_verified_cache_from_another_commit(canary_args, monkeypatch):
+    import cdr_quality_cache
+    args = canary_args
+    args.hosted_quality = True
+    args.verified_cache = args.source.parent / "cache" / "manifest.json"
+    args.verified_cache_sha256 = "c" * 64
+    closed = []
+    monkeypatch.setattr(activate, "hosted_queue_unit", lambda: "ar-local-queue-task-" + "a"*32 + ".service")
+    monkeypatch.setattr(cdr_quality_cache, "VerifiedAuditCache", lambda *a, **kw:
+                        SimpleNamespace(manifest={"origin": {"commit": "b"*40}}, close=lambda: closed.append(True)))
+    with pytest.raises(ValueError, match="hosted cache origin"):
+        activate.canary(args)
+    assert closed == [True] and not args.operation.exists()
 
 
 def test_unit_receipt_failure_prevents_any_host_launch(canary_args, monkeypatch):

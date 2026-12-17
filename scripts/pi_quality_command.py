@@ -166,8 +166,11 @@ def queue_args(r):
 
 def worker_args(r):
     cache = (ROOT / ("quality-audit-cache-" + r.cache) / "manifest.json").as_posix() if r.cache != "-" else ""
-    return ["/bin/bash", str(WORKER), r.mode, r.target, r.python.as_posix(), r.profile, r.operation,
+    args = ["/bin/bash", str(WORKER), r.mode, r.target, r.python.as_posix(), r.profile, r.operation,
             r.minutes, cache, r.digest if cache else ""]
+    if r.mode == "stop":
+        args.append(replace(r, mode="canary").wire())
+    return args
 
 
 def claim_path(r):
@@ -256,6 +259,7 @@ def submit(r, expires, token):
 def queue_submission(r, args):
     # The queue wrapper only translates INT and TERM into systemd cleanup.
     # Keep a server-side parent to relay SSH hangups during wait and execution.
+    require(parse(r.wire()) == r and args == queue_args(r))
     cancelled = False
 
     def mark_cancelled(*_):
@@ -267,7 +271,8 @@ def queue_submission(r, args):
     try:
         if cancelled:
             return 143
-        child = subprocess.Popen(args, stdin=subprocess.DEVNULL, env=ENV, start_new_session=True)
+        child = subprocess.Popen([QUEUE, *args[1:]], stdin=subprocess.DEVNULL, env=ENV,
+                                 start_new_session=True, shell=False)
         try:
             if r.mode == "canary":
                 with claim_path(r).with_suffix(".pid").open("x", encoding="ascii") as f:
@@ -284,9 +289,13 @@ def queue_submission(r, args):
             if child.poll() is None:
                 # Never send SIGKILL to the submitter. Its own cancellation
                 # deadline supervises the monitored unit and descendants.
-                child.terminate()
-                rc = child.wait()
-                require(rc in (0, 130, 143, -signal.SIGTERM))
+                try:
+                    child.terminate()
+                    rc = child.wait()
+                    require(rc in (0, 130, 143, -signal.SIGTERM))
+                finally:
+                    if r.mode == "canary":
+                        sweep_canary(replace(r, mode="stop"))
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
@@ -297,7 +306,10 @@ def stop_submitter(r):
     # argument vector. Hold the pidfd across verification, signal and wait.
     start = replace(r, mode="canary")
     pid_file = claim_path(r).with_suffix(".pid")
-    raw = pid_file.read_text(encoding="ascii")
+    try:
+        raw = pid_file.read_text(encoding="ascii")
+    except FileNotFoundError:
+        return  # Submission may have ended before its pid file was created.
     require(re.fullmatch(r"[1-9][0-9]{0,8}\n", raw))
     pid = int(raw)
     require(pid > 1)
@@ -322,6 +334,23 @@ def stop_submitter(r):
         os.close(fd)
 
 
+def sweep_canary(r):
+    require(r.mode == "stop" and parse(r.wire()) == r)
+    cancellation_path(r).touch(mode=0o600, exist_ok=True)
+    subprocess.run(["/bin/bash", str(WORKER), *worker_args(r)[2:]], check=True, shell=False,
+                   stdin=subprocess.DEVNULL, env=ENV, timeout=150)
+
+
+def stop_owned_canary(r):
+    # Stop requests reach this function only after the owner proof is accepted.
+    # Always check both units, even when submitter identity or liveness is lost.
+    try:
+        stop_submitter(r)
+    finally:
+        sweep_canary(r)
+    return 0
+
+
 def main(argv):
     import pwd
     require(sys.platform == "linux" and sys.flags.isolated and Path(__file__) == LOGIN)
@@ -343,8 +372,7 @@ def main(argv):
         if r.mode in ("canary", "seal-cache"):
             return queue_submission(r, args)
         if r.mode == "stop":
-            subprocess.run(args + ["child"], check=True, env=ENV, timeout=40)
-            stop_submitter(r)
+            return stop_owned_canary(r)
     else:
         require(len(argv) == 11 and argv[0] == "--queued")
         r = parse(" ".join(argv[1:]))

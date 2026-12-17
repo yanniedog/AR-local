@@ -223,8 +223,10 @@ canary is still required after this reviewed policy correction.
 
 ## Private canary and historical dispositions
 
-Preferred route: the manual `pi-quality-canary` workflow (`preflight`,
-`discover` and `canary` modes). It uses a per-commit candidate checkout,
+Once [independent quality commissioning](PI_QUALITY_ADMISSION.md) is complete,
+the manual `pi-quality-canary` workflow supports `preflight`, `discover` and
+`canary`. Reserve a fresh `operation_id` of the form `gh-<number>-<attempt>`
+and a matching exact server grant for each canary. It uses a per-commit candidate checkout,
 `/srv/ar-local/quality-candidate-<first 12 hex of the commit>`, cloned from the
 canonical origin after shared-queue admission, and the committed reviewed
 evidence `docs/evidence/cdr-quality-20260912/historical-dispositions.json`

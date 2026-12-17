@@ -40,6 +40,8 @@ def test_installed_only_and_no_deployment_authority():
         assert forbidden not in workflow
     assert "declare -f" not in WORKER.read_text()
     assert "git ls-remote --exit-code" in WORKER.read_text()
+    assert '"$C/pi_cdr_quality_activate.py" canary --hosted-quality' in WORKER.read_text()
+    assert "GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null" in WORKER.read_text()
     assert "pi-shared-task" in q.queue_args(REQUEST)[0]
 
 
@@ -150,6 +152,41 @@ def test_owner_proof_and_non_replay(monkeypatch, tmp_path):
                 q.claim(r, key)
 
 
+def test_retry_claims_keep_both_attempt_numbers(monkeypatch, tmp_path):
+    monkeypatch.setattr(q, "claim_path", lambda r: tmp_path / r.operation)
+    retry = replace(REQUEST, operation="gh-73-2")
+    assert q.cancellation_path(REQUEST) == tmp_path / "gh-73-1.cancelled"
+    assert q.cancellation_path(retry) == tmp_path / "gh-73-2.cancelled"
+    assert q.claim_path(REQUEST).with_suffix(".pid") == tmp_path / "gh-73-1.pid"
+    assert q.claim_path(retry).with_suffix(".pid") == tmp_path / "gh-73-2.pid"
+
+
+def test_queue_rejects_noncanonical_argv_before_launch(monkeypatch):
+    monkeypatch.setattr(q.subprocess, "Popen", lambda *a, **kw: pytest.fail("unexpected launch"))
+    with pytest.raises(ValueError):
+        q.queue_submission(REQUEST, [*q.queue_args(REQUEST), "other"])
+    with pytest.raises(ValueError):
+        q.sweep_canary(replace(REQUEST, mode="stop", operation="other"))
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_stop_still_sweeps_queue_on_missing_or_ambiguous_pid(monkeypatch, tmp_path, corrupt):
+    monkeypatch.setattr(q, "claim_path", lambda r: tmp_path / r.operation)
+    stop = replace(REQUEST, mode="stop")
+    calls = []
+    monkeypatch.setattr(q.subprocess, "run", lambda args, **kw: calls.append((args, kw)))
+    if corrupt:
+        (tmp_path / "gh-73-1.pid").write_text("unknown")
+        with pytest.raises(ValueError):
+            q.stop_owned_canary(stop)
+    else:
+        assert q.stop_owned_canary(stop) == 0
+    assert q.cancellation_path(stop).exists()
+    assert calls == [(q.worker_args(stop), dict(check=True, shell=False, stdin=subprocess.DEVNULL,
+                                              env=q.ENV, timeout=150))]
+    assert calls[0][0][-1] == REQUEST.wire()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Hosted Linux bash")
 def test_worker_and_hosted_steps_parse():
     subprocess.run(["bash", "-n", str(WORKER)], check=True)
@@ -202,6 +239,7 @@ def test_ssh_hangup_relays_term_and_reaps_submitter(monkeypatch, tmp_path, phase
     from types import SimpleNamespace
     monkeypatch.setattr(q, "claim_path", lambda r: tmp_path / r.operation)
     calls, handlers = [], {}
+    monkeypatch.setattr(q, "sweep_canary", lambda r: calls.append(r))
 
     def register(signum, callback):
         handlers[signum] = callback
@@ -229,13 +267,13 @@ def test_ssh_hangup_relays_term_and_reaps_submitter(monkeypatch, tmp_path, phase
 
     def launch(args, **kwargs):
         assert args == q.queue_args(request)
-        assert kwargs == dict(start_new_session=True, env=q.ENV, stdin=subprocess.DEVNULL)
+        assert kwargs == dict(start_new_session=True, env=q.ENV, stdin=subprocess.DEVNULL, shell=False)
         return Submitter()
 
     request = REQUEST if kind == "canary" else replace(REQUEST, mode=kind, minutes="-", profile="-")
     monkeypatch.setattr(q.subprocess, "Popen", launch)
     assert q.queue_submission(request, q.queue_args(request)) == 143
-    assert calls == [phase, "TERM", "reaped"]
+    assert calls == [phase, "TERM", "reaped"] + ([replace(request, mode="stop")] if kind == "canary" else [])
     assert not any(handlers.values())
     if kind == "canary":
         assert (tmp_path / "gh-73-1.pid").read_text() == "329\n"

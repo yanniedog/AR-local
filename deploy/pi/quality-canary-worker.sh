@@ -2,6 +2,8 @@
 # Installed worker. The isolated quality gateway supplies every argument.
 set -euo pipefail
 umask 077
+# Use the same hook policy for status, clone, checkout and helper Git reads.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
 MODE="$1"; COMMIT="$2"; PY="$3"; PROFILE="$4"; OP_ID="$5"
 MINUTES="$6"; VCACHE="$7"; VCACHE_SHA="$8"
 DISP=docs/evidence/cdr-quality-20260912/historical-dispositions.json
@@ -30,7 +32,7 @@ case "$MODE" in
     fi
     if [ "$MODE" = discover ]; then
       find /srv/ar-local -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
-        LC_ALL=C grep -Ex 'quality-(python-[0-9a-f]{12}-[0-9]{8}|operation-gh-[0-9]{1,20}-[0-9]{1,4}|candidate-[0-9a-f]{12})' |
+        { LC_ALL=C grep -Ex 'quality-(python-[0-9a-f]{12}-[0-9]{8}|operation-gh-[0-9]{1,20}-[0-9]{1,4}|candidate-[0-9a-f]{12})' || test "$?" = 1; } |
         LC_ALL=C sort | tail -100
     fi
     exit 0 ;;
@@ -50,7 +52,7 @@ if (unit.get("operation"), unit.get("expected_commit"), unit.get("source")) != t
     raise SystemExit(1)
 data = read("canary.json")
 r = json.loads(data)
-if r.get("target_commit") != sys.argv[2] or r.get("result") not in ("PASS", "FAIL"):
+if r.get("target_commit") != sys.argv[2] or r.get("result") not in ("PASS", "FAIL", "BLOCKED"):
     raise SystemExit(1)
 print(r["result"], "canary.json sha256", sha256(data).hexdigest())
 PY
@@ -100,17 +102,15 @@ stopped() {
 }
 
 if [ "$MODE" = stop ]; then
-  stop_child
-  if [ "$#" = 9 ]; then exit 0; fi
-  # Confirm the queued unit as well, including the case where the SSH
-  # connection and the original submitter have already disappeared.
+  # Stop the exact queue owner before treating a missing child as terminal.
+  # The launcher can still create that child until its queue unit is stopped.
+  WANTED="${9:?missing exact canary request}"
   units="$(systemctl list-units --all --plain --no-legend 'ar-local-queue-task-*.service')"
   while read -r unit _; do
     [[ "$unit" =~ ^ar-local-queue-task-[0-9a-f]{32}\.service$ ]] || continue
     stopped "$unit" && continue
     spec="$(systemctl show -p ExecStart --value "$unit")"
-    [[ "$spec" == *"/usr/local/libexec/ar-local-quality/command --queued quality-v1 canary $COMMIT "* ]] || continue
-    [[ "$spec" == *" $OP_ID $PROFILE $MINUTES "* ]] || continue
+    [[ "$spec" == *"/usr/local/libexec/ar-local-quality/command --queued $WANTED "* ]] || continue
     sudo -n systemctl stop --no-block "$unit"
     for _ in $(seq 1 45); do stopped "$unit" && break; sleep 2; done
     stopped "$unit" || exit 1
@@ -167,9 +167,25 @@ fi
 
 test "$MODE" = canary
 HELPER=""
+finish_child() {
+  # Retain ownership on uncertain state. The queue's hard deadline and
+  # systemd binding remain effective even if the worker itself is killed.
+  local failed=0
+  until stop_child; do
+    if [ "$failed" = 0 ]; then echo "child shutdown unconfirmed; retaining admission" >&2; fi
+    failed=1
+    sleep 1
+  done
+  return "$failed"
+}
 on_term() {
-  stop_child || echo "child unit not confirmed stopped"
-  [ -n "$HELPER" ] && kill -TERM "$HELPER" 2>/dev/null || true
+  trap '' TERM INT HUP
+  touch -- "$CTL/$OP_ID.cancelled" || echo "cancellation marker could not be saved" >&2
+  # The helper is the only background job. Use its job identity even if
+  # interrupted between the fork and the assignment of HELPER.
+  kill -TERM %+ 2>/dev/null || true
+  wait || true
+  finish_child || true
   exit 143
 }
 trap on_term TERM INT HUP
@@ -198,32 +214,35 @@ for P in /srv /srv/ar-local; do
   [ -d "$P" ] && [ ! -L "$P" ] && [ "$(readlink -f "$P")" = "$P" ] \
     || { echo "candidate parent $P is not canonical; refusing"; exit 1; }
 done
-CREATED=0
+test ! -e "$OP" && test ! -L "$OP" || { echo "operation $OP already exists"; exit 1; }
+DEST="$C"
 if [ ! -e "$C" ] && [ ! -L "$C" ]; then
+  # A disconnect during clone or checkout leaves only private staging.
+  STAGE="$(mktemp -d /srv/ar-local/.quality-candidate-stage-XXXXXXXX)"
+  C="$STAGE/candidate"
   git clone --quiet --no-checkout https://github.com/yanniedog/AR-local.git "$C"
-  CREATED=1
+  git -C "$C" -c core.hooksPath=/dev/null fetch --quiet https://github.com/yanniedog/AR-local.git refs/heads/main
+  test "$(git -C "$C" rev-parse FETCH_HEAD)" = "$COMMIT" || { echo "fetched main != $COMMIT"; exit 1; }
+  git -C "$C" -c core.hooksPath=/dev/null checkout --quiet --detach "$COMMIT"
 fi
-# Never follow a link or alias into another tree before any Git operation.
+# Never switch an existing candidate or repair a dirty tree in place.
 [ -d "$C" ] && [ ! -L "$C" ] && [ "$(readlink -f "$C")" = "$C" ] \
   || { echo "candidate path is not a canonical real directory; refusing"; exit 1; }
+test -d "$C/.git" && test ! -L "$C/.git" || exit 1
+test "$(git -C "$C" rev-parse --show-toplevel)" = "$C"
 case "$(git -C "$C" remote get-url origin)" in
   https://github.com/yanniedog/AR-local.git|https://github.com/yanniedog/AR-local|git@github.com:yanniedog/AR-local.git) ;;
   *) echo "candidate origin is not the canonical AR-local URL"; exit 1 ;;
 esac
-# A --no-checkout clone (fresh, or left by an interrupted earlier run)
-# has no worktree files yet; only populated checkouts are checked here,
-# and every checkout is checked clean after the exact checkout below.
-if [ "$CREATED" = 0 ] && [ -n "$(find "$C" -mindepth 1 -maxdepth 1 ! -name .git -print -quit)" ]; then
-  status="$(git -C "$C" status --porcelain -uall)"
-  test -z "$status" || { echo "candidate checkout is dirty; refusing"; exit 1; }
-fi
-test ! -e "$OP" && test ! -L "$OP" || { echo "operation $OP already exists"; exit 1; }
-git -C "$C" -c core.hooksPath=/dev/null fetch --quiet https://github.com/yanniedog/AR-local.git refs/heads/main
-test "$(git -C "$C" rev-parse FETCH_HEAD)" = "$COMMIT" || { echo "fetched main != $COMMIT"; exit 1; }
-git -C "$C" -c core.hooksPath=/dev/null checkout --quiet --detach "$COMMIT"
 test "$(git -C "$C" rev-parse HEAD)" = "$COMMIT"
 status="$(git -C "$C" status --porcelain -uall)"
 test -z "$status" || { echo "candidate checkout is dirty after checkout; refusing"; exit 1; }
+if [ "$C" != "$DEST" ]; then
+  mv --no-clobber --no-target-directory -- "$C" "$DEST"
+  test ! -e "$C" && test ! -L "$C" || exit 1
+  C="$DEST"
+  rmdir -- "$STAGE"
+fi
 DCOPY="$CTL/$OP_ID.dispositions.json"
 test ! -e "$DCOPY" && test ! -L "$DCOPY" || { echo "dispositions copy already exists"; exit 1; }
 DSRC="$C/$DISP"
@@ -237,7 +256,7 @@ echo "operation: $OP"
 HLOG="$CTL/$OP_ID.helper-stdout.json"
 test ! -e "$CTL/$OP_ID.cancelled"
 (set -C; : > "$HLOG"; : > "$HLOG.stderr")
-"$PY" "$C/pi_cdr_quality_activate.py" canary \
+"$PY" "$C/pi_cdr_quality_activate.py" canary --hosted-quality \
   --source "$C" \
   --production /srv/ar-local/AR-local --data-root /srv/ar-local/data \
   --operation "$OP" --expected-commit "$COMMIT" --python "$PY" \
@@ -247,7 +266,7 @@ HELPER=$!
 set +e
 wait "$HELPER"; RC=$?
 set -e
-stop_child || { echo "child unit not confirmed stopped after helper exit"; exit 1; }
+finish_child || exit 1
 if [ -f "$OP/canary.json" ] && [ ! -L "$OP/canary.json" ]; then
   sha256sum "$OP/canary.json"
 else

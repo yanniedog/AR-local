@@ -86,8 +86,14 @@ request digest. Only the matching stop with that token can cancel the job.
 Keep the same installation and grant in place through cleanup, even after
 expiry. On missing proof or a mismatched receipt, retain ownership and have
 the existing operator reconcile the queue, process and child unit.
-The server relays SSH hangups to the detached queue submitter and waits
-for its cleanup. Cache sealing reopens and validates private staging before
+The server relays SSH hangups to the detached queue submitter, waits for
+cleanup and checks the exact queued request even when the submitter PID
+is missing. Hosted replay binds its systemd child to the admitting queue
+service in its own cgroup path. The worker reaps its launcher before
+confirming the child is stopped. Validate both units before releasing a
+failed operation for a retry. A fresh checkout uses private staging and
+no-replace promotion. Existing dirty candidates need operator review.
+Cache sealing reopens and validates private staging before
 an atomic no-replace promotion. Retain interrupted staging for review.
 A failed attempt cannot occupy the final name.
 
