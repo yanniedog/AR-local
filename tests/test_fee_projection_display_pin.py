@@ -9,7 +9,7 @@ import cdr_historical_fee_embedded as projection
 
 def test_current_observed_identity_and_historical_pin_remain_distinct():
     observed=projection.verify_projection()
-    assert observed==projection.PRODUCT_CRITERIA_PROJECTION_SOURCES
+    assert observed==projection.OFFER_EVIDENCE_PROJECTION_SOURCES
     assert projection.PUBLIC_PRICING_PROJECTION_SOURCES['app_payload_details.py']==projection.FEATURE_EVIDENCE_PROJECTION_SOURCES['app_payload_details.py']
     assert observed['app_payload_common.py']=='9913ae8b1a0324ad5037e542bbc7486412fa4cb273e1f82015bf4b16abae4671'
     assert projection.SOURCE_LABEL_PROJECTION_SOURCES['app_payload_details.py']=='1840dca75863f9e094f488966bbc1261f5f5dc0dbd4959c68cc7e163e1f1d7c1'
@@ -46,7 +46,7 @@ def test_opt_in_filter_is_the_only_change_to_the_frozen_default_common_source():
 
 @pytest.mark.parametrize('identity', ['PROJECTION_SOURCES', 'CURRENT_PROJECTION_SOURCES',
                                      'SOURCE_LABEL_PROJECTION_SOURCES', 'FEATURE_EVIDENCE_PROJECTION_SOURCES',
-                                     'PUBLIC_PRICING_PROJECTION_SOURCES'])
+                                     'PUBLIC_PRICING_PROJECTION_SOURCES', 'PRODUCT_CRITERIA_PROJECTION_SOURCES'])
 def test_previously_reviewed_complete_pairs_remain_accepted(monkeypatch, identity):
     expected = getattr(projection, identity)
     values = iter(expected[name] for name in projection.PROJECTION_SOURCES)
@@ -87,8 +87,21 @@ def test_feature_evidence_keeps_reviewed_fee_functions_unchanged():
     assert actual == expected
 
 
-def test_optional_criteria_is_the_only_change_to_the_reviewed_details_source():
+def test_reviewed_details_changes_leave_historical_projection_intact():
     source = Path(projection.__file__).with_name('app_payload_details.py').read_bytes().replace(b'\r\n', b'\n')
+    offer_changes = (
+        (b'include_criteria: bool = False, exports=None)', b'include_criteria: bool = False)'),
+        (b'        if key in details and any("offerEvidence" in row or "offerEvidenceStatus" in row for row in (details[key], entry)):\n'
+         b'            raise ValueError("duplicate product key with offer evidence")\n', b''),
+        (b'from app_payload_offer_evidence import offer_fields\n', b''),
+        (b'        conditions = _rate_conditions(product)\n', b''),
+        (b'"rateConditions": conditions,\n                **offer_fields(product, conditions, exports),',
+         b'"rateConditions": _rate_conditions(product),'),
+    )
+    for added, previous in offer_changes:
+        assert source.count(added) == 1
+        source = source.replace(added, previous)
+    assert hashlib.sha256(source).hexdigest() == projection.PRODUCT_CRITERIA_PROJECTION_SOURCES['app_payload_details.py']
     changes = (
         (b'from app_payload_criteria import criteria_facts\n', b''),
         (b'def build_details(products: List[Dict[str, Any]], *, include_source_documents: bool = True,\n'

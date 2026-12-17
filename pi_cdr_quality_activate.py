@@ -362,7 +362,7 @@ def canary_worker(args) -> dict:
         }
         for section in SECTIONS
     }
-    expected_products = build_details(exported_products)
+    expected_products = build_details(exported_products, exports=exports)
     apply_detail_standardization(exported_products, expected_products, hint_sections)
     attach_decision_facts(expected_products, hint_sections, run_date)
     if canonical_digest(details["products"]) != canonical_digest(expected_products):

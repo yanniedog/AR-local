@@ -1,0 +1,268 @@
+[
+  {
+    "provider": "Auswide Bank Ltd",
+    "rate_index": 1,
+    "sourceSha256": "f1729d07f256b2768266c7f0bcacef882a7662e963524a456a16713db7fdd0b0",
+    "productId": "d408d092-bf79-4a72-8b78-ac41bd46c09d",
+    "fields": {
+      "applicationType": "MATURITY",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P27D",
+      "additionalInfo": "A term deposit that pays interest on maturity"
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "Auswide Bank Ltd",
+    "rate_index": 1,
+    "sourceSha256": "7f274a677ec1ba1b6c05f5b1180925d0cd5c829d0cf16a8f42e1aaf2d256850e",
+    "productId": "06c5abec-95d5-4001-8167-b8ced4983158",
+    "fields": {
+      "applicationFrequency": "P1M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P62D",
+      "additionalInfo": "A term deposit that pays interest monthly"
+    },
+    "expected": "monthly"
+  },
+  {
+    "provider": "Bank Australia",
+    "rate_index": 1,
+    "sourceSha256": "a5c65edcd561e4893491d3b9bce05edb02e7a3315fad0932ce7adc7fa79769cd",
+    "productId": "ad7a95c3-cdf1-4869-9d1e-6cc956b3ed75",
+    "fields": {
+      "applicationType": "MATURITY",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P6M",
+      "additionalInfo": "Interest rates expressed as annual percentage rates. The interest rates shown are for an amount of $500 to $3,000,000 for personal customers.  For commercial customers the interest rates shown are for an amount of $500 to $1,000,000."
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "Bank Australia",
+    "rate_index": 1,
+    "sourceSha256": "51be6cd5f621b3a2049517b7c79602da1e93452a29174ef06e03771ec312b8de",
+    "productId": "a134795b-69d4-4b73-b7a4-9bd1c2479350",
+    "fields": {
+      "applicationFrequency": "P1M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P12M",
+      "additionalInfo": "Interest rates expressed as annual percentage rates. The interest rates shown are for an amount of $500 to $3,000,000 for personal customers.  For commercial customers the interest rates shown are for an amount of $500 to $1,000,000."
+    },
+    "expected": "monthly"
+  },
+  {
+    "provider": "Bank of Queensland Limited",
+    "rate_index": 2,
+    "sourceSha256": "9a22480c9675cc2947e6dc15045fa4f7fd9bec2e07719343f41ed8318598b195",
+    "productId": "0f906e88-5c03-ee11-8f6e-00224814d330",
+    "fields": {
+      "applicationFrequency": "P1M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P1095D",
+      "additionalInfo": "Minimum investment amount and account balance is $1000. Interest is calculated on the daily closing balance of your account and paid monthly."
+    },
+    "expected": "monthly"
+  },
+  {
+    "provider": "Bank of Queensland Limited",
+    "rate_index": 9,
+    "sourceSha256": "9a22480c9675cc2947e6dc15045fa4f7fd9bec2e07719343f41ed8318598b195",
+    "productId": "0f906e88-5c03-ee11-8f6e-00224814d330",
+    "fields": {
+      "applicationType": "MATURITY",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P242D",
+      "additionalInfo": "Minimum investment amount and account balance is $1000. Interest is calculated on the daily closing balance of your account and paid at the end of the term."
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "Bank of Queensland Limited",
+    "rate_index": 1,
+    "sourceSha256": "0d0d7002df12b853d21755b53060872492c20962016d7eed2f5268a57879e9d4",
+    "productId": "0b906e88-5c03-ee11-8f6e-00224814d330",
+    "fields": {
+      "applicationType": "MATURITY",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P89D",
+      "additionalInfo": "Interest is calculated on the daily closing balance of your account and paid at the end of the term."
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "Bank of Queensland Limited",
+    "rate_index": 3,
+    "sourceSha256": "0d0d7002df12b853d21755b53060872492c20962016d7eed2f5268a57879e9d4",
+    "productId": "0b906e88-5c03-ee11-8f6e-00224814d330",
+    "fields": {
+      "applicationFrequency": "P1M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P181D",
+      "additionalInfo": "Interest is calculated on the daily closing balance of your account and paid monthly."
+    },
+    "expected": "monthly"
+  },
+  {
+    "provider": "Beyond Bank Australia",
+    "rate_index": 1,
+    "sourceSha256": "1f3b624c4d2a5849c0f1c61f0d8cb3309a4896902557c41413abaeb0e6c33b14",
+    "productId": "17",
+    "fields": {
+      "applicationFrequency": "P12M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P12M",
+      "additionalInfo": "Interest paid on maturity into a Beyond Bank Savings Account of your choice."
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "Beyond Bank Australia",
+    "rate_index": 1,
+    "sourceSha256": "1d2ee327c62cd9666777a0c45dd84a7b336e5b212cfa21a9db4b8674d72fdb57",
+    "productId": "47",
+    "fields": {
+      "applicationFrequency": "P6M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P12M",
+      "additionalInfo": "Interest is paid 6 monthly into a nominated account."
+    },
+    "expected": "semi_annually"
+  },
+  {
+    "provider": "CommBank",
+    "rate_index": 4,
+    "sourceSha256": "86e26bbb035b1406b15f998c09aa109a9e1ed48335a98f684bddea1795c0460d",
+    "productId": "f889dd909d1d44858a2f2ad839dcda89",
+    "fields": {
+      "applicationFrequency": "P6M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P12M",
+      "additionalInfo": "12 month term option - 6 monthly interest payment option. 6 monthly interest is paid evenly 6 months and at maturity."
+    },
+    "expected": "semi_annually"
+  },
+  {
+    "provider": "CommBank",
+    "rate_index": 7,
+    "sourceSha256": "86e26bbb035b1406b15f998c09aa109a9e1ed48335a98f684bddea1795c0460d",
+    "productId": "f889dd909d1d44858a2f2ad839dcda89",
+    "fields": {
+      "applicationFrequency": "P12M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P13M",
+      "additionalInfo": "13 month term option - Annual interest payment option. 12 monthly interest is paid evenly 12 months and at maturity. Rate is on Per Annum basis."
+    },
+    "expected": "annually"
+  },
+  {
+    "provider": "Defence Bank",
+    "rate_index": 1,
+    "sourceSha256": "bc9e2b3be8bcc0e0a4c334765ad2625531cea31defc26ff8f1a31919d1ebf69c",
+    "productId": "250",
+    "fields": {
+      "applicationFrequency": "P1Y",
+      "applicationType": "MATURITY",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P12M",
+      "additionalInfo": "Where terms exceed 12 months, interest is capitalised annually. Interest payable in respect of the last 12 months or part thereof is added to the balance at maturity."
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "Heartland",
+    "rate_index": 1,
+    "sourceSha256": "4def474b732b9f71c7f7f7f9a512bf89be8667f705f96c97029c5b8550d87f7c",
+    "productId": "TD03.1",
+    "fields": {
+      "applicationFrequency": "P31D",
+      "applicationType": "MATURITY",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P31D",
+      "additionalInfo": "31 day fixed term deposit with interest paid at maturity"
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "Heartland",
+    "rate_index": 3,
+    "sourceSha256": "4def474b732b9f71c7f7f7f9a512bf89be8667f705f96c97029c5b8550d87f7c",
+    "productId": "TD03.1",
+    "fields": {
+      "applicationFrequency": "P1Y",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P24M",
+      "additionalInfo": "24 month fixed term deposit with interest paid annually"
+    },
+    "expected": "annually"
+  },
+  {
+    "provider": "Heartland",
+    "rate_index": 1,
+    "sourceSha256": "eec4bb46113435d0cc3fd173228b8bb0308e81b84102cf90fcc8de6ad6c1290f",
+    "productId": "TD01.1",
+    "fields": {
+      "applicationFrequency": "P1M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P12M",
+      "additionalInfo": "12 month fixed term deposit with interest paid monthly",
+      "tiers": [
+        {
+          "additionalInfo": "Minimum deposit for new customer is $10K.Minimum deposit for existing customer is $5K.",
+          "additionalInfoUri": "https://www.heartlandbank.com.au/interest-rates",
+          "name": "Amount",
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "5000.00",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        },
+        {
+          "additionalInfoUri": "https://www.heartlandbank.com.au/interest-rates",
+          "name": "Term",
+          "unitOfMeasure": "MONTH",
+          "minimumValue": "12",
+          "maximumValue": "12",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ]
+    },
+    "expected": "monthly"
+  },
+  {
+    "provider": "NATIONAL AUSTRALIA BANK",
+    "rate_index": 1,
+    "sourceSha256": "6c93320058d4693c5b101ddecbf0af6a6afb5d81fe0fd6b7af94ca7ccbd36e58",
+    "productId": "fb63c550-4efb-4f07-91c8-948e51edb409",
+    "fields": {
+      "applicationFrequency": "P6M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P6M",
+      "additionalInfo": "Interest paid at maturity - 6 months"
+    },
+    "expected": "at_maturity"
+  },
+  {
+    "provider": "NATIONAL AUSTRALIA BANK",
+    "rate_index": 3,
+    "sourceSha256": "6c93320058d4693c5b101ddecbf0af6a6afb5d81fe0fd6b7af94ca7ccbd36e58",
+    "productId": "fb63c550-4efb-4f07-91c8-948e51edb409",
+    "fields": {
+      "applicationFrequency": "P12M",
+      "applicationType": "PERIODIC",
+      "calculationFrequency": "P1D",
+      "additionalValue": "P13M",
+      "additionalInfo": "Interest paid annually - 13 months"
+    },
+    "expected": "annually"
+  }
+]

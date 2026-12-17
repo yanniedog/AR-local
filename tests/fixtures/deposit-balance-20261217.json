@@ -1,0 +1,163 @@
+{
+  "td": {
+    "productId": "3b2158a8-34ee-4cb2-870d-1b741ad6e77e",
+    "provider": "Australian Military Bank",
+    "section": "TD",
+    "sourceSha256": "e9ed13906a495498e29a5d3b9a7933752438b4b128b908cdde932093efcda910",
+    "pointer": "/data/depositRates/0",
+    "fields": {
+      "depositRateType": "FIXED",
+      "rate": "0.042",
+      "additionalValue": "P5M",
+      "applicationFrequency": "P1M",
+      "applicationType": "PERIODIC",
+      "tiers": [
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "1000.00",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ]
+    }
+  },
+  "multiple": {
+    "productId": "eur_term_deposit",
+    "provider": "Bank of Sydney",
+    "section": "TD",
+    "sourceSha256": "7a70bf3f128b63a9dcac316de091dd8542b742b865af87c3ff15ec01d089d8b8",
+    "pointer": "/data/depositRates/0",
+    "fields": {
+      "rate": "0.0001",
+      "applicationType": "MATURITY",
+      "applicationFrequency": "P12M",
+      "additionalValue": "P12M",
+      "depositRateType": "FIXED",
+      "tiers": [
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "100000",
+          "maximumValue": "249999",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        },
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "250000",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ]
+    }
+  },
+  "numeric": {
+    "productId": "I12",
+    "provider": "Woolworths Team Bank",
+    "section": "TD",
+    "sourceSha256": "e17e2ba72a9f8c960383185ad7aff35f6c134be976c484861ad20ef8238afc71",
+    "pointer": "/data/depositRates/0",
+    "fields": {
+      "depositRateType": "FIXED",
+      "rate": "0.04",
+      "applicationFrequency": "P12M",
+      "additionalValue": "P12M",
+      "tiers": [
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": 2000.0,
+          "maximumValue": 1000000.0,
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        },
+        {
+          "unitOfMeasure": "MONTH",
+          "minimumValue": 12.0,
+          "maximumValue": 12.0,
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ]
+    }
+  },
+  "AMP - My AMP": {
+    "productId": "AMP_CASH_MANAGER",
+    "provider": "AMP - My AMP",
+    "section": "Savings",
+    "sourceSha256": "c3932c97b799f1affae97757d5ab95db6b1f080b32ee41726c505a1888edaf52",
+    "pointer": "/data/depositRates/3",
+    "fields": {
+      "depositRateType": "VARIABLE",
+      "rate": "0.0200",
+      "applicationType": "PERIODIC",
+      "applicationFrequency": "P1M",
+      "tiers": [
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "5000000.01",
+          "maximumValue": "999999999999.99",
+          "rateApplicationMethod": "WHOLE_BALANCE"
+        }
+      ]
+    }
+  },
+  "bank_first_1": {
+    "productId": "38f046d7-0d28-4d0a-81e5-0e09544de9a0",
+    "provider": "Bank First",
+    "section": "Savings",
+    "sourceSha256": "8bd4b3391bf5f288f8061a9c210df3db719f7abd6004c29d063f0e5b600138c7",
+    "pointer": "/data/depositRates/0",
+    "fields": {
+      "depositRateType": "VARIABLE",
+      "rate": "0.00",
+      "additionalValue": null,
+      "applicationFrequency": "P3M",
+      "applicationType": "PERIODIC",
+      "tiers": [
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "150.00",
+          "maximumValue": "299.9999",
+          "rateApplicationMethod": "PER_TIER"
+        }
+      ]
+    }
+  },
+  "bank_first_2": {
+    "productId": "38f046d7-0d28-4d0a-81e5-0e09544de9a0",
+    "provider": "Bank First",
+    "section": "Savings",
+    "sourceSha256": "8bd4b3391bf5f288f8061a9c210df3db719f7abd6004c29d063f0e5b600138c7",
+    "pointer": "/data/depositRates/1",
+    "fields": {
+      "depositRateType": "VARIABLE",
+      "rate": "0.00",
+      "additionalValue": null,
+      "applicationFrequency": "P3M",
+      "applicationType": "PERIODIC",
+      "tiers": [
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "0.001",
+          "maximumValue": "149.999",
+          "rateApplicationMethod": "PER_TIER"
+        }
+      ]
+    }
+  },
+  "ING BANK (Australia) Ltd": {
+    "productId": "68a5c23f-36d8-42fe-b55b-a4849b815448",
+    "provider": "ING BANK (Australia) Ltd",
+    "section": "Savings",
+    "sourceSha256": "d2785eb2bf8460485bc08d06d6c9fc61182e096aca752ac68c0e8875a3e214bb",
+    "pointer": "/data/depositRates/1",
+    "fields": {
+      "depositRateType": "VARIABLE",
+      "rate": "0.0000",
+      "applicationType": "PERIODIC",
+      "applicationFrequency": "P1M",
+      "tiers": [
+        {
+          "unitOfMeasure": "DOLLAR",
+          "minimumValue": "2000000.01",
+          "maximumValue": "999999999999.99",
+          "rateApplicationMethod": "PER_TIER"
+        }
+      ]
+    }
+  }
+}

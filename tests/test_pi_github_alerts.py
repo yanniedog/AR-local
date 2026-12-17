@@ -211,3 +211,69 @@ def test_missing_capture_body_retains_its_distinct_evidence_scope(tmp_path):
     body = store.body(store.read()['incidents']['ingest:2026-11-01'])
     assert 'No verifiable finalized capture was found for the expected date.' in body
     assert 'The ingest monitor check failed' not in body
+
+
+def test_reminder_refreshes_one_issue_without_moving_the_transition(tmp_path, monkeypatch):
+    clock = [NOW]
+    monkeypatch.setattr("pi_github_alerts.utc", lambda: clock[0].isoformat())
+    store = AlertStore(tmp_path)
+    client = GitHubStub()
+
+    def observe(healthy=False):
+        store.observe("capacity-runway", "Storage", "CAPACITY_PRESSURE",
+                      healthy=healthy, reminder_seconds=86400)
+        return store.read()["incidents"]["capacity-runway"]
+
+    first = observe()
+    store.flush(client)
+    clock[0] += timedelta(seconds=86399)
+    assert observe()["revision"] == first["revision"]
+    store.flush(client)
+    assert client.methods == ["POST"]
+
+    clock[0] += timedelta(seconds=1)
+    pending = observe()
+    assert pending["revision"] == 2 and pending["delivered_revision"] == 1
+    assert pending["changed_at"] == first["changed_at"]
+    assert pending["last_failure_at"] == clock[0].isoformat()
+    clock[0] += timedelta(days=2)
+    assert observe() == pending
+    store.flush(client)
+    assert pending["last_failure_at"] in client.rows[1]["body"]
+    assert client.methods == ["POST", "PATCH"]
+    assert observe()["revision"] == 2
+
+    assert observe(True)["revision"] == 3
+    store.flush(client)
+    assert client.rows[1]["state"] == "closed"
+    clock[0] += timedelta(days=2)
+    assert observe(True)["revision"] == 3
+    assert observe()["revision"] == 4
+    store.flush(client)
+    assert client.posts == 1 and client.rows[1]["state"] == "open"
+
+
+@pytest.mark.parametrize("interval", [True, 0, -1, 0.5])
+def test_refuses_invalid_reminder_intervals(tmp_path, interval):
+    with pytest.raises(ValueError, match="positive reminder"):
+        AlertStore(tmp_path).observe("capacity", "Storage", "LOW", healthy=False, reminder_seconds=interval)
+
+
+def test_reminders_are_opt_in_and_repair_undated_receipts_once(tmp_path, monkeypatch):
+    clock = [NOW]
+    monkeypatch.setattr("pi_github_alerts.utc", lambda: clock[0].isoformat())
+    store = AlertStore(tmp_path)
+    client = GitHubStub()
+    store.observe("capacity", "Storage", "LOW", healthy=False)
+    store.flush(client)
+    state = store.read()
+    state["incidents"]["capacity"].pop("delivered_at")
+    store.write(state)
+    clock[0] += timedelta(days=5)
+    store.observe("capacity", "Storage", "LOW", healthy=False, record_failure=True)
+    assert store.read()["incidents"]["capacity"]["revision"] == 1
+    for _ in range(2):
+        store.observe("capacity", "Storage", "LOW", healthy=False, reminder_seconds=86400)
+    assert store.read()["incidents"]["capacity"]["revision"] == 2
+    store.flush(client)
+    assert client.methods == ["POST", "PATCH"]
