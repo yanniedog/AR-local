@@ -80,4 +80,9 @@ Owner decision 2026-11-10. With `AR_PI_BACKUP_GATE_MODE=drive-evidence`, `pi_dep
 
 Receipts and append-only deployment or rollback records live under `<day-archive spool>/pre-deploy/`. This mode records `restore_drill` and `boot_proof` as `NOT_TESTED`: it is not a restore drill, boot proof or full-history backup. Run history relies on the day archives; code rollback relies on `rollback-checkout`. The default mode stays `local-disk`.
 
-Gate bytes for a new commit are installed with `pi-quality-canary` mode `install-gate` (confirm `INSTALL_GATE_BYTES`), which runs the `--gate-bytes-only` procedure above from a disposable clone.
+Gate installation belongs to the independently approved host operator. Use
+the [gate-bytes-only procedure](#gate-bytes-only-production-pin-stays-put)
+above from a disposable clean clone under the [shared queue](SHARED_PI_QUEUE.md)
+with the approved source and current production pins. Preserve the backup,
+maintenance window and rollback evidence. The hosted quality account cannot
+install gates or start backup timers.

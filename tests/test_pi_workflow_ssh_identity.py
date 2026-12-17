@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = [
     ("deploy-on-main", "pi-production", "PI_SSH_PRIVATE_KEY", "ar-local-ci"),
-    ("deploy-watchdog", "pi-watchdog", "PI_WATCHDOG_SSH_PRIVATE_KEY", "ar-local-ci"),
+    ("deploy-watchdog", "pi-watchdog", "PI_WATCHDOG_SSH_PRIVATE_KEY", "ar-local-watchdog"),
     ("quality-canary", "pi-quality", "PI_QUALITY_SSH_PRIVATE_KEY", "ar-local-quality"),
     ("coverage-report", "pi-coverage", "PI_COVERAGE_SSH_PRIVATE_KEY", "ar-local-coverage"),
     ("day-archive-backfill", "pi-day-archive", "PI_DAY_ARCHIVE_SSH_PRIVATE_KEY", "ar-local-day-archive"),

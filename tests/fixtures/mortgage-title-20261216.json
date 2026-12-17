@@ -1,0 +1,107 @@
+[
+  {
+    "day": "2026-12-15",
+    "provider": "Easy Street",
+    "dataset": "Mortgage",
+    "holder": "provider-fallback:v1:9437415dfeead014c66db5c1c2eea36a94de010c6d2c9c28c824f2798ddda2d8",
+    "url": "https://ebranch.easystreet.com.au/es-OpenBanking/cds-au/v1/banking/products/L51-ES1YRF-INVIO",
+    "sha": "1faf3fe17d8d0027a47c226053f897844333e7df023ba0ab8545dfeae59d69cb",
+    "record": {
+      "productId": "L51-ES1YRF-INVIO",
+      "productCategory": "RESIDENTIAL_MORTGAGES",
+      "name": "1 YEAR FIXED HOME LOAN - INVESTMENT (Interest Only)",
+      "lendingRates": [
+        {
+          "lendingRateType": "FIXED",
+          "repaymentType": "INTEREST_ONLY",
+          "loanPurpose": "INVESTMENT"
+        }
+      ]
+    }
+  },
+  {
+    "day": "2026-12-16",
+    "provider": "CommFCU",
+    "dataset": "Mortgage",
+    "holder": "provider-fallback:v1:6685edc649dc8674a9e4ab71bbd2dbf4b6550cb302c2e3c1a31afe04181e8440",
+    "url": "https://netbank.communityfirst.com.au/cf-OpenBanking/cds-au/v1/banking/products/LP-OOPI-1YRF-LVR95",
+    "sha": "74e21d97673a2dbd1c058c6486d95cfa961ef6352ab9949ae76de03f9a9876c5",
+    "record": {
+      "productId": "LP-OOPI-1YRF-LVR95",
+      "productCategory": "RESIDENTIAL_MORTGAGES",
+      "name": "BOOST PACKAGE HOME LOAN - 1 YEAR FIXED - OWNER-OCCUPIED LVR 95% (Principal and Interest)",
+      "lendingRates": [
+        {
+          "lendingRateType": "VARIABLE",
+          "repaymentType": "PRINCIPAL_AND_INTEREST",
+          "loanPurpose": "OWNER_OCCUPIED"
+        }
+      ]
+    }
+  },
+  {
+    "day": "2026-12-16",
+    "provider": "CommFCU",
+    "dataset": "Mortgage",
+    "holder": "provider-fallback:v1:6685edc649dc8674a9e4ab71bbd2dbf4b6550cb302c2e3c1a31afe04181e8440",
+    "url": "https://netbank.communityfirst.com.au/cf-OpenBanking/cds-au/v1/banking/products/CR-INVIO-1YRF-LVR80",
+    "sha": "d89e22f8816ea9758777ce38b56dee56cdce15e78177a38fea4c63d6a2a2e99d",
+    "record": {
+      "productId": "CR-INVIO-1YRF-LVR80",
+      "productCategory": "RESIDENTIAL_MORTGAGES",
+      "name": "CORE 1 YEAR FIXED HOME LOAN - INVESTMENT LVR 80% (Interest Only)",
+      "lendingRates": [
+        {
+          "lendingRateType": "VARIABLE",
+          "repaymentType": "PRINCIPAL_AND_INTEREST",
+          "loanPurpose": "INVESTMENT"
+        }
+      ]
+    }
+  },
+  {
+    "day": "2026-12-16",
+    "provider": "Easy Street",
+    "dataset": "Mortgage",
+    "holder": "provider-fallback:v1:9437415dfeead014c66db5c1c2eea36a94de010c6d2c9c28c824f2798ddda2d8",
+    "url": "https://ebranch.easystreet.com.au/es-OpenBanking/cds-au/v1/banking/products/L47-SS1YRF-INVIO",
+    "sha": "48b2a6b928c9525afdc6c54c227a5f3cadd9355567ebb169c4ef39980d3dcff7",
+    "record": {
+      "productId": "L47-SS1YRF-INVIO",
+      "productCategory": "RESIDENTIAL_MORTGAGES",
+      "name": "1 YEAR FIXED HOME LOAN - INVESTMENT (Interest Only)",
+      "lendingRates": [
+        {
+          "lendingRateType": "VARIABLE",
+          "repaymentType": "PRINCIPAL_AND_INTEREST",
+          "loanPurpose": "INVESTMENT"
+        }
+      ]
+    }
+  },
+  {
+    "day": "2026-12-16",
+    "provider": "Easy Street",
+    "dataset": "Mortgage",
+    "holder": "provider-fallback:v1:9437415dfeead014c66db5c1c2eea36a94de010c6d2c9c28c824f2798ddda2d8",
+    "url": "https://ebranch.easystreet.com.au/es-OpenBanking/cds-au/v1/banking/products/L46-SSVR-OOIO",
+    "sha": "ab711aab838f8c5c202df16a338f06a5a35397e93aac5ec22c227c11a76cd3f6",
+    "record": {
+      "productId": "L46-SSVR-OOIO",
+      "productCategory": "RESIDENTIAL_MORTGAGES",
+      "name": "SMART SENSE VARIABLE HOME LOAN - OWNER-OCCUPIED  (Interest Only)",
+      "lendingRates": [
+        {
+          "lendingRateType": "VARIABLE",
+          "repaymentType": "INTEREST_ONLY",
+          "loanPurpose": "OWNER_OCCUPIED"
+        },
+        {
+          "lendingRateType": "VARIABLE",
+          "repaymentType": "PRINCIPAL_AND_INTEREST",
+          "loanPurpose": "OWNER_OCCUPIED"
+        }
+      ]
+    }
+  }
+]

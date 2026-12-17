@@ -70,8 +70,9 @@ do not infer those results from OpenSSH configuration alone. After the dedicated
 route is qualified, remove the CI tag's permission to log in as `pi` while keeping
 the independently tested human owner recovery route. Replace the Actions private
 key with a dedicated account-only credential and verify the former CI credential
-cannot reach `pi` through either route. Both hosted workflows now hard-code
-`User ar-local-ci`; the old `PI_SSH_USER` secret is ignored and must not be
+cannot reach `pi` through either route. The deployment workflow fixes
+`User ar-local-ci` and the status watchdog fixes `User ar-local-watchdog`.
+The old `PI_SSH_USER` secret is ignored and must not be
 treated as evidence of policy cutover. Account installation does not itself
 change a tailnet ACL, revoke a key, update a secret or prove a completed cutover.
 
@@ -88,7 +89,7 @@ in the indicated environment. A missing or mismatched fingerprint stops SSH.
 | Environment | Client key secret | Pi login |
 |---|---|---|
 | `pi-production` | `PI_SSH_PRIVATE_KEY` | `ar-local-ci` |
-| `pi-watchdog` | `PI_WATCHDOG_SSH_PRIVATE_KEY` | `ar-local-ci` (status-only credential) |
+| `pi-watchdog` | `PI_WATCHDOG_SSH_PRIVATE_KEY` | `ar-local-watchdog` (status only) |
 | `pi-coverage` | `PI_COVERAGE_SSH_PRIVATE_KEY` | `ar-local-coverage` |
 | `pi-quality` | `PI_QUALITY_SSH_PRIVATE_KEY` | `ar-local-quality` |
 | `pi-day-archive` | `PI_DAY_ARCHIVE_SSH_PRIVATE_KEY` | `ar-local-day-archive` |
@@ -127,10 +128,10 @@ can be consumed. The approval's schema is:
   "schema_version": 1,
   "result": "PASS",
   "evidence": {
-    "raw_archive": {"path": "/var/lib/ar-local-ci/recovery/raw-archive-receipt.json", "sha256": "ACTUAL_SHA256"},
-    "system_image": {"path": "/var/lib/ar-local-ci/recovery/image-receipt.json", "sha256": "ACTUAL_SHA256"},
-    "restore_proof": {"path": "/var/lib/ar-local-ci/recovery/restore-receipt.json", "sha256": "ACTUAL_SHA256"},
-    "boot_structure_proof": {"path": "/var/lib/ar-local-ci/recovery/boot-structure-receipt.json", "sha256": "ACTUAL_SHA256"}
+    "raw_archive": {"path": "/var/lib/ar-local-ci-recovery/raw-archive-receipt.json", "sha256": "ACTUAL_SHA256"},
+    "system_image": {"path": "/var/lib/ar-local-ci-recovery/image-receipt.json", "sha256": "ACTUAL_SHA256"},
+    "restore_proof": {"path": "/var/lib/ar-local-ci-recovery/restore-receipt.json", "sha256": "ACTUAL_SHA256"},
+    "boot_structure_proof": {"path": "/var/lib/ar-local-ci-recovery/boot-structure-receipt.json", "sha256": "ACTUAL_SHA256"}
   }
 }
 ```
@@ -152,13 +153,19 @@ installer `0555` and payload `0444`; all ancestors must be root-owned and not
 group/world writable. Verify their SHA-256 values against the independently
 obtained values **before executing the installer**.
 
-Create a separate read-only root-owned staging approval containing those
-independently reviewed values (never compute expected hashes from the untrusted
-staging files and treat that as review):
+Create a separate read-only root-owned version 2 staging approval for each
+account. Include the independently reviewed hashes and actual approved SSH
+connections. Version 1 staging approvals lack this information and fail closed.
+The recovery approval remains version 1. Replace the placeholders below with
+reviewed values, including the actual SSH port.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "account": "ar-local-ci",
+  "ssh_connections": [
+    {"host": "RUNNER_HOST", "addr": "RUNNER_IP", "laddr": "PI_IP", "lport": 22}
+  ],
   "source_commit": "EXACT_REVIEWED_40_HEX_COMMIT",
   "files": {
     "install-ci-access.sh": "INDEPENDENTLY_REVIEWED_SHA256",
@@ -166,6 +173,13 @@ staging files and treat that as review):
   }
 }
 ```
+
+List the client hostname and address and the server address and port as seen
+by the SSH server, covering every permitted route (1 to 32 entries). Use the
+client address for `host` if no hostname is available. The installer checks
+both numeric and named host matches. A loopback sample cannot stand in for
+runner traffic. Requalify changes in runner addresses or applicable policies
+before use. Keep credentials unset if the allowed contexts cannot be verified.
 
 Retain the staging approval's hash separately in the trusted operator record.
 The first installer validator uses only the standard library: it validates its
@@ -175,6 +189,17 @@ It imports the payload only after these checks pass. This self-check supplements
 the operator's required external hash check; a malicious script can change its
 own check, so self-validation alone is never a trust anchor.
 
+Under the same guarded maintenance and owner recovery procedure, review
+`install-ci-access.sh --print-ssh-policy ar-local-ci` or
+`install-ci-access.sh --print-ssh-policy ar-local-watchdog` from the verified
+staging directory. This prints only the required per-account rules. Have the
+owner include each reviewed Match block after all global directives in the
+daemon configuration. A wildcard include near the start of the configuration
+can leave later global directives in conditional scope. Check for earlier
+matching rules. Validate the complete candidate with `sshd -t -f` before
+publishing it, retain the known-good configuration and verify the running
+owner route separately. The installer never writes or reloads SSH policy.
+
 After backup acceptance, scoped privileged approval, protected staging and the
 external hash checks, the future operator invokes the **absolute staged path**
 with a clean environment and bash privileged mode (ignoring user startup files):
@@ -182,17 +207,62 @@ with a clean environment and bash privileged mode (ignoring user startup files):
 ```sh
 sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -p \
   /usr/local/lib/ar-local-ci-stage-EXACT_COMMIT/install-ci-access.sh \
-  --install /var/lib/ar-local-ci/recovery/approval.json ACTUAL_APPROVAL_SHA256 \
-  /var/lib/ar-local-ci/recovery/ci-staging-approval.json ACTUAL_STAGING_APPROVAL_SHA256
+  --install /var/lib/ar-local-ci-recovery/approval.json ACTUAL_APPROVAL_SHA256 \
+  /var/lib/ar-local-ci-recovery/ci-staging-approval.json ACTUAL_STAGING_APPROVAL_SHA256
 ```
 
 Keep the current owner SSH session open. Inspect `sudo -l -U ar-local-ci`, the
-account/group/home ownership, `sshd -T -C user=ar-local-ci,host=localhost,addr=127.0.0.1`,
-and effective Tailscale policy. Test accepted `status` and rejected interactive
+account/group/home ownership, `sshd -T -C` for each approved user, host, client
+address, local address and port, and effective Tailscale policy.
+Test accepted `status` and rejected interactive
 shell, `id`, `sudo sh`, SCP/SFTP, PTY, forwarding, injected text and unknown plans.
 Verify the owner recovery route independently before changing CI secrets/user,
 revoking CI's access to `pi`, or reloading SSH. A partial install failure requires
 inspection; never blindly rerun or delete an account to make it pass.
+
+## Status-only watchdog foundation
+
+Use a second account and approval under the same recovery, independent review,
+exclusive queue, protected staging and cleanup controls. Set the second staging
+approval's account to `ar-local-watchdog` and list that runner's connections.
+Record its own hash independently.
+Use `--install-watchdog` in place of `--install` and supply that approval and
+hash in the staging arguments. The modes reject each other's approvals.
+No credentials or access rules have been commissioned by merging this source.
+
+The status-only login accepts exactly `status`. It supplies no caller input to
+the dedicated no-argument watchdog control, which admits only the watchdog
+sudo identity. The control has no plan handling, staging or worker dispatch.
+The existing approval and installation of the immutable deployment runtime
+remain necessary for a verified snapshot. Record the separately installed
+watchdog helper hashes at each runtime upgrade and qualify compatibility again.
+The snapshot discards observations if the accepted release changes mid-read.
+It allows up to ten seconds of retry delays inside the existing deadline for
+the independent restoration proof. Persistent mismatches fail verification.
+
+Before key cutover, verify the effective OpenSSH policy for both users including
+the global `PermitUserEnvironment no`, root-controlled distinct authorized key
+paths, no additional authentication route, no forwarding and no supplementary
+groups. Both installers take the same exclusive lock on the root-owned
+`/etc/ssh` directory before destination checks and retain it through completion.
+They reject existing key paths and validate the global and approved connection
+policies before account creation. They repeat this check after the primary
+group exists, while the password is locked and the shell is `nologin`, before
+installing helpers, home or sudo rules. A rejection at this stage leaves the
+disabled account for operator inspection. Do not delete or reuse it blindly.
+The restricted shell is assigned only after sudo validation.
+The installer refuses any in-process SFTP subsystem because it would skip
+the account shell. Do not alter unrelated SSH services to satisfy this check.
+Before enabling credentials, prove a real SFTP subsystem request is denied.
+Test the actual runner address and all applicable network and group rules
+separately before cutover. Inspect the effective sudo rules and confirm that
+the watchdog can never run the deployment control. Test exact status output,
+failed plan checks, failed activation and the same denied shell, PTY, transfer
+and forwarding cases as above. Verify the Tailscale rules independently.
+Do not enable a path that bypasses the account shell. Keep the tested human
+route and leave the watchdog key unset until both routes pass. If any check
+fails, withhold the dedicated credential, preserve the evidence and inspect
+the partial installation under the existing recovery procedure.
 
 ## Immutable activation commissioning
 
