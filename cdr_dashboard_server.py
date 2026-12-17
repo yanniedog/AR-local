@@ -882,7 +882,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         ):
             try:
                 dashboard_cache.response(DASHBOARD_ROOT / rel, "text/plain")
-            except FileNotFoundError:
+            except (FileNotFoundError, CacheBusy):
                 pass
         for site_rel in (
             "theme.js",
@@ -892,11 +892,11 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
         ):
             try:
                 site_cache.response(site_root / site_rel, "text/plain")
-            except FileNotFoundError:
+            except (FileNotFoundError, CacheBusy):
                 print(f"Site static missing: {site_root / site_rel}")
         try:
             site_cache.response(site_root / "assets" / "branding" / "ar-mark.svg", "image/svg+xml")
-        except FileNotFoundError:
+        except (FileNotFoundError, CacheBusy):
             print(f"Site static missing: {site_root / 'assets' / 'branding' / 'ar-mark.svg'}")
         try:
             exports_root, cache = artifact_cache()
@@ -909,7 +909,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                 # Full-history responses are built on demand. Warming both the
                 # dated and undated variants duplicated months of rows in RAM
                 # before the dashboard could accept its first request.
-        except (FileNotFoundError, json.JSONDecodeError, sqlite3.Error):
+        except (FileNotFoundError, CacheBusy, json.JSONDecodeError, sqlite3.Error):
             pass
 
     if preload:

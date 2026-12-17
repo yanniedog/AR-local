@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -205,6 +206,45 @@ def test_incomplete_wal_does_not_open_immutable_or_create_siblings(tmp_path):
         with server.connect_readonly(path):
             pytest.fail("incomplete database opened")
     assert list(tmp_path.iterdir()) == [wal]
+
+
+def test_preload_survives_incomplete_wal(tmp_path, published):
+    latest = tmp_path / "dashboard-cache" / "latest.json"
+    latest.parent.mkdir()
+    day = json.loads(published)["run_date"]
+    latest.write_text(json.dumps({"run_date": day}), encoding="utf-8")
+    (tmp_path / "local-cdr.sqlite").touch()
+    (tmp_path / "local-cdr.sqlite-wal").touch()
+    resolver = server.ExportResolver(str(tmp_path), tmp_path / "runs")
+    handler = object.__new__(server.make_handler(resolver, tmp_path, True))
+    assert json.loads(handler.route("/api/latest", {})[0])["run_date"] == day
+    assert handler.route("/", {})[0]
+    with pytest.raises(cache.CacheBusy):
+        handler.route("/api/banks/section", {"date": [day], "section": ["Mortgage"]})
+
+
+def test_wal_metadata_churn_does_not_invalidate_committed_content(tmp_path, monkeypatch):
+    db = tmp_path / "local-cdr.sqlite"
+    wal = tmp_path / "local-cdr.sqlite-wal"
+    shm = tmp_path / "local-cdr.sqlite-shm"
+    for path in (db, wal, shm):
+        path.touch()
+    initial = server.database_signature(db)
+    original = Path.stat
+
+    def read_metadata(path, *args, **kwargs):
+        info = original(path, *args, **kwargs)
+        if path not in (wal, shm):
+            return info
+        return SimpleNamespace(
+            st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size, st_mode=info.st_mode,
+            st_mtime_ns=info.st_mtime_ns + int(path == shm), st_ctime_ns=info.st_ctime_ns + 1,
+        )
+
+    monkeypatch.setattr(Path, "stat", read_metadata)
+    assert server.database_signature(db) == initial
+    wal.write_bytes(b"changed")
+    assert server.database_signature(db) != initial
 
 
 def test_overload_is_retryable_and_not_publicly_cached(tmp_path):
