@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from app_payload_contracts import is_date_time
 from cdr_lending_disclosures import is_lending_loading
+from cdr_deposit_bounds import decode_product_detail
 from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION, is_withdrawal_penalty_disclosure
 from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns_for_bank_rate_row
 from cdr_product_facts import clean_fact_rows
@@ -552,7 +553,7 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
     disclosures = disclosures_for_run(run_root, status.get("raw_attempt_journal"))
     for path in sorted(banks_root.rglob("product-detail.json")):
         source = path.read_bytes()
-        rec = inner_record(json.loads(source))
+        rec = inner_record(decode_product_detail(source))
         base = bank_base_row(path, banks_root, rec)
         product = {**base, "details_json": detail_json(rec)}
         from cdr_public_rates_source_capture import pricing_capture_for_path

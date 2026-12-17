@@ -11,7 +11,8 @@
 
   const $ = (id) => document.getElementById(id);
   const { normalizeRows } = window.LocalCdrUtils;
-  const { isProjectionSafeMortgageRate, isProjectionSafeSavingsRate, mortgageLvrEligible } = window.AR.calculatorEligibility;
+  const { isProjectionSafeMortgageRate, isProjectionSafeSavingsRate, mortgageLvrEligible,
+    projectionBalance, withinBalanceRange } = window.AR.calculatorEligibility;
 
   const AUD0 = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
   const AUD2 = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -150,9 +151,14 @@
     };
   }
 
+  function depositAmount(id) {
+    const input = $(id);
+    return input.validity.badInput ? NaN : projectionBalance(input.value);
+  }
+
   function savingsInputs() {
     return {
-      balance: numInput('s-balance', 0),
+      balance: depositAmount('s-balance'),
       ratePct: numInput('s-rate', 0),
       monthlyDeposit: numInput('s-deposit', 0),
       monthlyFee: numInput('s-fee', 0),
@@ -162,7 +168,7 @@
 
   function tdInputs() {
     return {
-      principal: numInput('t-principal', 0),
+      principal: depositAmount('t-principal'),
       ratePct: numInput('t-rate', 0),
       months: Number($('t-term').value) || 12,
     };
@@ -174,15 +180,6 @@
 
   function plausibleRatePct(ratePct) {
     return Number.isFinite(ratePct) && ratePct > 0.01 && ratePct < 20;
-  }
-
-  /** balance_min/balance_max are numeric strings or '' (no bound). */
-  function withinBalanceRange(row, amount) {
-    const rawMin = String(row.balance_min == null ? '' : row.balance_min);
-    const rawMax = String(row.balance_max == null ? '' : row.balance_max);
-    if (rawMin !== '' && Number.isFinite(Number(rawMin)) && amount < Number(rawMin)) return false;
-    if (rawMax !== '' && Number.isFinite(Number(rawMax)) && amount > Number(rawMax)) return false;
-    return true;
   }
 
   /** Fixed-rate period in months (ribbon_fixed_term is whole years), 0 if variable/unknown. */
@@ -376,6 +373,12 @@
     return m % 12 === 0 ? (m / 12) + 'y' : '';
   }
 
+  function clearProjection() {
+    state.candidatesCache = [];
+    Object.values(state.charts).forEach((chart) => { if (chart) chart.clear(); });
+    renderTable([], []);
+  }
+
   function renderTable(columns, rows) {
     const table = $('calc-table');
     clear(table);
@@ -425,7 +428,7 @@
     clear(summary);
     if (!(f.principal > 0) || !(f.ratePct > 0) || !(f.termYears > 0)) {
       card(summary, 'Enter your loan', 'Balance, rate and term are required', '');
-      renderTable([], []);
+      clearProjection();
       return;
     }
 
@@ -502,9 +505,14 @@
     const f = savingsInputs();
     const summary = $('calc-summary');
     clear(summary);
+    if (!Number.isFinite(f.balance)) {
+      card(summary, 'Check your balance', 'Enter a non-negative amount in dollars and cents', '');
+      clearProjection();
+      return;
+    }
     if (!(f.balance > 0) && !(f.monthlyDeposit > 0)) {
       card(summary, 'Enter your savings', 'Balance or monthly deposit required', '');
-      renderTable([], []);
+      clearProjection();
       return;
     }
 
@@ -568,8 +576,8 @@
     const summary = $('calc-summary');
     clear(summary);
     if (!(f.principal > 0)) {
-      card(summary, 'Enter your term deposit', 'Principal is required', '');
-      renderTable([], []);
+      card(summary, 'Enter your term deposit', 'Enter a positive principal in dollars and cents', '');
+      clearProjection();
       return;
     }
 
