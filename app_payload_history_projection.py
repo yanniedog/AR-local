@@ -11,9 +11,9 @@ import hashlib
 import json
 import re
 
-from app_payload_retained_term import legacy_months_match, payment_change, penalty_source
 from cdr_clean_export import append_bank_details, bank_product_key, clean_value, text
 from cdr_taxonomy import classify_bank_rate_row
+from app_payload_retained_term import legacy_months_match, payment_change, penalty_source
 from cdr_savings_conditions import winner_rate_evidence
 from cdr_lending_disclosures import is_lending_loading
 
