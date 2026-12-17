@@ -425,3 +425,129 @@ test('capability retains encrypted, redirect, rate, size and secret boundaries',
   assert.equal(denied, 0);
   assert.equal((await handleRequest(request(observedManifest), { ...env, RELEASE_KEYS: '{}' }, context, fetcher, null)).status, 502);
 });
+
+// Simulate transport errors only. The payload is the retained history receipt.
+async function aliasSource({ family = 'core', status = 404, mutate = () => {}, changeHead = false,
+  badDigest = false, badWire = false } = {}) {
+  const date = '2026-09-19', tag = 'app-payload-' + date + '-r000003';
+  const prefix = 'https://github.com/yanniedog/AR-local/releases/download/';
+  const base = prefix + tag + '/';
+  const sha = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
+  const raw = gzipSync(readFileSync(new URL('../../tests/fixtures/history-ready-real.json', import.meta.url)));
+  const digest = await sha(raw);
+  const name = family + '-' + date + '-' + digest.slice(0, 12) + '.json.gz';
+  const descriptor = { sha256: digest, bytes: raw.length, name, url: base + name };
+  const bundle = await sha(content);
+  const revision = { revision: 3, bundle_sha256: bundle, generation_id: 'sha256-' + bundle };
+  const manifest = { schema_version: 1, repo: 'yanniedog/AR-local', tag, run_date: date,
+    payload_revision: { ...revision, schema_version: 1 }, files: {} };
+  if (family.startsWith('bank-rate-history-')) {
+    if (family === 'bank-rate-history-ready') delete descriptor.url;
+    manifest[family.replaceAll('-', '_')] = { schema_version: 1, file: descriptor };
+  } else manifest.files[family.replaceAll('-', '_')] = descriptor;
+  const head = { ...revision, manifest_url: base + 'manifest.json' };
+  const index = { schema_version: 1, revision_protocol: 1, dates: [date], latest_date: date,
+    count: 1, revision_heads: { [date]: head } };
+  mutate({ index, head, manifest, descriptor });
+  const encoded = Buffer.from(JSON.stringify(manifest));
+  head.manifest_sha256 = badDigest ? bundle : await sha(encoded);
+  const data = await envelope(raw);
+  if (badWire) data[data.length - 1] ^= 1;
+  const seen = [];
+  let reads = 0;
+  const origin = async (target, options) => {
+    assert.equal(options.redirect, 'manual');
+    seen.push(target);
+    if (seen.length === 1) return new Response(null, { status });
+    if (target.startsWith(prefix + 'app-payload-latest/dates-index.json?_=')) {
+      if (++reads === 2 && changeHead) head.manifest_sha256 = bundle;
+      return new Response(await envelope(Buffer.from(JSON.stringify(index))));
+    }
+    if (target === base + 'manifest.json') return new Response(await envelope(encoded));
+    if (target === base + name) return new Response(data);
+    throw new Error('unexpected target');
+  };
+  const path = 'https://service.example/v1/release/app-payload-latest/' + name;
+  return { path, raw, origin, seen, digest, prefix };
+}
+
+test('missing compatibility files resolve through the selected edition only, without alias cache writes', async () => {
+  for (const family of ['core', 'details', 'search-index', 'history-banks', 'bank-history', 'bank-spread-history',
+    'rba-calendar', 'bank-rate-history-catalogue', 'bank-rate-history-ready']) {
+    for (const status of [404, 410]) {
+      const f = await aliasSource({ family, status });
+      const target = status === 404 ? f.path : f.path.replace('latest', '2026-09-19');
+      let writes = 0;
+      const result = await handleRequest(request(target), env, context, f.origin, {
+        match: async () => undefined, put: async () => { writes++; },
+      });
+      assert.equal(result.status, 200, family);
+      assert.equal(result.headers.get('ETag'), '"' + f.digest + '"');
+      assert.equal(result.headers.get('Cache-Control'), 'no-store');
+      assert.deepEqual(Buffer.from(await result.arrayBuffer()), f.raw);
+      assert.equal(writes, 0);
+      assert.equal(f.seen.length, 5);
+      assert.ok(f.seen.every(u => u.startsWith(f.prefix)));
+    }
+  }
+});
+
+test('index recheck bypasses a cached selection even in the same millisecond', async t => {
+  t.mock.method(Date, 'now', () => 1797400000000);
+  const f = await aliasSource({ changeHead: true });
+  const cached = new Map();
+  const origin = async (target, options) => {
+    if (!cached.has(target)) cached.set(target, await f.origin(target, options));
+    return cached.get(target).clone();
+  };
+  assert.equal((await handleRequest(request(f.path), env, context, origin, null)).status, 502);
+  const checks = f.seen.filter(u => u.includes('/dates-index.json?'));
+  assert.equal(checks.length, 2);
+  assert.notEqual(checks[0], checks[1]);
+});
+
+test('alias resolution rejects unbound, switched, ambiguous and malformed evidence', async () => {
+  for (const options of [
+    { badDigest: true }, { badWire: true }, { changeHead: true },
+    { mutate: ({ head }) => { head.manifest_url = 'https://example.org/manifest.json'; } },
+    { mutate: ({ head }) => { head.revision = 0; } },
+    { mutate: ({ index }) => { index.dates.push(index.latest_date); index.count++; } },
+    { mutate: ({ manifest }) => { manifest.payload_revision.revision++; } },
+    { mutate: ({ manifest }) => { manifest.payload_revision.generation_id += '0'; } },
+    { mutate: ({ manifest }) => { manifest.run_date = '2026-09-18'; } },
+    { mutate: ({ manifest, descriptor }) => { manifest.files.details = descriptor; } },
+    { mutate: ({ descriptor }) => { descriptor.url = 'https://example.org/asset'; } },
+    { mutate: ({ descriptor }) => { descriptor.sha256 = descriptor.sha256.slice(0, 12) + '0'.repeat(52); } },
+    { mutate: ({ descriptor }) => { descriptor.bytes++; } },
+    { mutate: ({ descriptor }) => { descriptor.bytes--; } },
+    { mutate: ({ descriptor }) => { descriptor.bytes = MAX_BYTES + 1; } },
+  ]) {
+    const f = await aliasSource(options);
+    assert.equal((await handleRequest(request(f.path), env, context, f.origin, null)).status, 502);
+    assert.ok(f.seen.every(u => u.startsWith(f.prefix)));
+  }
+});
+
+test('no alternate lookup for other routes, redirected misses, errors or failed authentication', async () => {
+  const { path } = await aliasSource();
+  for (const target of [path.replace('latest', '2026-09-19-r000003'), path.replace('latest', '2026-09-18'),
+    path.replace('core-', 'v2-product-history-'), path.replace('core-', 'terms-index-'),
+    path + '.enc', path + '?legacy_sha256=' + 'a'.repeat(64), path.replace(/core-.+$/, 'manifest.json'),
+    path.replace('2026-09-19', '2026-02-30')]) {
+    let calls = 0;
+    const origin = async () => { calls++; return new Response(null, { status: 404 }); };
+    assert.equal((await handleRequest(request(target), env, context, origin, null)).status, 502);
+    assert.equal(calls, 1);
+  }
+  for (const status of [200, 302, 401, 403, 429, 503]) {
+    let calls = 0;
+    const origin = async () => {
+      calls++;
+      return new Response(content, { status: calls > 1 ? 404 : status, headers: {
+        Location: 'https://release-assets.githubusercontent.com/asset',
+      } });
+    };
+    assert.equal((await handleRequest(request(path), env, context, origin, null)).status, 502);
+    assert.equal(calls, status === 302 ? 2 : 1);
+  }
+});

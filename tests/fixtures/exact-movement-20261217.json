@@ -1,0 +1,101 @@
+{
+  "section": "TD",
+  "observations": [
+    {
+      "day": "2026-12-15",
+      "manifest_sha256": "47c75139680ec064402014fce4a9daa40f7090aa8d662976473e3c08a78859e1",
+      "core_sha256": "865a34c009886710bd9487f1eac422852944b6fa2fa04e3a52375fe32580c585",
+      "row": {
+        "provider": "Maitland Mutual Limited",
+        "product_id": "Term_Deposit",
+        "product_key": "Maitland Mutual Limited|Term_Deposit|TERM_DEPOSITS|Term Deposit",
+        "product_name": "Term Deposit",
+        "category": "TERM_DEPOSITS",
+        "rate": "0.051",
+        "rate_type": "FIXED",
+        "term": "P24M",
+        "term_months": "24",
+        "ribbon_normalized": true,
+        "ribbon_rate_structure": "base",
+        "ribbon_deposit_kind": "base",
+        "balance_min": "1000",
+        "balance_max": "499999",
+        "interest_payment": "monthly",
+        "feature_set": "basic",
+        "account_class": "standard",
+        "rate_index": 61,
+        "last_updated": "2026-12-07T21:08:27.000+11:00",
+        "taxonomy_path": "TERM_DEPOSIT.24M.MONTHLY.TIERED",
+        "broadly_available": true,
+        "has_lender_website": true,
+        "rate_structure": "base"
+      }
+    },
+    {
+      "day": "2026-12-16",
+      "manifest_sha256": "961e6c7992368a65bdfbabee29560f0a0f6ba24ec74fe671fa9bac0f19068010",
+      "core_sha256": "d1dc12611c2b12c43d14421c777d1ff657d9473875825c24affe527e79c046e2",
+      "row": {
+        "provider": "Maitland Mutual Limited",
+        "product_id": "Term_Deposit",
+        "product_key": "Maitland Mutual Limited|Term_Deposit|TERM_DEPOSITS|Term Deposit",
+        "product_name": "Term Deposit",
+        "category": "TERM_DEPOSITS",
+        "rate": "0.044",
+        "rate_type": "FIXED",
+        "term": "P24M",
+        "term_months": "24",
+        "ribbon_normalized": true,
+        "ribbon_rate_structure": "base",
+        "ribbon_deposit_kind": "base",
+        "balance_min": "1000",
+        "balance_max": "499999",
+        "interest_payment": "monthly",
+        "feature_set": "basic",
+        "account_class": "standard",
+        "rate_index": 61,
+        "last_updated": "2026-12-15T21:36:20.000+11:00",
+        "taxonomy_path": "TERM_DEPOSIT.24M.MONTHLY.TIERED",
+        "broadly_available": true,
+        "has_lender_website": true,
+        "rate_structure": "base"
+      }
+    },
+    {
+      "day": "2026-12-17",
+      "manifest_sha256": "b9f45ac3ad8bfd6fb7bb107f817511853c708d9b13f4a317861e9d88f68571a1",
+      "core_sha256": "b2cf08a2cb7f0b36753616ad503468e977692c46a77c18d64751e8f2d01c9500",
+      "row": {
+        "provider": "Maitland Mutual Limited",
+        "product_id": "Term_Deposit",
+        "product_key": "Maitland Mutual Limited|Term_Deposit|TERM_DEPOSITS|Term Deposit",
+        "product_name": "Term Deposit",
+        "category": "TERM_DEPOSITS",
+        "rate": "0.044",
+        "rate_type": "FIXED",
+        "term": "P24M",
+        "term_months": "24",
+        "ribbon_normalized": true,
+        "ribbon_rate_structure": "base",
+        "ribbon_deposit_kind": "base",
+        "balance_min": "1000",
+        "balance_max": "499999",
+        "interest_payment": "monthly",
+        "feature_set": "basic",
+        "account_class": "standard",
+        "rate_index": 61,
+        "last_updated": "2026-12-15T21:36:20.000+11:00",
+        "taxonomy_path": "TERM_DEPOSIT.24M.MONTHLY.TIERED",
+        "broadly_available": true,
+        "has_lender_website": true,
+        "rate_structure": "base"
+      }
+    }
+  ],
+  "move": [
+    "2026-12-15",
+    0.051,
+    "2026-12-16",
+    0.044000000000000004
+  ]
+}

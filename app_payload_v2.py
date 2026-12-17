@@ -212,7 +212,7 @@ def build_product_history(exports_dir: Path, *, run_date: str) -> Dict[str, Any]
         for identity, value in best.items():
             identities[identity][index] = value
 
-    # If a product has an evidenced winner tier, a different day's missing or
+    # For a winner tier or lending loading, another day's missing or
     # ambiguous source cannot prove its ordinary best rate. Leave a gap rather
     # than invent a zero, carry today's tier backwards, or emit a false move.
     for identity in restricted_products:
@@ -254,6 +254,8 @@ def build_product_history(exports_dir: Path, *, run_date: str) -> Dict[str, Any]
         },
         "classification_projection": {"schema_version": 1, "policy": HISTORY_PROJECTION_POLICY,
                                       "reclassified_rate_rows": sum(row["action"] == "exclude_winner_rate" for row in projection_changes),
+                                      "excluded_lending_loadings": sum(row["action"] == "exclude_lending_loading"
+                                                                       for row in projection_changes),
                                       "held_product_days": sum(row["action"] == "hold_unresolved_product_day" for row in projection_changes),
                                       "records": sorted(projection_changes, key=lambda row: (row["date"], row["product_key"], row["action"]))},
         "coverage": {

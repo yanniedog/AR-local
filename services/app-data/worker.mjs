@@ -1,4 +1,9 @@
 // Public app data, private release keys. Never serve a key or accept an arbitrary URL.
+import { selectedAsset } from './revision-alias.mjs';
+
+class MissingReleaseFile extends Error {}
+const sha256 = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
+
 // Align with DETAILS_MAX_BYTES (12 MiB) so dual-schema details (~9.5 MiB) fit.
 export const MAX_BYTES = 12 * 1024 * 1024;
 // Parallel cold-start (manifest + core + dates + details) needs headroom past 2.
@@ -60,9 +65,9 @@ export function releaseRoute(request) {
   return { tag: match[1], asset: match[2], legacySha, canonical: canonical.toString(),
     upstream: `https://github.com/yanniedog/AR-local/releases/download/${match[1]}/${match[2]}` };
 }
-async function readBounded(response) {
+async function readBounded(response, limit) {
   const size = Number(response.headers.get('content-length'));
-  if (size > MAX_BYTES + 72 || !response.body) {
+  if (size > limit + 72 || !response.body) {
     await response.body?.cancel();
     throw new Error('Invalid upstream size');
   }
@@ -74,7 +79,7 @@ async function readBounded(response) {
       const { value, done } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_BYTES + 72) throw new Error('Upstream too large');
+      if (total > limit + 72) throw new Error('Upstream too large');
       chunks.push(value);
     }
   } catch (error) { await reader.cancel().catch(() => {}); throw error; }
@@ -83,7 +88,8 @@ async function readBounded(response) {
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
   return bytes;
 }
-async function fetchSource(url, fetcher, signal) {
+async function fetchSource(url, fetcher, signal, limit = MAX_BYTES) {
+  if (limit > MAX_BYTES) throw new Error('Invalid limit');
   for (let hop = 0; hop < 3; hop++) {
     const response = await fetcher(url, { redirect: 'manual', signal });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -98,8 +104,12 @@ async function fetchSource(url, fetcher, signal) {
       url = next.toString();
       continue;
     }
-    if (!response.ok) { await response.body?.cancel(); throw new Error('Upstream failed'); }
-    return readBounded(response);
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (hop === 0 && [404, 410].includes(response.status)) throw new MissingReleaseFile();
+      throw new Error('Upstream failed');
+    }
+    return readBounded(response, limit);
   }
   throw new Error('Redirect limit');
 }
@@ -169,15 +179,26 @@ export async function handleRequest(request, env, ctx, fetcher = fetch, cache = 
     try {
       const immutable = /-r\d{6}$/.test(route.tag);
       const upstream = immutable ? route.upstream : `${route.upstream}?_=${Date.now()}`;
-      const bytes = await fetchSource(upstream, fetcher, controller.signal);
-      const plain = await decodeRelease(bytes, env.RELEASE_KEYS, route.legacySha);
-      const digest = hex(await crypto.subtle.digest('SHA-256', plain));
+      let plain, digest, recovered = false;
+      try {
+        const bytes = await fetchSource(upstream, fetcher, controller.signal);
+        plain = await decodeRelease(bytes, env.RELEASE_KEYS, route.legacySha);
+        digest = await sha256(plain);
+      } catch (error) {
+        if (!(error instanceof MissingReleaseFile)) throw error;
+        const read = async (target, limit) => {
+          const bytes = await fetchSource(target, fetcher, controller.signal, limit);
+          return decodeRelease(bytes, env.RELEASE_KEYS, null);
+        };
+        ({ plain, digest } = await selectedAsset(route, read, sha256));
+        recovered = true;
+      }
       const response = new Response(plain, { headers: { ...headers(),
         'Content-Type': 'application/octet-stream', 'Content-Length': String(plain.length),
         'Vary': 'X-AR-Legacy-SHA256',
-        'ETag': `"${digest}"`, 'Cache-Control': route.uncached ? 'no-store' : immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=30',
+        'ETag': `"${digest}"`, 'Cache-Control': route.uncached || recovered ? 'no-store' : immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=30',
         ...(route.legacySha ? { 'X-AR-Source-SHA256': route.legacySha } : {}) } });
-      if (edge) ctx.waitUntil(edge.put(cacheKey.toString(), response.clone()).catch(() => {}));
+      if (edge && !recovered) ctx.waitUntil(edge.put(cacheKey.toString(), response.clone()).catch(() => {}));
       return response;
     } finally { clearTimeout(timeout); active--; }
   } catch { return failure(502); }
