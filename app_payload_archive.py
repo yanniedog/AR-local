@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from app_payload_bank_history_asset import retag_namespace
-from app_payload_build import _compute_payload, _package_payload
+from app_payload_browse import MAX_DETAILS_DECODED
+from app_payload_build import _EncodedDetails, _compute_payload, _package_payload
+from app_payload_core_budget import gzip_core
 from app_payload_common import DEFAULT_REPO
 from app_payload_publication_assets import complete_assets, has_evidence, checked_asset_bytes
 from app_payload_revisions_github import GitHubRevisionStore, write_once
@@ -128,6 +130,12 @@ def build_and_archive_payload(
         output = Path(temporary)
         data = _compute_payload(exports_dir, contract_coverage=contract_coverage,
                                 archive_snapshot=True, include_history=False)
+        # Snapshots return before the rolling builder encodes its details.
+        # Release this single-use graph before core fitting and browse compilation.
+        data["details"] = _EncodedDetails(
+            gzip_core(data["details"], max_decoded=MAX_DETAILS_DECODED),
+            data["details"].get("detail_schema_version") == 2,
+        )
         data["source_observation"] = dict(source_observation)
         _package_payload(data, output, repo=repo, tag="archive-staging")
         return archive_payload_bundle(output, state_dir=state_dir,

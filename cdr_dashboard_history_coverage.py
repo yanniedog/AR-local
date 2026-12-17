@@ -19,15 +19,24 @@ class HistoryInventory:
     metadata: dict
 
 
-def _stamp(path: Path) -> tuple:
+def _stamp(path: Path, suffix: str) -> tuple:
     try:
-        info = path.stat()
+        info = path.lstat() if suffix else path.stat()
     except FileNotFoundError:
         return (str(path), "missing")
     except OSError as error:
         return (str(path), "unreadable", type(error).__name__)
+    # SQLite may chmod an existing WAL and touch shared reader slots even
+    # during a read-only request on Linux. Neither event is a data commit.
+    mtime = None if suffix == "-shm" else info.st_mtime_ns
+    ctime = None if suffix else info.st_ctime_ns
     return (str(path), "file" if stat.S_ISREG(info.st_mode) else "not_file",
-            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode)
+            info.st_dev, info.st_ino, info.st_size, mtime, ctime, info.st_mode)
+
+
+def database_signature(path: Path) -> tuple:
+    """Capture all files participating in a SQLite snapshot, including pending WAL commits."""
+    return tuple(_stamp(Path(str(path) + suffix), suffix) for suffix in ("", "-wal", "-shm", "-journal"))
 
 
 def history_inventory(runs_root: Path, fixed_root: Path | None, max_run_date: str,
@@ -62,7 +71,7 @@ def history_inventory(runs_root: Path, fixed_root: Path | None, max_run_date: st
             candidates.append((exports / "local-cdr.sqlite", child.name))
     available, missing = [], []
     for path, day in candidates:
-        stamps = tuple(_stamp(Path(str(path) + suffix)) for suffix in ("", "-wal", "-shm"))
+        stamps = database_signature(path)
         signature.append((day, stamps))
         if stamps[0][1] == "file":
             available.append((path.resolve(), day))

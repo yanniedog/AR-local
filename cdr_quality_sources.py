@@ -23,7 +23,9 @@ from pi_cdr_quality_read_io import dropbehind_required
 # v3 accepts valid negative RateString values; v4 accounts for evidenced TD reclassification.
 # v5 binds source routing fields before deriving export/public coverage.
 # v7 binds raw CDR captures and the references used by previous-day attribution.
-AUDIT_VERSION = 7
+# v8 excludes evidenced interest-only loadings from historical published prices.
+# v9 binds the reviewed TD cadence in the projected taxonomy.
+AUDIT_VERSION = 9
 
 
 def hash_file(path: Path, *, budget=None) -> str:
