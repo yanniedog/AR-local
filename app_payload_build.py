@@ -402,7 +402,7 @@ def _compute_payload(
             "ribbon": aggregate_ribbon(section_rows, section),
         }
 
-    details_products = build_details(products)
+    details_products = build_details(products, exports=exports_dir)
     apply_detail_standardization(products, details_products, sections)
     attach_decision_facts(details_products, sections, run_date)
     if not archive_snapshot:
