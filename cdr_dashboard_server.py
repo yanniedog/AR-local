@@ -15,7 +15,6 @@ import sqlite3
 import threading
 import time
 from http import HTTPStatus
-from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ContextManager, Dict, Tuple
@@ -27,6 +26,7 @@ from cdr_dashboard_cache import (
     FILE_BYTES, HISTORY_BYTES, SECTION_BYTES, Body, CacheBusy, CachedFiles, CompressedBody, Entry,
     ResponseCache, materialize, maybe_gzip,
 )
+from cdr_dashboard_sqlite import PendingExportJournal, export_reader
 from cdr_dashboard_bank_sql import (
     bank_rate_columns,
     bank_rate_select_list,
@@ -154,19 +154,9 @@ VALID_BANK_SECTIONS = frozenset(("Mortgage", "Savings", "TD"))
 
 
 def connect_readonly(path: Path) -> ContextManager[sqlite3.Connection]:
-    # The immutable export reader ignores uncheckpointed WAL commits. Use
-    # SQLite's read-only WAL protocol only with both existing sidecars.
-    wal, shm = (Path(str(path) + suffix) for suffix in ("-wal", "-shm"))
-    connector = _connect_readonly
-    if wal.exists() or wal.is_symlink():
-        if any(p.is_symlink() or not p.is_file() for p in (wal, shm)):
-            raise CacheBusy
-        connector = _wal_reader
+    connector = export_reader(path, _connect_readonly)
     return _connect_bank_readonly(path, connector=connector, register=register_bank_category_filter)
 
-
-def _wal_reader(path: Path) -> ContextManager[sqlite3.Connection]:
-    return closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True))
 
 # Banking dashboard SPA entry URLs (client app.js sectionToPath / sectionFromPathname).
 # Must serve dashboard/index.html â€” not site_root/savings/ (a directory â†’ 404).
@@ -936,7 +926,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                     body.write_to(self.wfile)
                 else:
                     self.wfile.write(body)
-            except CacheBusy:
+            except (CacheBusy, PendingExportJournal):
                 self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Retry-After", "5")

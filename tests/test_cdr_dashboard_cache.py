@@ -198,11 +198,50 @@ def test_atomic_replacement_during_open_retries_with_fresh_version(tmp_path, pub
     assert responses.retained_bytes == 60
 
 
+def test_private_journal_copy_has_a_hard_size_bound_and_checks_readback(tmp_path, monkeypatch):
+    import cdr_quality_sqlite as views
+
+    path = tmp_path / "source.sqlite"
+    path.write_bytes(b"test size limit")
+    root = tmp_path / "private"
+    root.mkdir()
+    with pytest.raises(ValueError, match="exceeds input limit"):
+        with views.database_view(path, scratch_root=root, max_input_bytes=1):
+            pytest.fail("accepted oversized snapshot")
+    assert not list(root.iterdir())
+    original = views.copy_stream
+
+    def corrupt(stream, identity, target):
+        digest = original(stream, identity, target)
+        target.write_bytes(b"modified private copy")
+        return digest
+
+    monkeypatch.setattr(views, "copy_stream", corrupt)
+    with pytest.raises(ValueError, match="private copy digest"):
+        with views.database_view(path, scratch_root=root, max_input_bytes=path.stat().st_size):
+            pytest.fail("accepted changed copy")
+    assert not list(root.iterdir())
+    assert path.read_bytes() == b"test size limit"
+
+
+def test_scratch_pressure_does_not_start_copy_or_hold_slot(tmp_path, monkeypatch):
+    import cdr_dashboard_sqlite as reader
+
+    source = tmp_path / "test.sqlite"
+    source.touch()
+    monkeypatch.setattr(reader.shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+    with pytest.raises(cache.CacheBusy):
+        with reader._private_view(source):
+            pytest.fail("unexpected view")
+    assert reader._SNAPSHOT.acquire(blocking=False)
+    reader._SNAPSHOT.release()
+
+
 def test_incomplete_wal_does_not_open_immutable_or_create_siblings(tmp_path):
     path = tmp_path / "rates.sqlite"
     wal = tmp_path / "rates.sqlite-wal"
     wal.touch()
-    with pytest.raises(cache.CacheBusy):
+    with pytest.raises(server.PendingExportJournal):
         with server.connect_readonly(path):
             pytest.fail("incomplete database opened")
     assert list(tmp_path.iterdir()) == [wal]
@@ -219,7 +258,7 @@ def test_preload_survives_incomplete_wal(tmp_path, published):
     handler = object.__new__(server.make_handler(resolver, tmp_path, True))
     assert json.loads(handler.route("/api/latest", {})[0])["run_date"] == day
     assert handler.route("/", {})[0]
-    with pytest.raises(cache.CacheBusy):
+    with pytest.raises(server.PendingExportJournal):
         handler.route("/api/banks/section", {"date": [day], "section": ["Mortgage"]})
 
 
@@ -247,7 +286,8 @@ def test_wal_metadata_churn_does_not_invalidate_committed_content(tmp_path, monk
     assert server.database_signature(db) != initial
 
 
-def test_overload_is_retryable_and_not_publicly_cached(tmp_path):
+@pytest.mark.parametrize("error", [cache.CacheBusy, server.PendingExportJournal])
+def test_overload_is_retryable_and_not_publicly_cached(tmp_path, error):
     resolver = server.ExportResolver(str(tmp_path), tmp_path / "runs")
     handler = object.__new__(server.make_handler(resolver, tmp_path, False))
     handler.path = "/api/latest"
@@ -257,7 +297,7 @@ def test_overload_is_retryable_and_not_publicly_cached(tmp_path):
     handler.end_headers = lambda: None
 
     def busy(*_):
-        raise cache.CacheBusy
+        raise error
 
     handler._route = busy
     handler.do_GET()

@@ -21,7 +21,7 @@ class HistoryInventory:
 
 def _stamp(path: Path, suffix: str) -> tuple:
     try:
-        info = path.stat()
+        info = path.lstat() if suffix else path.stat()
     except FileNotFoundError:
         return (str(path), "missing")
     except OSError as error:
@@ -36,7 +36,7 @@ def _stamp(path: Path, suffix: str) -> tuple:
 
 def database_signature(path: Path) -> tuple:
     """Capture all files participating in a SQLite snapshot, including pending WAL commits."""
-    return tuple(_stamp(Path(str(path) + suffix), suffix) for suffix in ("", "-wal", "-shm"))
+    return tuple(_stamp(Path(str(path) + suffix), suffix) for suffix in ("", "-wal", "-shm", "-journal"))
 
 
 def history_inventory(runs_root: Path, fixed_root: Path | None, max_run_date: str,

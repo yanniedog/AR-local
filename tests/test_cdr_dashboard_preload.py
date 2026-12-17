@@ -4,6 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 import cdr_dashboard_server as server
 
 
@@ -29,6 +31,13 @@ def test_preload_defers_history_until_requested_and_keeps_its_real_rows(tmp_path
             db.execute('INSERT INTO bank_rates VALUES (?,?,?,?,?,?,?,?,?)',
                        (day, section, row['product_key'], row['provider'], row['product_id'], row['product_name'],
                         row['rate'], 'lending' if section == 'Mortgage' else 'deposit', row.get('rate_type')))
+    assert db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+    sidecars = [Path(str(db_path) + suffix) for suffix in ("-wal", "-shm")]
+
+    def signatures():
+        return [(p.stat().st_mtime_ns, p.stat().st_ctime_ns, p.read_bytes()) for p in sidecars]
+
+    initial = signatures()
     expected = server.read_bank_history_db(db_path, day, 'Mortgage')
     assert len(expected) == 1
     original = server.read_bank_history_db
@@ -52,12 +61,31 @@ def test_preload_defers_history_until_requested_and_keeps_its_real_rows(tmp_path
     assert handler.route('/api/banks/history/section', query)[0] == body
     assert len(reads) == 1, 'requested history remains cached'
 
+    assert signatures() == initial
+
     # A committed change can be visible before the main DB file changes.
     before = db_path.stat()
     with db:
         db.execute("DELETE FROM bank_rates WHERE dataset = 'Mortgage'")
     assert before.st_size == db_path.stat().st_size
     assert before.st_mtime_ns == db_path.stat().st_mtime_ns
+    uncheckpointed = signatures()
+    with server.connect_readonly(db_path) as view:
+        assert view.execute("PRAGMA query_only").fetchone()[0] == 1
+        private = Path(view.execute("PRAGMA database_list").fetchone()[2])
+        assert private != db_path
+        with pytest.raises(sqlite3.OperationalError):
+            view.execute("DELETE FROM bank_rates")
+    assert not private.exists()
+    assert json.loads(handler.route('/api/banks/section', query)[0])['rates'] == []
+    partial = json.loads(handler.route('/api/banks/history/section', query)[0])
+    assert partial['rates'] == []
+    assert partial['history_coverage']['unreadable_selected_run_files'] == []
+    assert partial['history_coverage']['successful_selected_run_file_count'] == 1
+    assert signatures() == uncheckpointed
+    # The original writer checkpoints its own data. The handler may now
+    # serve the committed result without restarting or rewriting any file.
+    assert db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
     for path in ('/api/banks/section', '/api/banks/history/section'):
         assert json.loads(handler.route(path, query)[0])['rates'] == []
     db.close()
