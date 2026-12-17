@@ -1,7 +1,7 @@
 from copy import deepcopy
 import json
 from app_payload_bank_rates import embed_bank_rate_history
-from app_payload_bank_rates import attach_history, rate_percent
+from app_payload_bank_rates import attach_history, latest_tier_move, movement_fraction, rate_percent
 
 
 def row(rate, **extra):
@@ -23,6 +23,17 @@ def test_exact_tiers_rle_zero_missing_dates_and_duplicates():
     assert current['bank_rate_history']['row_tiers']['Mortgage'] == [0, 0]
     assert all('bank_rate_tier' not in r for r in current['sections']['Mortgage']['rates'])
     assert current['bank_rate_history']['sections']['Mortgage'] == [[[0, 2, [0.0, 2.0]], [3, 1, [6.0, 7.0]]]]
+
+
+def test_decimal_move_endpoints_preserve_suncorp_maturity_prices():
+    # Suncorp Bank's 24-month term deposit, 17 and 18 December 2026.
+    dates = ['2026-12-17', '2026-12-18']
+    spans = [[0, 1, [5.5]], [1, 1, [5.2]]]
+    assert latest_tier_move(dates, spans, 5.2) == [dates[0], 0.055, dates[1], 0.052]
+    assert movement_fraction(5.2) != 5.2 / 100
+    assert movement_fraction(0.0) == 0
+    assert movement_fraction(0.45) == 0.0045
+    assert movement_fraction(6.890000000000001) == 0.06890000000000001
 
 
 def test_history_percentage_scales_source_decimals_without_rounding_rates():

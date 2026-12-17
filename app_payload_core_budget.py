@@ -231,7 +231,8 @@ def fit_core_to_budget(
                 "refuse publish (externalize logos or raise CORE_MAX_BYTES)"
             )
         # Diagnostic / explicit opt-out only — caller must surface core_budget.
-        working = {key: value for key, value in working.items() if key != "exact_rate_moves"}
+        working = {key: value for key, value in working.items()
+                   if key not in ("exact_rate_moves", "exact_rate_move_encoding")}
         wire = gzip_core(working, max_decoded=max_decoded)
         omitted = True
         print(

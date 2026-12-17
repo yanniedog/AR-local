@@ -53,6 +53,18 @@ def _decimal_percent(text):
 _common_percent = lru_cache(maxsize=4096)(_decimal_percent)
 
 
+MOVE_ENCODING = "decimal-fraction-v1"
+
+
+@lru_cache(maxsize=4096)
+def movement_fraction(percent):
+    """Invert the decimal scale used for spans before converting to a JSON number."""
+    # Dividing a binary 5.2 by 100 yields 0.052000000000000005. Shift the
+    # exponent instead, preserving the source precision without a digit cap.
+    sign, digits, exponent = Decimal(str(percent)).as_tuple()
+    return float(Decimal((sign, digits, exponent - 2)))
+
+
 def latest_tier_move(dates, spans, current, last_invalid=-1):
     """Only consecutive unambiguous observations ending at the current rate."""
     previous = change = None
@@ -70,7 +82,7 @@ def latest_tier_move(dates, spans, current, last_invalid=-1):
             continue
         rate = values[0]
         if previous is not None and not math.isclose(previous, rate, abs_tol=1e-10):
-            change = [dates[start - 1], previous / 100, dates[start], rate / 100]
+            change = [dates[start - 1], movement_fraction(previous), dates[start], movement_fraction(rate)]
         previous = rate
     if end == len(dates) and previous is not None and current is not None and math.isclose(previous, current, abs_tol=1e-10):
         return change
@@ -151,6 +163,7 @@ class _History:
             moves[section] = {key: {idx: move for idx, move in entries.items() if move}
                               for key, entries in by_product.items() if any(entries.values())}
         self.core["exact_rate_moves"] = moves
+        self.core["exact_rate_move_encoding"] = MOVE_ENCODING
         if unavailable:
             self.core["bank_rate_history"]["unavailable_dates"] = unavailable
 

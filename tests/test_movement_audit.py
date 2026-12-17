@@ -58,6 +58,37 @@ def _check(tmp_path, history, editions=((LATEST, 1),)):
     return audit.audit(root, editions, index_sha256=pin, repo=REPO)
 
 
+def test_same_observation_supports_legacy_and_decimal_editions(tmp_path, history):
+    # In the retained Maitland edition the final price was serialized as
+    # 4.4 / 100. The claim on the next day can use decimal scaling instead.
+    from app_payload_bank_rates import attach_history
+
+    latest = history[LATEST]
+    second = history[SECOND]
+    previous = _claim(history).copy()
+    assert previous[3] == 4.4 / 100 != 0.044
+    product = _rows(history, SECOND)[0]["product_key"]
+    second["exact_rate_moves"]["TD"] = {product: {"61": previous}}
+    days = [FIRST, SECOND, LATEST]
+    attach_history(latest, [(day, {"TD": _rows(history, day)}) for day in days], days)
+    assert latest["exact_rate_move_encoding"] == "decimal-fraction-v1"
+    assert latest["exact_rate_moves"]["TD"][product][61] == [FIRST, 0.051, SECOND, 0.044]
+    result = _check(tmp_path, history, [(SECOND, 1), (LATEST, 1)])
+    assert result["status"] == "matched" and not result["findings"]
+
+
+def test_decimal_contract_rejects_legacy_division_even_one_step_away(tmp_path, history):
+    history[LATEST]["exact_rate_move_encoding"] = "decimal-fraction-v1"
+    assert _check(tmp_path, history)["findings"][0]["reason"] == "different_price"
+
+
+@pytest.mark.parametrize("encoding", [None, "", "decimal-fraction-v2"])
+def test_unknown_encoding_never_falls_back_to_legacy(tmp_path, history, encoding):
+    history[LATEST]["exact_rate_move_encoding"] = encoding
+    with pytest.raises(RevisionError, match="Unknown movement encoding"):
+        _check(tmp_path, history)
+
+
 def test_price_representation_and_changed_position(tmp_path, history):
     first = _rows(history, FIRST)[0]
     first["rate_index"] += 1
