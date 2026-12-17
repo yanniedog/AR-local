@@ -11,10 +11,11 @@ import hashlib
 import json
 import re
 
-from cdr_clean_export import append_bank_details, bank_product_key, clean_value, text
+from cdr_clean_export import append_bank_details, bank_product_key, clean_value, normalized_rate_text, text
 from cdr_taxonomy import classify_bank_rate_row
 from cdr_savings_conditions import winner_rate_evidence
 from cdr_lending_disclosures import is_lending_loading
+from cdr_rate_normalize import rate_divisor, unverified_lending_comparison
 
 POLICY = "retained-winner-restrictions-and-lending-loadings-v2"
 _IDENTITY = ("provider", "product_id", "category", "dataset")
@@ -148,6 +149,15 @@ def _record(raw):
     return parsed
 
 
+def _affected_lending_indices(entries):
+    indexed = [(i, item) for i, item in enumerate(entries, 1) if isinstance(item, Mapping)]
+    affected = {i for i, item in indexed if is_lending_loading(item)}
+    suspect = {i for i, item in indexed if unverified_lending_comparison(item.get("comparisonRate"), 1)}
+    if suspect and rate_divisor([item for _, item in indexed], "lending") == 1:
+        affected.update(suspect)
+    return affected
+
+
 def _lending_detail(product):
     detail = _record(product.get("details_json"))
     raw_capture = product.get("public_pricing_source_json")
@@ -160,8 +170,7 @@ def _lending_detail(product):
     for source in sources:
         rates = source.get("lendingRates")
         entries = rates if isinstance(rates, list) else []
-        marked.append({i for i, item in enumerate(entries, 1)
-                       if isinstance(item, Mapping) and is_lending_loading(item)})
+        marked.append(_affected_lending_indices(entries))
         if (not entries or any(not isinstance(item, Mapping) for item in entries)
                 or not product.get("product_id")
                 or text(source.get("productId") or source.get("id")) != product["product_id"]
@@ -172,7 +181,7 @@ def _lending_detail(product):
         return None, affected
     if affected and len(sources) > 1:
         # The cleaned detail can omit unrelated fields such as provider links.
-        # Both retained representations must identify the same charges.
+        # Both retained representations must identify the same affected entries.
         valid = (marked[0] == marked[1]
                  and detail["lendingRates"] == clean_value(sources[1]["lendingRates"]))
     return detail if valid else None, affected
@@ -215,6 +224,22 @@ def _lending_sources(products, restricted_products):
     return result
 
 
+def _legacy_lending_candidate(candidate, row, detail, marked):
+    index = candidate["rate_index"]
+    if index not in marked:
+        return candidate
+    original = detail["lendingRates"][index - 1]
+    if is_lending_loading(original):
+        # Charges have no payable price. The old amount is verified separately.
+        return {**candidate, "rate": row["rate"]}
+    if row.get("comparison_rate") in (None, ""):
+        return candidate
+    # Reproduce only the old export for the identity check. A different
+    # comparison, rate or set of terms cannot use this mapping.
+    value = original["comparisonRate"]
+    return {**candidate, "comparison_rate": normalized_rate_text(value, 1, "lending")}
+
+
 def _lending_projection(row, source, note, changes, unknown, restricted_products, seen, *, standard_only=True):
     ident = identity(row) if str(row.get("product_id") or "").strip() else "key:" + note["product_key"]
     if ((standard_only and row.get("account_class") != "standard") or row.get("rate_type") == "DISCOUNT"
@@ -231,11 +256,7 @@ def _lending_projection(row, source, note, changes, unknown, restricted_products
     _, detail, marked, candidates = source
     if not marked:
         return row
-    # A repaired charge has no payable rate to join on. Match its retained
-    # non-price fields, plus the original ordinal where the export has one.
-    # Keep the full price comparison for every potential payable sibling.
-    compatible = [{**candidate, "rate": row["rate"]} if candidate["rate_index"] in marked else candidate
-                  for candidate in candidates]
+    compatible = [_legacy_lending_candidate(candidate, row, detail, marked) for candidate in candidates]
     matches = _matching_candidates(row, compatible)
     if len(matches) != 1 or (ident, matches[0]["rate_index"]) in seen:
         _unknown(unknown, ident, note, row, "retained_lending_mapping_unresolved", detail)
@@ -244,6 +265,14 @@ def _lending_projection(row, source, note, changes, unknown, restricted_products
     seen.add((ident, ordinal))
     if ordinal not in marked:
         return row
+    original = detail["lendingRates"][ordinal - 1]
+    if not is_lending_loading(original):
+        if row.get("comparison_rate") in (None, ""):
+            return row
+        changes.append({**note, "action": "withhold_unverified_comparison", "row_sha256": digest(row),
+                        "details_sha256": digest(detail),
+                        "source_rates": [{"index": ordinal, "sha256": digest(original)}]})
+        return {**row, "comparison_rate": ""}
     # Accept only the charge as reported or the specific former tenfold
     # normalization. An arbitrary price cannot borrow a loading's ordinal.
     fraction = _number(detail["lendingRates"][ordinal - 1]["rate"])

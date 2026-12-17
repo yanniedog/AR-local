@@ -1,0 +1,152 @@
+[
+  {
+    "product": "Firstmac|fmc-alt-doc-plus|RESIDENTIAL_MORTGAGES|Alt Doc Plus Variable Home Loan",
+    "sourceSha256": "2e13ccbc285b11295504169114bf22455505cc1c1d8e53464239699479dce42f",
+    "sourceOrdinals": [
+      4
+    ],
+    "record": {
+      "productId": "fmc-alt-doc-plus",
+      "name": "Alt Doc Plus Variable Home Loan",
+      "productCategory": "RESIDENTIAL_MORTGAGES",
+      "lendingRates": [
+        {
+          "additionalInfo": null,
+          "additionalInfoUri": null,
+          "additionalValue": null,
+          "applicabilityConditions": [],
+          "applicationFrequency": "P1M",
+          "applicationType": "PERIODIC",
+          "calculationFrequency": "P1D",
+          "comparisonRate": "7.34",
+          "interestPaymentDue": "IN_ARREARS",
+          "lendingRateType": "VARIABLE",
+          "loanPurpose": "OWNER_OCCUPIED",
+          "rate": "0.0724",
+          "repaymentType": "PRINCIPAL_AND_INTEREST",
+          "tiers": [
+            {
+              "additionalInfo": null,
+              "additionalInfoUri": null,
+              "applicabilityConditions": [],
+              "maximumValue": "0.70",
+              "minimumValue": "0.00",
+              "name": "LVR (Loan to Value Ratio)",
+              "rateApplicationMethod": "WHOLE_BALANCE",
+              "unitOfMeasure": "PERCENT"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "product": "Zeus|Zeus_Bolt|RESIDENTIAL_MORTGAGES|Zeus Bolt",
+    "sourceSha256": "4a076ba221360d60010dba3390a658878db8d904c00490571ec3be4f56a0b5cc",
+    "sourceOrdinals": [
+      8,
+      10
+    ],
+    "record": {
+      "productId": "Zeus_Bolt",
+      "name": "Zeus Bolt",
+      "productCategory": "RESIDENTIAL_MORTGAGES",
+      "lendingRates": [
+        {
+          "additionalInfo": null,
+          "additionalInfoUri": "https://content.zeus.lmglending.com.au/Zeus_Bolt_Rate_Card.pdf",
+          "additionalValue": "P5Y",
+          "applicabilityConditions": [],
+          "applicationFrequency": "P1M",
+          "applicationType": "PERIODIC",
+          "calculationFrequency": "P1D",
+          "comparisonRate": "7.52",
+          "interestPaymentDue": "IN_ARREARS",
+          "lendingRateType": "FIXED",
+          "loanPurpose": "OWNER_OCCUPIED",
+          "rate": "0.0788",
+          "repaymentType": "INTEREST_ONLY",
+          "tiers": [
+            {
+              "additionalInfo": "This rate is applicable to loans with an LVR from 70% to 80%",
+              "additionalInfoUri": null,
+              "applicabilityConditions": [],
+              "maximumValue": "0.80",
+              "minimumValue": "0.7001",
+              "name": "Loan-to-Value Ratio (LVR) - 70% to 80%",
+              "rateApplicationMethod": "WHOLE_BALANCE",
+              "unitOfMeasure": "PERCENT"
+            },
+            {
+              "additionalInfo": "This rate is applicable to loans from $50,000 to $3,500,000",
+              "additionalInfoUri": null,
+              "applicabilityConditions": [],
+              "maximumValue": "3500000.00",
+              "minimumValue": "50000.00",
+              "name": "Loan amount",
+              "rateApplicationMethod": "WHOLE_BALANCE",
+              "unitOfMeasure": "DOLLAR"
+            },
+            {
+              "additionalInfo": "This rate is applicable to loans from $50,000 to $2,000,000 in Regional Areas",
+              "additionalInfoUri": null,
+              "applicabilityConditions": [],
+              "maximumValue": "2000000.00",
+              "minimumValue": "50000.00",
+              "name": "Loan amount - Regional",
+              "rateApplicationMethod": "WHOLE_BALANCE",
+              "unitOfMeasure": "DOLLAR"
+            }
+          ]
+        },
+        {
+          "additionalInfo": null,
+          "additionalInfoUri": "https://content.zeus.lmglending.com.au/Zeus_Bolt_Rate_Card.pdf",
+          "additionalValue": "P5Y",
+          "applicabilityConditions": [],
+          "applicationFrequency": "P1M",
+          "applicationType": "PERIODIC",
+          "calculationFrequency": "P1D",
+          "comparisonRate": "0.0752",
+          "interestPaymentDue": "IN_ARREARS",
+          "lendingRateType": "FIXED",
+          "loanPurpose": "INVESTMENT",
+          "rate": "0.0788",
+          "repaymentType": "PRINCIPAL_AND_INTEREST",
+          "tiers": [
+            {
+              "additionalInfo": " This rate is applicable to loans with an LVR from 70% to 80%",
+              "additionalInfoUri": null,
+              "applicabilityConditions": [],
+              "maximumValue": "0.80",
+              "minimumValue": "0.7001",
+              "name": "Loan-to-Value Ratio (LVR) - 70% to 80%",
+              "rateApplicationMethod": "WHOLE_BALANCE",
+              "unitOfMeasure": "PERCENT"
+            },
+            {
+              "additionalInfo": "This rate is applicable to loans from $50,000 to $3,500,000",
+              "additionalInfoUri": null,
+              "applicabilityConditions": [],
+              "maximumValue": "3500000.00",
+              "minimumValue": "50000.00",
+              "name": "Loan amount",
+              "rateApplicationMethod": "WHOLE_BALANCE",
+              "unitOfMeasure": "DOLLAR"
+            },
+            {
+              "additionalInfo": "This rate is applicable to loans from $50,000 to $2,000,000 in Regional Areas",
+              "additionalInfoUri": null,
+              "applicabilityConditions": [],
+              "maximumValue": "2000000.00",
+              "minimumValue": "50000.00",
+              "name": "Loan amount - Regional",
+              "rateApplicationMethod": "WHOLE_BALANCE",
+              "unitOfMeasure": "DOLLAR"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

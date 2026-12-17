@@ -14,7 +14,7 @@ import re
 from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_product_facts import compact_facts
-from cdr_rate_normalize import rate_divisor
+from cdr_rate_normalize import rate_divisor, unverified_lending_comparison
 
 VERSION = 1
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,79}$")
@@ -231,6 +231,9 @@ def _rates(record, key):
             for field, suffix, unit in (('comparisonRate', 'comparison', 'fraction'),
                                          ('additionalValue', 'additional_value', 'duration'),
                                          ('calculationFrequency', 'calculation_frequency', 'duration')):
+                if (family == 'lending' and field == 'comparisonRate'
+                        and unverified_lending_comparison(rate.get(field), divisor)):
+                    continue
                 if rate.get(field) not in (None, ''):
                     child = _base(record, key, f'/{name}/{index}', 'rate',
                                   f'rate.{family}.{code.lower()}.{suffix}', code,
