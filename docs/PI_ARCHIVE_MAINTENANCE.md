@@ -31,11 +31,20 @@ A stale dispatcher asking for any previous write mode fails. See the
    ledger `/var/lib/ar-local-day-archives/meta/raw-progress.jsonl`. Neither
    the ledger nor its parents may be group or other writable. No credential,
    request, journal or backup directory grants. Refuse commissioning if these
-   constraints cannot be met. During authorised migration verify the new
-   installer sets only the metadata child to 0751 with the service UID as
-   owner. The reader refuses a metadata directory that other users can list.
-   Leave file permissions and the other spool children intact.
-   Recheck the ledger after rotation. A dry-run record never proves upload.
+   constraints cannot be met. Installation and reinstallation set the
+   metadata directory to producer-only mode 0700. The worker creates each
+   new ledger at 0600, including after rotation. An existing reader grant
+   survives an ordinary append.
+
+   Only during separately approved commissioning, verify that the private
+   group named for the inventory login contains only that account. Keep the
+   service UID as owner. With traversal still closed, verify that sibling
+   files are inaccessible to the reader and there are no additional ACL
+   grants. Assign the private group to the regular ledger and its metadata
+   directory. The required ledger mode is 0640 and directory mode is 0710.
+   Grant directory traversal last. The reader verifies both modes and group
+   IDs before serving a snapshot. Recheck the grant after rotation or a
+   reinstall. A dry-run record never proves upload.
 4. Protect `pi-day-archive` with reviewer approval, main-only access, a unique
    credential, client fingerprint, verified host pin and the approved
    Tailscale policy. Exercise the command and all rejected paths in isolation.
@@ -72,5 +81,7 @@ sources and pending jobs, obtain a fresh [queue admission](SHARED_PI_QUEUE.md)
 with the required resources and production locks, verify all Drive holds,
 then use the exact approved dates. Recompute runtime, wait and cleanup
 reserves at submission. The displayed limits expire with the snapshot.
+Near or inside the quiet period, bounded inventory and proposals remain
+available with zero runtime and wait budgets when maintenance cannot fit.
 Preserve the natural 01:00 ingest and 00:30 to 03:30 Hobart quiet period.
 A proposal alone cannot demonstrate a successful upload or restore.

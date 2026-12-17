@@ -98,8 +98,14 @@ def _atomic_json(path: Path, payload: dict) -> None:
 
 
 def _append_jsonl(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def open_private(name: str, flags: int) -> int:
+        # A rotated ledger starts private even under a permissive service umask.
+        # Opening an existing inode preserves its separately reviewed reader grant.
+        return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+
+    with open(path, "a", encoding="utf-8", opener=open_private) as handle:
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
@@ -149,7 +155,6 @@ def load_progress(spool: Path) -> dict[str, dict]:
 
 def record_progress(spool: Path, row: dict) -> None:
     meta = progress_dir(spool)
-    meta.mkdir(parents=True, exist_ok=True)
     _append_jsonl(progress_path(spool), row)
     _atomic_json(meta / "raw-latest.json", row)
 

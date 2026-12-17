@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 
 import pytest
@@ -82,13 +83,67 @@ def test_proposal_hash_includes_limit_even_if_fewer_dates_are_eligible():
     assert json.loads(body)["max_days"] == 2 and digest != changed
 
 
-def test_installer_preserves_metadata_custody():
-    script = Path("deploy/pi/install-day-archive.sh").read_text()
-    assert 'ensure_spool_child meta 0751' in script
-    assert 'install -d -m "$mode" "$path"' in script
-    assert 'chmod "$mode" "$path"' in script
-    for name in ("requests", "work", "verify", "locks"):
-        assert "ensure_spool_child " + name + chr(10) in script
+@pytest.mark.skipif(os.name != "posix", reason="Linux spool permissions")
+def test_installer_preserves_metadata_custody(tmp_path):
+    script = Path("deploy/pi/install-day-archive.sh").read_text(encoding="utf-8")
+    # Run the entire spool stage, without package installation or system services.
+    stage, rest = script.split("# System python used by ar-local-daily", 1)
+    assert "$SPOOL" not in rest and "/var/lib/ar-local-day-archives" not in rest
+    stage = stage.replace("SPOOL=/var/lib/ar-local-day-archives", 'SPOOL="$TEST_SPOOL"')
+    assert "/var/lib/" not in stage
+    uid, gid = os.getuid(), os.getgid()
+    stage = stage.replace("-o root -g root", f"-o {uid} -g {gid}")
+    spool = tmp_path / "isolated-spool"
+    env = dict(PATH="/usr/bin:/bin", AR_LOCAL_USER=str(uid), AR_LOCAL_GROUP=str(gid), TEST_SPOOL=str(spool))
+    for existing in (False, True):
+        if existing:
+            (spool / "meta").chmod(0o775)
+        subprocess.run(["bash", "-s"], input=stage, text=True, env=env, check=True, cwd=tmp_path)
+        for name in ("meta", "requests", "work", "verify", "locks"):
+            installed = (spool / name).lstat()
+            assert stat.S_ISDIR(installed.st_mode)
+            assert (installed.st_uid, installed.st_gid) == (uid, gid)
+            assert stat.S_IMODE(installed.st_mode) == (0o700 if name == "meta" else 0o775)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Linux receipt permissions")
+def test_worker_creates_private_ledger_and_preserves_reviewed_read_access(tmp_path):
+    worker.record_progress(tmp_path, receipt())
+    path = worker.progress_path(tmp_path)
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    path.parent.chmod(0o710)
+    path.chmod(0o640)
+    worker.record_progress(tmp_path, receipt())
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o710
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert len(path.read_bytes().splitlines()) == 2
+
+
+def test_control_rows_cannot_carry_a_foreign_series():
+    row = dict(schema=api.SCHEMA, kind="control", date="CONTROL", result="PASS")
+    for control in (row, {**row, "series": api.SERIES}):
+        assert api.inventory(wire(control, receipt()), NOW.date())["ledger_pass_days"] == 1
+    with pytest.raises(ValueError):
+        api.inventory(wire(receipt(), {**row, "series": "daily-cdr-day-archives"}), NOW.date())
+
+
+def test_later_failures_cannot_turn_a_receipt_into_a_repair_candidate():
+    failure = dict(schema=api.SCHEMA, date=DAY, result="FAIL")
+    for trailing in ((failure,), (failure, failure), (failure, receipt())):
+        data = wire(receipt(), *trailing)
+        report = api.inventory(data, NOW.date())
+        assert report["disputed"] == [DAY] and DAY not in report["failed"] + report["missing"]
+        with pytest.raises(ValueError):
+            api.proposal(PREFIX + "plan-dates " + DAY, data, NOW)
+
+
+@pytest.mark.parametrize("action", ["status", "plan-dates 2026-05-13", "plan-backfill 1"])
+def test_quiet_period_allows_inventory_without_a_maintenance_budget(action):
+    body, digest = api.proposal(PREFIX + action, wire(receipt()), NOW.replace(hour=1))
+    report = json.loads(body)
+    assert api.sha(body.encode()) == digest and report["ledger_pass_days"] == 1
+    assert report["max_runtime_seconds"] == report["wait_timeout_seconds"] == 0
 
 
 def test_proposal_uses_only_missing_or_failed_days_and_binds_every_byte():
@@ -189,14 +244,22 @@ def test_file_controls(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "LEDGER", Path("/meta/receipt"))
     (meta / "receipt").write_bytes(b"abc")
     (meta / "receipt").chmod(0o640)
-    meta.chmod(0o775)
-    with pytest.raises(ValueError):
-        api.checked_bytes(Path("/meta/receipt"), os.getuid(), 3)
-    meta.chmod(0o755)
-    with pytest.raises(ValueError):
-        api.checked_bytes(Path("/meta/receipt"), os.getuid(), 3)
-    meta.chmod(0o751)
-    assert api.checked_bytes(Path("/meta/receipt"), os.getuid(), 3) == b"abc"
+    for mode in (0o775, 0o755, 0o751, 0o750, 0o711, 0o700):
+        meta.chmod(mode)
+        with pytest.raises(ValueError):
+            api.checked_bytes(api.LEDGER, os.getuid(), 3)
+    meta.chmod(0o710)
+    assert api.checked_bytes(api.LEDGER, os.getuid(), 3) == b"abc"
+    for mode in (0o600, 0o644, 0o660, 0o642, 0o4640, 0o2640):
+        (meta / "receipt").chmod(mode)
+        with pytest.raises(ValueError):
+            api.checked_bytes(api.LEDGER, os.getuid(), 3)
+    (meta / "receipt").chmod(0o640)
+    with monkeypatch.context() as patch:
+        wrong_group = os.getgid() + 1
+        patch.setattr(os, "getgid", lambda: wrong_group)
+        with pytest.raises(ValueError):
+            api.checked_bytes(api.LEDGER, os.getuid(), 3)
     ledger.chmod(0o666)
     with pytest.raises(ValueError):
         read()

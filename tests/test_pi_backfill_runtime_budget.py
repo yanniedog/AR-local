@@ -111,13 +111,12 @@ def test_backfill_workflow_budget_fits_before_ingest_window(
         (".github/workflows/pi-day-archive-backfill.yml", "plan-backfill", 3, 29),
     ],
 )
-def test_backfill_workflow_budget_fails_fast_near_or_inside_ingest_window(
+def test_backfill_workflow_has_no_maintenance_budget_near_or_inside_ingest_window(
     workflow: str, mode: str, hour: int, minute: int
 ) -> None:
     now = datetime(2026, 12, 4, hour, minute, 0, tzinfo=HOBART)
     if "day-archive" in workflow:
-        with pytest.raises(ValueError):
-            pi_archive_maintenance.budget(mode, now)
+        assert pi_archive_maintenance.budget(mode, now) == (0, 0)
     else:
         with pytest.raises(SystemExit):
             _eval_budget(_extract_budget_script(workflow), mode, now)

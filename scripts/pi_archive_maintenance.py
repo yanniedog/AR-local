@@ -55,13 +55,13 @@ def budget(mode, now):
     start = now.replace(hour=0, minute=30, second=0, microsecond=0)
     end = start.replace(hour=3)
     if start <= now < end:
-        raise ValueError
+        return 0, 0  # Inventory stays available without a maintenance budget.
     if now >= start:
         start += timedelta(days=1)
     available = int(start.timestamp() - now.timestamp()) - 120
     minimum, cap = (400, 600) if mode == "status" else (1200, 20400)
     if available < minimum + 60:
-        raise ValueError
+        return 0, 0
     wait = min(1800, max(60, available - max(minimum, available // 2)))
     return min(cap, available - wait), wait
 
@@ -77,6 +77,9 @@ def validated_row(line, today):
     row = json.loads(line.decode("utf-8"), object_pairs_hook=unique)
     if not isinstance(row, dict) or row.get("schema") != SCHEMA:
         raise ValueError
+    # Control and failure rows may omit the series, never name a foreign one.
+    if "series" in row and row["series"] != SERIES:
+        raise ValueError
     day = row["date"]
     if day == "CONTROL":
         if row.get("kind") != "control":
@@ -86,10 +89,6 @@ def validated_row(line, today):
         raise ValueError
     generation = row.get("generation_id")
     if "generation_id" in row and not re.fullmatch(rf"obs-{day}-[0-9a-f]{{16}}", generation):
-        raise ValueError
-    # The worker emits bare failures, but an explicit foreign series must
-    # never make a date eligible for a raw-record repair.
-    if "series" in row and row["series"] != SERIES:
         raise ValueError
     if row["result"] == "FAIL":
         return day, generation, None
@@ -112,8 +111,8 @@ def inventory(data, today):
     """Classify every completed day. Keep disputed receipts out of repair selection."""
     if not data or not data.endswith(b"\n") or today <= FIRST or (today - FIRST).days > 36525:
         raise ValueError
-    prior, objects, latest, disputed = {}, {}, {}, set()
-    failed_generations = set()
+    prior, objects = {}, {}
+    attempted, successful, disputed, failed_generations = set(), set(), set(), set()
     for line in data[:-1].split(b"\n"):
         if not line or len(line) > 65536:
             raise ValueError
@@ -123,7 +122,9 @@ def inventory(data, today):
         day, generation, receipt = item
         if day == today.isoformat():
             continue
+        attempted.add(day)
         if receipt:
+            successful.add(day)
             failed_generations.discard((day, generation))
             if (prior.setdefault((day, generation), receipt) != receipt
                     or objects.setdefault(receipt[0], receipt[1:]) != receipt[1:]):
@@ -131,23 +132,22 @@ def inventory(data, today):
         else:
             if generation:
                 failed_generations.add((day, generation))
-            if latest.get(day):
+            if day in successful:
                 disputed.add(day)
-        latest[day] = receipt
     # A PASS for one capture cannot attest to an outstanding failed capture.
-    disputed.update(day for day, _ in failed_generations if latest.get(day))
+    disputed.update(day for day, _ in failed_generations if day in successful)
     gaps, gap_receipts, missing, failed, passed = [], [], [], [], 0
     for offset in range((today - FIRST).days):
         day = (FIRST + timedelta(days=offset)).isoformat()
         if day in GAPS:
             gaps.append(day)
-            if latest.get(day) and day not in disputed:
+            if day in successful and day not in disputed:
                 gap_receipts.append(day)
         elif day in disputed:
             continue
-        elif day not in latest:
+        elif day not in attempted:
             missing.append(day)
-        elif latest[day] is None:
+        elif day not in successful:
             failed.append(day)
         else:
             passed += 1
@@ -192,15 +192,17 @@ def checked_bytes(path, owner, limit, *, source=False):
             if directory.st_uid not in (0, owner) or directory.st_mode & 0o022:
                 raise ValueError
             if (path == LEDGER and position == len(path.parts) - 1
-                    and (directory.st_uid != owner or directory.st_mode & 0o004)):
+                    and (directory.st_uid != owner or directory.st_gid != os.getgid()
+                         or stat.S_IMODE(directory.st_mode) != 0o710)):
                 raise ValueError  # The reader may traverse meta, never enumerate it.
             successor = os.open(part, flags if position == len(path.parts) - 1 else directory_flags, dir_fd=fd)
             os.close(fd)
             fd = successor
         before = os.fstat(fd)
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != owner or before.st_nlink != 1
-                or before.st_mode & 0o6022 or not 0 < before.st_size <= limit
-                or (source and stat.S_IMODE(before.st_mode) != 0o755)):
+                or not 0 < before.st_size <= limit
+                or stat.S_IMODE(before.st_mode) != (0o755 if source else 0o640)
+                or (not source and before.st_gid != os.getgid())):
             raise ValueError
         with os.fdopen(fd, "rb", closefd=False) as stream:
             data = stream.read(before.st_size + 1)
@@ -215,6 +217,7 @@ def checked_bytes(path, owner, limit, *, source=False):
 
 
 def identity():
+    import grp
     import pwd
     uid = os.getuid()
     user = pwd.getpwuid(uid)
@@ -222,6 +225,10 @@ def identity():
             or not user.pw_gid or user.pw_gid != os.getgid() or os.getegid() != user.pw_gid
             or set(os.getgroups()) - {user.pw_gid} or Path(__file__) != LOGIN
             or not sys.flags.isolated or not sys.flags.no_site or not sys.flags.dont_write_bytecode):
+        raise ValueError
+    group = grp.getgrgid(user.pw_gid)
+    if (group.gr_name != ROLE or set(group.gr_mem) - {ROLE}
+            or any(p.pw_uid != uid and p.pw_gid == user.pw_gid for p in pwd.getpwall())):
         raise ValueError
     writer = pwd.getpwnam("pi")
     if not writer.pw_uid or user.pw_gid == writer.pw_gid or uid == writer.pw_uid:

@@ -44,8 +44,8 @@ ensure_spool_child work
 ensure_spool_child verify
 ensure_spool_child locks
 # Progress/latest live under meta/ so the root-owned spool parent need not be writable.
-# Only the service UID may replace the receipt ledger. Allow traversal without listing.
-ensure_spool_child meta 0751
+# Default to producer-only. A reviewed reader grant is separate from installation.
+ensure_spool_child meta 0700
 # Parent remains root:root 0755 — do not chown -R the spool.
 # Migrate legacy root progress files into meta/ once (no-clobber).
 if [[ -f "$SPOOL/progress.jsonl" && ! -e "$SPOOL/meta/progress.jsonl" ]]; then
