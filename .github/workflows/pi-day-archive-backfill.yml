@@ -1,41 +1,25 @@
-# Upload the raw CDR record of every day to Google Drive (daily-cdr-raw-records),
-# over the hosted-runner Tailscale/SSH route used by pi-quality-canary.
-#
-# Operator instruction (repository owner, 2026-11-07): the Pi holds the only copy
-# of past CDR data; every date must have its raw record on Drive. The installed
-# day-archive timer only drains queued requests, so historical backfill stalled.
-# This workflow runs the installed worker (`pi_daily_cdr_day_archive.py`, the
-# checkout and identity of `ar-local-day-archive.service`) with `--backfill`:
-# create-only uploads, re-download sha256 verification, journals always on, and
-# source trees never deleted. Days that already PASS are skipped by the worker.
-#
-# No schedule: each new day is archived by the daily ingest itself, and the
-# historical series is already on Drive (owner decision 2026-11-07). Run
-# backfill manually only for a day `status` reports missing. `status` is read-only and lists every non-PASS day.
+# Read-only. Repairs remain with the recovery operator under the shared queue.
 name: pi-day-archive-backfill
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "status (read-only), backfill, dates, stop (end a running backfill), merge-report (read-only) or merge-apply (merge the second Drive folder into the live one)"
+        description: "Inventory or prepare an operator repair proposal. No Pi or Drive writes."
         required: true
         default: "status"
         type: choice
         options:
           - "status"
-          - "backfill"
-          - "dates"
-          - "stop"
-          - "merge-report"
-          - "merge-apply"
+          - "plan-backfill"
+          - "plan-dates"
       max_days:
-        description: "backfill: maximum days this run (1-40)"
+        description: "plan-backfill only, maximum number of candidates (1-40)"
         required: false
         default: "8"
         type: string
       dates:
-        description: "dates mode: space-separated YYYY-MM-DD"
+        description: "plan-dates only, 1-40 ascending completed dates separated by single spaces"
         required: false
         default: ""
         type: string
@@ -52,35 +36,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: pi-day-archive
     runs-on: ubuntu-latest
-    timeout-minutes: 400
+    timeout-minutes: 8
     steps:
-      - name: Validate inputs
-        id: select
-        env:
-          EVENT: ${{ github.event_name }}
-          MODE: ${{ inputs.mode }}
-          MAX_DAYS: ${{ inputs.max_days }}
-          DATES: ${{ inputs.dates }}
-        run: |
-          set -euo pipefail
-          case "$MODE" in status|backfill|dates|stop|merge-report|merge-apply) ;; *) echo "::error::unknown mode"; exit 1 ;; esac
-          if [ "$MODE" = "backfill" ]; then
-            [[ "$MAX_DAYS" =~ ^[0-9]+$ ]] && [ "$MAX_DAYS" -ge 1 ] && [ "$MAX_DAYS" -le 40 ] || { echo "::error::max_days must be 1-40"; exit 1; }
-          else
-            MAX_DAYS="8"
-          fi
-          sel=""
-          if [ "$MODE" = "dates" ]; then
-            YEST="$(TZ=Australia/Hobart date -d yesterday +%F)"
-            for d in $DATES; do
-              [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$d" +%F >/dev/null || { echo "::error::invalid date $d"; exit 1; }
-              [ "$d" \< "$YEST" ] || [ "$d" = "$YEST" ] || { echo "::error::date $d is not a completed Hobart day (max $YEST)"; exit 1; }
-              sel="$sel $d"
-            done
-            [ -n "${sel// /}" ] || { echo "::error::dates mode needs dates"; exit 1; }
-          fi
-          { echo "mode=$MODE"; echo "max_days=$MAX_DAYS"; echo "dates=$sel"; } >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           ref: ${{ github.sha }}
@@ -117,284 +74,9 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash scripts/configure_pi_workflow_ssh.sh ar-local-day-archive
 
-      - name: Run the installed day-archive worker through the shared queue
+      - name: Read local receipt inventory and prepare proposal only
         env:
-          MODE: ${{ steps.select.outputs.mode }}
-          MAX_DAYS: ${{ steps.select.outputs.max_days }}
-          DATES: ${{ steps.select.outputs.dates }}
-        run: |
-          set -euo pipefail
-          ssh ar-local-pi5 bash -s -- "$MODE" "$MAX_DAYS" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" $DATES <<'REMOTE'
-          set -euo pipefail
-          MODE="$1"; MAX="$2"; RUN="$3-$4"; shift 4
-          [[ "$RUN" =~ ^[0-9]+-[0-9]+$ ]] || { echo "invalid run or attempt"; exit 1; }
-          SVC=ar-local-day-archive.service
-          if [ "$MODE" = "merge-report" ] || [ "$MODE" = "merge-apply" ]; then
-            # Owner request 2026-11-07: one daily-cdr-raw-records folder. Folder
-            # 1FmECs... (created 2026-10-26) holds a second copy of the series;
-            # merge it server-side into the worker's live folder 1uL7kr....
-            if [ "$MODE" = "merge-apply" ]; then
-              NOW_HM="$(TZ=Australia/Hobart date +%H%M)"
-              { [ "$NOW_HM" -ge 0330 ] || [ "$NOW_HM" -lt 0030 ]; } || { echo "inside 00:30-03:30 Hobart quiet window"; exit 1; }
-              [ -r /etc/ar-local ] && [ -x /etc/ar-local ] || { echo "/etc/ar-local unreadable; failing closed"; exit 1; }
-              for f in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock; do
-                [ ! -e "$f" ] && [ ! -L "$f" ] || { echo "Drive write hold present ($f); refusing"; exit 1; }
-              done
-              test -x /usr/local/bin/pi-shared-task || { echo "pi-shared-task missing; refusing merge-apply"; exit 1; }
-            fi
-            U="$(systemctl show -p User --value "$SVC")"; G="$(systemctl show -p Group --value "$SVC")"
-            test -n "$U" || { echo "day-archive service user unknown"; exit 1; }
-            MS="/srv/ar-local/payload-waiver-control/drive-merge-$RUN.sh"
-            install -d -m 0755 /srv/ar-local/payload-waiver-control
-            cat > "$MS" <<'MERGE'
-          set -euo pipefail
-          MODE="$1"
-          SRC_ID=1FmECsIaAMU_RSl2m9eRnEcLUY8_TREAN
-          DST_ID=1uL7krdRZYwiPcmMqZyiQ5y-Fs46vnSju
-          CONF="${RCLONE_CONFIG:?}"; NAME="${AR_LOCAL_DAY_ARCHIVE_REMOTE%%:*}"
-          [[ "$NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "remote name invalid"; exit 1; }
-          if [ "$MODE" = "merge-apply" ]; then
-            [ -r /etc/ar-local ] && [ -x /etc/ar-local ] || { echo "/etc/ar-local unreadable; failing closed"; exit 1; }
-            for f in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock \
-                     "${AR_LOCAL_DRIVE_BACKUP_SPOOL:-/var/lib/ar-local-drive-backup}/write-hold.json" \
-                     "${AR_LOCAL_DAY_ARCHIVE_SPOOL:-/var/lib/ar-local-day-archives}/write-hold.json"; do
-              d="$(dirname "$f")"
-              [ -r "$d" ] && [ -x "$d" ] || { echo "spool directory $d unreadable; failing closed"; exit 1; }
-              [ ! -e "$f" ] && [ ! -L "$f" ] || { echo "Drive write hold present ($f); refusing"; exit 1; }
-            done
-          fi
-          python3 -I - "$CONF" "$NAME" <<'PY'
-          import configparser, sys
-          cp = configparser.ConfigParser()
-          cp.read(sys.argv[1])
-          sec = cp[sys.argv[2]]
-          assert sec.get("type") == "drive", f"unexpected remote type: {sec.get('type')}"
-          assert sec.get("scope") == "drive.file", f"unexpected scope: {sec.get('scope')}"
-          assert not sec.get("service_account_file"), "service_account_file not permitted"
-          assert not sec.get("service_account_credentials"), "service_account_credentials not permitted"
-          PY
-          R=(/usr/bin/rclone --config "$CONF" --drive-server-side-across-configs --retries 3 --low-level-retries 10)
-          SRC="$NAME,root_folder_id=$SRC_ID:"; DST="$NAME,root_folder_id=$DST_ID:"
-          W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-          "${R[@]}" lsjson -R --files-only --hash --hash-type md5 --no-mimetype "$SRC" > "$W/src.json"
-          "${R[@]}" lsjson -R --files-only --hash --hash-type md5 --no-mimetype "$DST" > "$W/dst.json"
-          python3 -I - "$W" <<'PY'
-          import json, sys, pathlib
-          w = pathlib.Path(sys.argv[1])
-          src = {r["Path"]: r for r in json.loads((w/"src.json").read_text())}
-          dst = {r["Path"]: r for r in json.loads((w/"dst.json").read_text())}
-          md5 = lambda r: (r.get("Hashes") or {}).get("md5") or (r.get("Hashes") or {}).get("MD5")
-          move, dup, conflict = [], [], []
-          for name, r in sorted(src.items()):
-              if name not in dst: move.append(name)
-              elif md5(r) and md5(r) == md5(dst[name]) and r["Size"] == dst[name]["Size"]: dup.append(name)
-              else: conflict.append(name)
-          for key, rows in (("move", move), ("dup", dup), ("conflict", conflict)):
-              (w/f"{key}.txt").write_text("".join(n + "\n" for n in rows))
-          days = lambda rows: sorted({n.split(".")[0] for n in rows if n[:4].isdigit()})
-          print(json.dumps({"MERGE_PLAN": {"source_files": len(src), "dest_files": len(dst),
-              "move": len(move), "identical_duplicates": len(dup), "conflicts": conflict,
-              "move_entries": [[n, md5(src[n])] for n in move],
-              "duplicate_entries": [[n, md5(src[n])] for n in dup],
-              "move_days": [days(move)[:1], days(move)[-1:], len(days(move))],
-              "duplicate_days": days(dup)}}))
-          PY
-          [ "$MODE" = "merge-apply" ] || exit 0
-          if [ -s "$W/move.txt" ]; then
-            "${R[@]}" move --files-from-raw "$W/move.txt" --no-traverse --immutable "$SRC" "$DST"
-          fi
-          if [ -s "$W/conflict.txt" ]; then
-            "${R[@]}" move --files-from-raw "$W/conflict.txt" --no-traverse --immutable "$SRC" "${DST}conflicts-from-second-folder"
-          fi
-          if [ -s "$W/dup.txt" ]; then
-            "${R[@]}" delete --drive-use-trash=true --files-from-raw "$W/dup.txt" "$SRC"
-          fi
-          left="$("${R[@]}" lsf -R --files-only "$SRC" | wc -l)"
-          echo "MERGE_DONE source_files_left=$left"
-          [ "$left" -eq 0 ] || { echo "MERGE_ERROR source_files_left=$left"; exit 1; }
-          "${R[@]}" lsjson -R --files-only --hash --hash-type md5 --no-mimetype "$DST" > "$W/after.json"
-          python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); n=sorted({x["Path"].split(".")[0] for x in r if x["Path"][:4].isdigit() and x["Path"].endswith(".tar.zst")}); print("MERGE_DEST_DAYS", len(n), n[:1], n[-1:])' "$W/after.json"
-          MERGE
-            chmod 0555 "$MS"
-            props=(-p "User=$U" -p Type=exec -p RuntimeMaxSec=3600 -p EnvironmentFile=-/etc/ar-local/drive-backup.env
-                   -p EnvironmentFile=-/etc/ar-local/day-archive.env)
-            [ -n "$G" ] && props+=(-p "Group=$G")
-            rc=0
-            if [ "$MODE" = "merge-apply" ]; then
-              /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --cpu-slots 1 --max-runtime 3600 --wait-timeout 600 -- bash -s -- "$RUN" "$MS" "$MODE" "${props[@]}" <<'QMERGE' || rc=$?
-              set -euo pipefail
-              RUN="$1"; MS="$2"; MODE="$3"; shift 3
-              QUNIT="$(sed -n 's#^0::.*/\([^/]*\.service\)$#\1#p' /proc/self/cgroup)"
-              [[ "$QUNIT" =~ ^[A-Za-z0-9@_.:-]+\.service$ ]] || { echo "queue unit unknown; refusing"; exit 1; }
-              UNIT="ar-local-drive-merge-$RUN.service"
-              trap 'sudo systemctl stop "$UNIT" >/dev/null 2>&1 || true' EXIT TERM INT
-              sudo systemd-run --quiet --wait --pipe --collect --unit="$UNIT" -p "BindsTo=$QUNIT" -p "After=$QUNIT" "$@" \
-                /bin/bash "$MS" "$MODE"
-          QMERGE
-            else
-              sudo systemd-run --quiet --wait --pipe --collect --unit="ar-local-drive-merge-$RUN.service" "${props[@]}" \
-                /bin/bash "$MS" "$MODE" || rc=$?
-            fi
-            rm -f "$MS"
-            exit "$rc"
-          fi
-          if [ "$MODE" = "stop" ]; then
-            # Cancelling a run on GitHub does not stop its queued unit on the Pi.
-            units="$(systemctl list-units --type=service --state=active,activating,deactivating,reloading --no-legend --plain 'ar-local-day-archive-run-*' 'shared-pi-task-*' 'ar-local-queue-task-*' | awk '{print $1}')"
-            stopped=0
-            for u in $units; do
-              if [[ "$u" =~ ^ar-local-day-archive-run-[0-9]+-([0-9]+-)?[0-9]+\.service$ ]]; then
-                echo "stopping $u"; sudo systemctl stop "$u"; stopped=$((stopped + 1))
-              elif [[ "$u" =~ ^(shared-pi-task|ar-local-queue-task)-[0-9a-f-]+\.service$ ]] && systemctl show -p ExecStart --value "$u" 2>/dev/null | grep -q 'day-archive-'; then
-                echo "stopping queued wrapper $u"; sudo systemctl stop "$u"; stopped=$((stopped + 1))
-              fi
-            done
-            [ "$stopped" -gt 0 ] || { echo "no running day-archive backfill unit"; exit 0; }
-            for _ in $(seq 1 60); do
-              left="$(systemctl list-units --type=service --state=active,activating,deactivating,reloading --no-legend --plain 'ar-local-day-archive-run-*' | wc -l)"
-              [ "$left" -eq 0 ] && { echo "day-archive backfill stopped"; exit 0; }
-              sleep 2
-            done
-            echo "backfill unit still active"; exit 1
-          fi
-          for f in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock; do
-            [ ! -e "$f" ] && [ ! -L "$f" ] || { echo "Drive write hold present ($f); refusing"; exit 1; }
-          done
-          WD="$(systemctl show -p WorkingDirectory --value "$SVC")"
-          test -n "$WD" && test -f "$WD/pi_daily_cdr_day_archive.py" || { echo "day-archive worker not installed"; exit 1; }
-          echo "worker checkout: $WD @ $(git -C "$WD" rev-parse HEAD 2>/dev/null || echo unknown)"
-          test -x /usr/local/bin/pi-shared-task || { echo "pi-shared-task missing; refusing"; exit 1; }
-          CTL=/srv/ar-local/payload-waiver-control
-          install -d -m 0755 "$CTL"
-          QS="$CTL/day-archive-$RUN.sh"
-          cat > "$QS" <<'QUEUED'
-          set -euo pipefail
-          MODE="$1"; MAX="$2"; INNER_BUDGET="$3"; RUN="$4"; WD="$5"; shift 5
-          SVC=ar-local-day-archive.service
-          U="$(systemctl show -p User --value "$SVC")"; G="$(systemctl show -p Group --value "$SVC")"
-          test -n "$U" || { echo "day-archive service user unknown"; exit 1; }
-          props=(-p "User=$U" -p "WorkingDirectory=$WD" -p Type=exec -p KillMode=control-group
-                 -p SendSIGKILL=yes -p Restart=no -p TimeoutStopSec=60 -p Nice=10
-                 -p IOSchedulingClass=best-effort -p IOSchedulingPriority=7 -p CPUQuota=200%
-                 -p "Environment=PYTHONPATH=$WD"
-                 -p EnvironmentFile=-/etc/ar-local/drive-backup.env -p EnvironmentFile=-/etc/ar-local/day-archive.env)
-          [ -n "$G" ] && props+=(-p "Group=$G")
-          QUNIT="$(sed -n 's#^0::.*/\([^/]*\.service\)$#\1#p' /proc/self/cgroup)"
-          [[ "$QUNIT" =~ ^[A-Za-z0-9@_.:-]+\.service$ ]] || { echo "queue unit unknown; refusing"; exit 1; }
-          props+=(-p "BindsTo=$QUNIT" -p "After=$QUNIT")
-          CHILD=""
-          stop_child() {
-            [ -n "$CHILD" ] || return 0
-            sudo systemctl stop "$CHILD" 2>/dev/null || true
-            for _ in $(seq 1 30); do
-              state="$(systemctl show -p ActiveState --value "$CHILD" 2>/dev/null || true)"
-              case "$state" in ""|inactive|failed) CHILD=""; return 0 ;; esac
-              sleep 2
-            done
-            echo "child $CHILD did not stop"; return 1
-          }
-          trap 'stop_child; exit 143' TERM INT HUP
-          seq=0
-          unit() {
-            seq=$((seq + 1)); CHILD="ar-local-day-archive-run-$RUN-$seq.service"
-            sudo systemd-run --quiet --wait --pipe --collect --unit="$CHILD" "${props[@]}" \
-              -p RuntimeMaxSec="$1" "${@:2}" &
-            local pid=$! rc=0
-            wait "$pid" || rc=$?
-            CHILD=""
-            return "$rc"
-          }
-          archive_unit() {
-            local runtime="$1"; shift
-            # systemd supplies the same spool environment and identity as the worker.
-            unit "$runtime" /bin/bash -eu -c '
-              backup_spool="${AR_LOCAL_DRIVE_BACKUP_SPOOL:-/var/lib/ar-local-drive-backup}"
-              archive_spool="${AR_LOCAL_DAY_ARCHIVE_SPOOL:-/var/lib/ar-local-day-archives}"
-              [[ "$backup_spool" = /* ]] || { echo "Drive backup spool path invalid; refusing"; exit 1; }
-              # The archive can have separate credentials and no backup spool.
-              # Walk up to an accessible directory to distinguish absence from denied traversal.
-              backup_parent="$backup_spool"
-              while [[ ! -e "$backup_parent" && ! -L "$backup_parent" ]]; do
-                backup_parent="$(dirname -- "$backup_parent")"
-              done
-              for dir in /etc/ar-local "$archive_spool" "$backup_parent"; do
-                [[ "$dir" = /* && -d "$dir" && -r "$dir" && -x "$dir" ]] || { echo "Drive hold directory unavailable; refusing"; exit 1; }
-              done
-              for marker in /etc/ar-local/drive-write-hold.json /etc/ar-local/.drive-write-hold-activation.lock \
-                            "$backup_spool/write-hold.json" "$archive_spool/write-hold.json"; do
-                [[ ! -e "$marker" && ! -L "$marker" ]] || { echo "Drive write hold present; refusing"; exit 1; }
-              done
-              exec "$@"
-            ' check-archive-hold /usr/bin/python3 "$WD/pi_daily_cdr_day_archive.py" "$@"
-          }
-          status() {
-            unit 300 /usr/bin/python3 -c 'import datetime, json, os, pathlib, zoneinfo
-          gaps = {"2026-05-14", "2026-06-26", "2026-10-08", "2026-10-09", "2026-10-10"}
-          latest = {}
-          spool = pathlib.Path(os.environ.get("AR_LOCAL_DAY_ARCHIVE_SPOOL") or "/var/lib/ar-local-day-archives")
-          path = spool / "meta" / "raw-progress.jsonl"
-          for line in path.read_text().splitlines() if path.is_file() else []:
-              if line.strip():
-                  row = json.loads(line)
-                  if isinstance(row.get("date"), str):
-                      latest[row["date"]] = row
-          day = datetime.date(2026, 5, 13)
-          end = datetime.datetime.now(zoneinfo.ZoneInfo("Australia/Hobart")).date() - datetime.timedelta(days=1)
-          missing = []
-          while day <= end:
-              key = day.isoformat()
-              if key not in gaps and (latest.get(key) or {}).get("result") != "PASS":
-                  missing.append([key, (latest.get(key) or {}).get("result"), str((latest.get(key) or {}).get("error") or "")[:160]])
-              day += datetime.timedelta(days=1)
-          pass_count = sum(1 for k, r in latest.items() if k not in gaps and "2026-05-13" <= k <= end.isoformat() and r.get("result") == "PASS")
-          print("DAY_ARCHIVE_STATUS " + json.dumps({"through": end.isoformat(), "pass": pass_count, "missing": missing}))'
-          }
-          status
-          rc=0
-          case "$MODE" in
-            backfill) archive_unit "$INNER_BUDGET" --backfill --max-days "$MAX" || rc=$? ;;
-            dates)
-              d_budget=$(( INNER_BUDGET < 7200 ? INNER_BUDGET : 7200 ))
-              for d in "$@"; do archive_unit "$d_budget" --date "$d" || { rc=$?; echo "day $d failed (rc=$rc)"; }; done
-              ;;
-          esac
-          [ "$MODE" = "status" ] || status
-          exit "$rc"
-          QUEUED
-          chmod 0500 "$QS"
-          read -r MAX_RUNTIME WAIT_TIMEOUT < <(python3 - "$MODE" <<'PY'
-          import sys
-          from datetime import datetime, timedelta
-          from zoneinfo import ZoneInfo
-
-          mode = sys.argv[1]
-          cap = 600 if mode == "status" else 20400
-          min_rt = 400 if mode == "status" else 1200
-          guard = 120
-          now = datetime.now(ZoneInfo("Australia/Hobart"))
-          start = now.replace(hour=0, minute=30, second=0, microsecond=0)
-          end = now.replace(hour=3, minute=30, second=0, microsecond=0)
-          if start <= now < end:
-              raise SystemExit("inside ingest quiet window (00:30-03:30 Australia/Hobart); skipping queue submit")
-          if now >= start:
-              start += timedelta(days=1)
-          remaining = int((start - now).total_seconds())
-          if remaining - guard < min_rt + 60:
-              raise SystemExit(f"insufficient time before 00:30 Australia/Hobart ({remaining}s remaining)")
-          wait_timeout = min(1800, max(60, remaining - guard - max(min_rt, (remaining - guard) // 2)))
-          max_runtime = min(cap, remaining - guard - wait_timeout)
-          print(max_runtime, wait_timeout)
-          PY
-          )
-          INNER_BUDGET=$(( MAX_RUNTIME > 600 ? MAX_RUNTIME - 600 : MAX_RUNTIME ))
-          echo "queue budget: mode=$MODE max_runtime=${MAX_RUNTIME}s inner_budget=${INNER_BUDGET}s wait_timeout=${WAIT_TIMEOUT}s"
-          set +e
-          /usr/local/bin/pi-shared-task --project ar-local --resource ar-local \
-            --cpu-slots 2 --max-runtime "$MAX_RUNTIME" --wait-timeout "$WAIT_TIMEOUT" -- \
-            /bin/bash "$QS" "$MODE" "$MAX" "$INNER_BUDGET" "$RUN" "$WD" "$@"
-          RC=$?
-          set -e
-          rm -f "$QS"
-          echo "pi-shared-task exit: $RC"
-          exit "$RC"
-          REMOTE
+          MODE: ${{ inputs.mode }}
+          MAX_DAYS: ${{ inputs.max_days }}
+          DATES: ${{ inputs.dates }}
+        run: python3 -ISB scripts/pi_archive_maintenance.py --client
