@@ -213,11 +213,24 @@ def verified_retry_source(
     if (verified is None or verified.manifest.get("source_observation") != requested
             or not consumer_numbers_compatible(verified.manifest)):
         return None
+    selected = None
     if requested is not None:
         from app_payload_bank_rate_source import require_selected_current_export
         selected = require_selected_current_export(exports_dir, run_date)
         if selected is not None and any(selected.get(k) != v for k, v in requested.items()):
             raise ValueError("Retry source differs from selected observation")
+    if "bank_rate_history_ready" in verified.manifest:
+        from app_payload_bank_history_ready_asset import ReadyCompilerMismatch, validate_local_asset
+        try:
+            validate_local_asset(verified.manifest, verified.archive_dir)
+        except ReadyCompilerMismatch:
+            # Only the exact selected source may produce a new revision after
+            # a compiler change. Never republish or rewrite the older bytes.
+            if (not selected or not requested or not requested.get("generation_id")
+                    or not requested.get("contract_digest") or requested.get("observation_date") != run_date):
+                raise
+            print("[app_payload] rebuilding selected observation after ready history compiler change")
+            return None
     return verified
 
 

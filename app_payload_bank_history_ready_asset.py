@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 import shutil
@@ -18,6 +19,10 @@ INNER_JSON_MAX_BYTES = 4 * 1024 * 1024
 OUTER_JSON_MAX_BYTES = 2 * 1024 * 1024
 ASSET_MAX_BYTES = 1024 * 1024
 COMPILER_ROOT = Path(__file__).parent / "contracts" / "history_ready"
+
+
+class ReadyCompilerMismatch(ValueError):
+    """An authenticated publication cannot be reused under a different compiler."""
 
 
 def compiler_identity():
@@ -89,8 +94,11 @@ def decode_envelope(raw, *, run_date, core_sha256):
                              outer_gzip_limit=ASSET_MAX_BYTES)
     _, identity = compiler_identity()
     if (not isinstance(ready, dict) or ready.get("semantic_revision") != SEMANTIC_REVISION
-            or ready.get("compiler_sha256") != identity):
+            or not isinstance(ready.get("compiler_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", ready["compiler_sha256"])):
         raise ValueError("Ready history receipt requires the exact reviewed compiler")
+    if ready["compiler_sha256"] != identity:
+        raise ReadyCompilerMismatch("Ready history receipt requires the exact reviewed compiler")
     _invoke(ready, validate=True)
     return ready
 
