@@ -60,12 +60,11 @@ def map_hosted_error(error: BaseException) -> int:
             file=sys.stderr,
         )
         return EXIT_SSH
-    # #1226 (manager watchdogs) does not install ar-local-ci; see CI_PI_ACCESS.md.
     print(
         "Restricted SSH transport failed (map to EXIT_SSH=3). "
-        "Workflow User=ar-local-ci; commission via "
-        "docs/CI_PI_ACCESS.md / deploy/pi/install-ci-access.sh "
-        "before treating this as deploy drift.",
+        "Verify the dedicated identity (ar-local-watchdog for watchdog checks, "
+        "ar-local-ci for deployments) against "
+        "docs/CI_PI_ACCESS.md before treating this as deploy drift.",
         file=sys.stderr,
     )
     return EXIT_SSH
