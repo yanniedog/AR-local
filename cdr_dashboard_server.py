@@ -15,6 +15,7 @@ import sqlite3
 import threading
 import time
 from http import HTTPStatus
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ContextManager, Dict, Tuple
@@ -23,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from ar_local_pi_runtime import latest_exports_root, selected_exports_root
 from ar_local_ingest_schedule import DAILY_INGEST_SCHEDULE_LABEL, latest_daily_due_utc, next_daily_due_utc
 from cdr_dashboard_cache import (
-    FILE_BYTES, HISTORY_BYTES, SECTION_BYTES, Body, CachedFiles, CompressedBody, Entry,
+    FILE_BYTES, HISTORY_BYTES, SECTION_BYTES, Body, CacheBusy, CachedFiles, CompressedBody, Entry,
     ResponseCache, materialize, maybe_gzip,
 )
 from cdr_dashboard_bank_sql import (
@@ -35,7 +36,7 @@ from cdr_dashboard_bank_sql import (
     restore_legacy_td_payments,
     select_bank_history_rows,
 )
-from cdr_dashboard_history_coverage import history_inventory, read_selected_history, compact_contribution_coverage
+from cdr_dashboard_history_coverage import database_signature, history_inventory, read_selected_history, compact_contribution_coverage
 from cdr_dashboard_history_transport import encode as encode_history_transport
 from cdr_economic_local import (
     economic_catalog_payload,
@@ -153,8 +154,19 @@ VALID_BANK_SECTIONS = frozenset(("Mortgage", "Savings", "TD"))
 
 
 def connect_readonly(path: Path) -> ContextManager[sqlite3.Connection]:
-    # Preserve the server's connection hooks for existing callers and tests.
-    return _connect_bank_readonly(path, connector=_connect_readonly, register=register_bank_category_filter)
+    # The immutable export reader ignores uncheckpointed WAL commits. Use
+    # SQLite's read-only WAL protocol only with both existing sidecars.
+    wal, shm = (Path(str(path) + suffix) for suffix in ("-wal", "-shm"))
+    connector = _connect_readonly
+    if wal.exists() or wal.is_symlink():
+        if any(p.is_symlink() or not p.is_file() for p in (wal, shm)):
+            raise CacheBusy
+        connector = _wal_reader
+    return _connect_bank_readonly(path, connector=connector, register=register_bank_category_filter)
+
+
+def _wal_reader(path: Path) -> ContextManager[sqlite3.Connection]:
+    return closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True))
 
 # Banking dashboard SPA entry URLs (client app.js sectionToPath / sectionFromPathname).
 # Must serve dashboard/index.html â€” not site_root/savings/ (a directory â†’ 404).
@@ -607,8 +619,10 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
     file_responses = ResponseCache(512, FILE_BYTES)
     dashboard_cache = CachedFiles(DASHBOARD_ROOT, file_responses)
     site_cache = CachedFiles(site_root, file_responses)
-    history_cache = ResponseCache(MAX_HISTORY_CACHE_ENTRIES, HISTORY_BYTES, serialize=True)
-    section_cache = ResponseCache(MAX_ARTIFACT_CACHE_ENTRIES * 3, SECTION_BYTES, serialize=True)
+    # One full history can materialize millions of rows. Keep section capacity
+    # independent and cap cold waiters instead of queuing unlimited threads.
+    history_cache = ResponseCache(MAX_HISTORY_CACHE_ENTRIES, HISTORY_BYTES, builders=1, max_pending=8)
+    section_cache = ResponseCache(MAX_ARTIFACT_CACHE_ENTRIES * 3, SECTION_BYTES, builders=2, max_pending=12)
 
     def artifact_cache(exports_root: Path | None = None) -> Tuple[Path, CachedFiles]:
         exports_root = (exports_root or export_resolver.root()).resolve()
@@ -707,8 +721,7 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
 
     def bank_section_payload(run_date: str, section: str) -> Entry:
         db_path = bank_db_for_date(run_date)
-        stat = db_path.stat()
-        cache_key = (run_date, section, str(db_path), stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        cache_key = (run_date, section, database_signature(db_path))
         return section_cache.resolve(cache_key, lambda: build_section(db_path, run_date, section))
 
     def build_section(db_path: Path, run_date: str, section: str) -> bytes:
@@ -923,6 +936,12 @@ def make_handler(export_resolver: ExportResolver, site_root: Path, preload: bool
                     body.write_to(self.wfile)
                 else:
                     self.wfile.write(body)
+            except CacheBusy:
+                self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Retry-After", "5")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
             except ProxyUpstreamError as exc:
                 self.send_response(exc.status)
                 self.send_header("Content-Type", exc.content_type)

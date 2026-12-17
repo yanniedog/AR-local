@@ -30,6 +30,11 @@ def _stamp(path: Path) -> tuple:
             info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode)
 
 
+def database_signature(path: Path) -> tuple:
+    """Capture all files participating in a SQLite snapshot, including pending WAL commits."""
+    return tuple(_stamp(Path(str(path) + suffix)) for suffix in ("", "-wal", "-shm"))
+
+
 def history_inventory(runs_root: Path, fixed_root: Path | None, max_run_date: str,
                       limit: int, selected_root: Path | None = None) -> HistoryInventory:
     """Inventory the same dated candidates as the existing last-N-file selector."""
@@ -62,7 +67,7 @@ def history_inventory(runs_root: Path, fixed_root: Path | None, max_run_date: st
             candidates.append((exports / "local-cdr.sqlite", child.name))
     available, missing = [], []
     for path, day in candidates:
-        stamps = tuple(_stamp(Path(str(path) + suffix)) for suffix in ("", "-wal", "-shm"))
+        stamps = database_signature(path)
         signature.append((day, stamps))
         if stamps[0][1] == "file":
             available.append((path.resolve(), day))

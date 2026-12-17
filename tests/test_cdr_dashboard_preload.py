@@ -17,6 +17,7 @@ def test_preload_defers_history_until_requested_and_keeps_its_real_rows(tmp_path
     (cache / 'latest.json').write_text(json.dumps({'run_date': day}), encoding='utf-8')
     db_path = exports / 'local-cdr.sqlite'
     with sqlite3.connect(db_path) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
         db.execute("CREATE TABLE bank_products (run_date TEXT, dataset TEXT, product_key TEXT, category TEXT, details_json TEXT DEFAULT '{}')")
         db.execute('CREATE TABLE bank_rates (run_date TEXT, dataset TEXT, product_key TEXT, provider TEXT, product_id TEXT, product_name TEXT, rate TEXT, rate_family TEXT, rate_type TEXT)')
         for section in ('Mortgage', 'Savings', 'TD'):
@@ -50,3 +51,13 @@ def test_preload_defers_history_until_requested_and_keeps_its_real_rows(tmp_path
     assert len(reads) == 1
     assert handler.route('/api/banks/history/section', query)[0] == body
     assert len(reads) == 1, 'requested history remains cached'
+
+    # A committed change can be visible before the main DB file changes.
+    before = db_path.stat()
+    with db:
+        db.execute("DELETE FROM bank_rates WHERE dataset = 'Mortgage'")
+    assert before.st_size == db_path.stat().st_size
+    assert before.st_mtime_ns == db_path.stat().st_mtime_ns
+    for path in ('/api/banks/section', '/api/banks/history/section'):
+        assert json.loads(handler.route(path, query)[0])['rates'] == []
+    db.close()

@@ -51,10 +51,18 @@ def test_lru_respects_count_and_combined_bytes(published):
     assert responses.retained_bytes == 40
 
 
-def test_history_misses_coalesce_without_blocking_hits(published):
-    responses = cache.ResponseCache(8, len(published), serialize=True)
+def test_history_misses_coalesce_without_blocking_hits(published, monkeypatch):
+    responses = cache.ResponseCache(8, len(published), builders=1, max_pending=2)
     hot = responses.resolve("hot", lambda: published[:40])
-    building, resume = threading.Event(), threading.Event()
+    building, resume, waiting = threading.Event(), threading.Event(), threading.Event()
+    original = cache.Future
+
+    class Follower(original):
+        def result(self, timeout=None):
+            waiting.set()
+            return super().result(timeout)
+
+    monkeypatch.setattr(cache, "Future", Follower)
 
     def build():
         building.set()
@@ -66,6 +74,9 @@ def test_history_misses_coalesce_without_blocking_hits(published):
         try:
             assert building.wait(5)
             follower = pool.submit(responses.resolve, "cold", lambda: pytest.fail("duplicate"))
+            assert waiting.wait(5)
+            with pytest.raises(cache.CacheBusy):
+                responses.resolve("extra", lambda: pytest.fail("overload built a response"))
             assert pool.submit(responses.resolve, "hot", lambda: pytest.fail("miss")).result(5) is hot
         finally:
             resume.set()
@@ -73,7 +84,7 @@ def test_history_misses_coalesce_without_blocking_hits(published):
 
 
 def test_failed_build_does_not_poison_next_request(published):
-    responses = cache.ResponseCache(8, len(published), serialize=True)
+    responses = cache.ResponseCache(8, len(published), builders=1)
 
     def missing():
         raise FileNotFoundError
@@ -152,3 +163,65 @@ def test_http_identity_stream_and_gzip_share_one_read(monkeypatch, tmp_path, pub
         assert headers.get("Content-Encoding") == ("gzip" if request == "gzip" else None)
         assert headers["Content-Length"] == str(len(expected))
         assert handler.wfile.getvalue() == expected
+
+
+def test_distinct_section_keys_can_build_together(published):
+    responses = cache.ResponseCache(8, len(published), builders=2)
+    barrier = threading.Barrier(2)
+
+    def build():
+        barrier.wait(timeout=5)
+        return published[:40]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(responses.resolve, key, build) for key in range(2)]
+        assert [task.result(10) for task in results] == [(published[:40], None)] * 2
+
+
+def test_atomic_replacement_during_open_retries_with_fresh_version(tmp_path, published, monkeypatch):
+    responses = cache.ResponseCache(8, len(published))
+    files = cache.CachedFiles(tmp_path, responses)
+    target, successor = tmp_path / "latest.json", tmp_path / "successor"
+    target.write_bytes(published[:40])
+    successor.write_bytes(published[40:100])
+    original = Path.open
+
+    def replace_first(path, *args, **kwargs):
+        if path == target and successor.exists():
+            successor.replace(target)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", replace_first)
+    assert files.read(target) == published[40:100]
+    assert files.read(target) == published[40:100]
+    assert responses.retained_bytes == 60
+
+
+def test_incomplete_wal_does_not_open_immutable_or_create_siblings(tmp_path):
+    path = tmp_path / "rates.sqlite"
+    wal = tmp_path / "rates.sqlite-wal"
+    wal.touch()
+    with pytest.raises(cache.CacheBusy):
+        with server.connect_readonly(path):
+            pytest.fail("incomplete database opened")
+    assert list(tmp_path.iterdir()) == [wal]
+
+
+def test_overload_is_retryable_and_not_publicly_cached(tmp_path):
+    resolver = server.ExportResolver(str(tmp_path), tmp_path / "runs")
+    handler = object.__new__(server.make_handler(resolver, tmp_path, False))
+    handler.path = "/api/latest"
+    headers, status = {}, []
+    handler.send_response = status.append
+    handler.send_header = headers.__setitem__
+    handler.end_headers = lambda: None
+
+    def busy(*_):
+        raise cache.CacheBusy
+
+    handler._route = busy
+    handler.do_GET()
+    assert status == [503]
+    assert headers["Cache-Control"] == "no-store"
+    assert int(headers["Retry-After"]) > 0
+    assert headers["Content-Length"] == "0"

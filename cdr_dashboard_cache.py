@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from contextlib import nullcontext
+from concurrent.futures import Future
 from dataclasses import dataclass
 import gzip
 import io
@@ -55,49 +55,73 @@ def materialize(body: Body) -> bytes:
     return body if isinstance(body, bytes) else gzip.decompress(body.encoded)
 
 
-class ResponseCache:
-    """LRU of immutable wire bytes, with an optional serial cold-build path."""
+class CacheBusy(Exception):
+    """The bounded cold request queue is full."""
 
-    def __init__(self, max_entries: int, max_bytes: int, *, serialize: bool = False):
-        if max_entries < 1 or max_bytes < 1:
+
+class _FileChanged(Exception):
+    """An export changed while opening or reading a cache miss."""
+
+
+class ResponseCache:
+    """LRU of immutable wire bytes, with bounded concurrent cold requests."""
+
+    def __init__(self, max_entries: int, max_bytes: int, *, builders: int = 4, max_pending: int = 32):
+        if min(max_entries, max_bytes, builders, max_pending) < 1:
             raise ValueError("positive cache budgets required")
         self.max_entries = max_entries
         self.max_bytes = max_bytes
         self._items: OrderedDict[Hashable, Entry] = OrderedDict()
         self._bytes = 0
         self._lock = threading.Lock()
-        self._builder = threading.Lock() if serialize else nullcontext()
+        self._builders = threading.BoundedSemaphore(builders)
+        self._admission = threading.BoundedSemaphore(max_pending)
+        self._inflight: dict[Hashable, Future[Entry]] = {}
 
     @property
     def retained_bytes(self) -> int:
         with self._lock:
             return self._bytes
 
-    def _lookup(self, key: Hashable) -> Entry | None:
+    def resolve(self, key: Hashable, build: Callable[[], bytes], ctype: str = "application/json") -> Entry:
         with self._lock:
             entry = self._items.get(key)
             if entry is not None:
                 self._items.move_to_end(key)
+                return entry
+            # Limit waiting HTTP handlers as well as builders. Include followers
+            # in that budget. Hot requests never queue behind a cold query.
+            if not self._admission.acquire(blocking=False):
+                raise CacheBusy
+            pending = self._inflight.get(key)
+            owner = pending is None
+            if pending is None:
+                pending = self._inflight[key] = Future()
+        try:
+            if not owner:
+                return pending.result()
+            with self._builders:
+                entry = self._build(build, ctype)
+                self._put(key, entry)
+            pending.set_result(entry)
             return entry
+        except BaseException as error:
+            if owner:
+                pending.set_exception(error)
+            raise
+        finally:
+            with self._lock:
+                if owner:
+                    del self._inflight[key]
+                self._admission.release()
 
-    def resolve(self, key: Hashable, build: Callable[[], bytes], ctype: str = "application/json") -> Entry:
-        cached = self._lookup(key)
-        if cached is not None:
-            return cached
-        # History construction can materialize millions of rows. Recheck after
-        # waiting for a builder. Hits never wait behind a different cold query.
-        with self._builder:
-            cached = self._lookup(key)
-            if cached is not None:
-                return cached
-            body = build()
-            encoded = maybe_gzip(body, ctype)
-            if encoded is None:
-                entry = (body, None)
-            else:
-                entry = (CompressedBody(encoded, len(body)), encoded)
-            self._put(key, entry)
-            return entry
+    @staticmethod
+    def _build(build: Callable[[], bytes], ctype: str) -> Entry:
+        body = build()
+        encoded = maybe_gzip(body, ctype)
+        if encoded is None:
+            return body, None
+        return CompressedBody(encoded, len(body)), encoded
 
     @staticmethod
     def _weight(entry: Entry) -> int:
@@ -128,6 +152,14 @@ class CachedFiles:
         self._responses = responses
 
     def response(self, path: Path, ctype: str, transform: Callable[[bytes], bytes] | None = None) -> Entry:
+        for _ in range(3):
+            try:
+                return self._response(path, ctype, transform)
+            except _FileChanged:
+                continue
+        raise CacheBusy
+
+    def _response(self, path: Path, ctype: str, transform: Callable[[bytes], bytes] | None) -> Entry:
         resolved = path.resolve()
         if self.exports_root not in resolved.parents and resolved != self.exports_root:
             raise FileNotFoundError(path)
@@ -136,10 +168,10 @@ class CachedFiles:
         def read_checked() -> bytes:
             with resolved.open("rb") as handle:
                 if _version(os.fstat(handle.fileno())) != version:
-                    raise FileNotFoundError(path)
+                    raise _FileChanged
                 data = handle.read()
                 if _version(os.fstat(handle.fileno())) != version or len(data) != version[2]:
-                    raise FileNotFoundError(path)
+                    raise _FileChanged
             return transform(data) if transform else data
 
         compressible = ctype.lower().startswith(_COMPRESSIBLE)
