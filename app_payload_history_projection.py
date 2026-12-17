@@ -1,4 +1,4 @@
-"""Apply retained, rate-local restrictions and supplementary charges to derived standard history.
+"""Apply retained restrictions to standard history and additive charges to derived prices.
 
 Original rows and source details remain immutable. Today's restrictions are
 never projected backwards onto a different day's missing or different detail.
@@ -179,9 +179,9 @@ def _lending_sources(products, restricted_products):
     return result
 
 
-def _lending_projection(row, source, note, changes, unknown, restricted_products, seen):
+def _lending_projection(row, source, note, changes, unknown, restricted_products, seen, *, standard_only=True):
     ident = identity(row) if str(row.get("product_id") or "").strip() else "key:" + note["product_key"]
-    if (row.get("account_class") != "standard" or row.get("rate_type") == "DISCOUNT"
+    if ((standard_only and row.get("account_class") != "standard") or row.get("rate_type") == "DISCOUNT"
             or row.get("rate") in (None, "")):
         return row
     if not source or source[0] != ident:
@@ -208,10 +208,64 @@ def _lending_projection(row, source, note, changes, unknown, restricted_products
     seen.add((ident, ordinal))
     if ordinal not in marked:
         return row
+    # Accept only the charge as reported or the specific former tenfold
+    # normalization. An arbitrary price cannot borrow a loading's ordinal.
+    fraction = _number(detail["lendingRates"][ordinal - 1]["rate"])
+    if _number(row.get("rate")) not in (fraction, fraction * 10):
+        _unknown(unknown, ident, note, row, "retained_lending_amount_unresolved", detail)
+        return row
     changes.append({**note, "action": "exclude_lending_loading", "row_sha256": digest(row),
                     "details_sha256": digest(detail),
                     "source_rates": [{"index": ordinal, "sha256": digest(detail["lendingRates"][ordinal - 1])}]})
     return {**row, "rate": "", "comparison_rate": "", "public_rate_disposition": "adjustment"}
+
+
+class RetainedLending:
+    """Keep only affected source products while streaming one selected day."""
+
+    def __init__(self):
+        self.products = []
+        self.ordinary = set()
+        self.size = 0
+
+    def consume(self, product):
+        if not isinstance(product, Mapping) or product.get("dataset") != "Mortgage":
+            return
+        key = str(product.get("product_key") or "")
+        _, affected = _lending_detail(product)
+        if affected:
+            self.size += len(json.dumps(product, ensure_ascii=False).encode())
+            self.products.append(product)
+        else:
+            self.ordinary.add(key)
+        if self.size > 8 * 1024**2 or len(self.ordinary) + len(self.products) > 20000:
+            raise ValueError("Retained lending evidence exceeds projection budget")
+
+    def apply(self, rates):
+        if not self.products:
+            return rates
+        restricted, changes, unknown, seen = set(), [], {}, set()
+        sources = _lending_sources(self.products, restricted)
+        if "" in sources or not sources.keys().isdisjoint(self.ordinary):
+            raise ValueError("Ambiguous retained lending product")
+        result = []
+        for row in rates:
+            key = str(row.get("product_key") or "")
+            if row.get("dataset") == "Mortgage" and (key in sources or identity(row) in restricted):
+                row = _lending_projection(row, sources.get(key), {"product_key": key},
+                                          changes, unknown, restricted, seen, standard_only=False)
+            result.append(row)
+        if unknown:
+            raise ValueError("Unresolved retained lending offer mapping")
+        return result
+
+
+def payable_rows(products, rates):
+    """Derive prices for v1 and quality reconciliation without changing the source."""
+    projection = RetainedLending()
+    for product in products:
+        projection.consume(product)
+    return projection.apply(rates)
 
 
 def project_standard_history_rows(banks, run_date):

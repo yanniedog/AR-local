@@ -124,3 +124,72 @@ def test_genuine_small_interest_only_and_zero_are_not_adjustments(retained):
         retained["rates"][1]["rate"] = price
         rows, audit = project_standard_history_rows(retained, "2026-12-16")
         assert rows[1]["rate"] == price and not audit["changes"] and not audit["restricted_products"]
+
+
+@pytest.mark.parametrize("modern", [True, False])
+def test_rebuilt_core_and_streamed_v1_catalogue_agree_with_source_audit(tmp_path, retained, modern):
+    from app_payload_build import _compute_payload
+    from app_payload_bank_rates import bank_rate_history_rows
+    from cdr_quality_accounting import audit_rows, reconcile_public_core
+
+    original = copy.deepcopy(retained)
+    day = "2026-12-16"
+    exports = tmp_path / "_exports"
+    path = exports / "dashboard-cache" / day / "banks.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(retained))
+    (path.parent.parent / "latest.json").write_text(json.dumps({"run_date": day}))
+    core = _compute_payload(exports, archive_snapshot=True, public_rates_enabled=modern)["core"]
+    offer, = core["sections"]["Mortgage"]["rates"]
+    assert offer["rate"] == "0.0749" and offer["rate_index"] == 1
+    audit = audit_rows(retained["products"], retained["rates"])
+    assert audit["accounting"] == core["coverage"]["payload_accounting"]
+    assert not reconcile_public_core(core, audit["accounting"])
+    assert audit["accounting"]["source_rates"] == 2
+    assert audit["accounting"]["exclusions"] == {"lending_adjustment": 1}
+    assert audit["excluded_rate_evidence"][0]["rate_index"] == 2
+    (observed, rows), = bank_rate_history_rows(core, exports)
+    assert observed == day and rows[0] == retained["rates"][0] and rows[1]["rate"] == ""
+    assert core["bank_rate_history"]["sections"]["Mortgage"] == [[[0, 1, [7.49]]]]
+    tier, = core["bank_rate_history_catalogue"]["sections"]["Mortgage"]
+    span, = tier["spans"]
+    assert span[:3] == [0, 1, [7.49]]
+    assert tier["row"]["repayment_type"] == offer["repayment_type"]
+    assert retained == original == json.loads(path.read_bytes())
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "conflict", "key", "price", "zero", "ordinal"])
+def test_ambiguous_charge_cannot_be_silently_deleted_or_published(retained, fault):
+    from app_payload_history_projection import payable_rows
+
+    product = retained["products"][0]
+    row = retained["rates"][1]
+    if fault == "duplicate":
+        retained["rates"].append(dict(row))
+    elif fault == "conflict":
+        retained["products"].insert(0, dict(product, details_json="{}", public_pricing_source_json=""))
+    elif fault == "key":
+        row["product_key"] = "different"
+    elif fault in ("price", "zero"):
+        row["rate"] = "0" if fault == "zero" else "0.07"
+    else:
+        row["rate_index"] = 1
+    with pytest.raises(ValueError, match="retained lending"):
+        payable_rows(retained["products"], retained["rates"])
+
+
+def test_all_cohort_projection_preserves_the_evidence_and_other_prices(retained):
+    from app_payload_history_projection import payable_rows
+    product, = retained["products"]
+    base, charge = retained["rates"]
+    for row in (base, charge):
+        row["account_class"] = "restricted"
+    projected = payable_rows([product], [base, charge])
+    assert projected[0] == base and charge["rate"] == "0.04" and not projected[1]["rate"]
+    product.pop("public_pricing_source_json")
+    detail = json.loads(product["details_json"])
+    detail["lendingRates"][1].pop("additionalInfo")
+    product["details_json"] = json.dumps(detail)
+    for price in ("0", "0.0040", "0.04"):
+        charge["rate"] = price
+        assert payable_rows([product], [base, charge])[1]["rate"] == price
