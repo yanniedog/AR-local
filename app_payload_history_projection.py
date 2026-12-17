@@ -1,4 +1,4 @@
-"""Apply retained, rate-local winner restrictions to derived standard history.
+"""Apply retained, rate-local restrictions and supplementary charges to derived standard history.
 
 Original rows and source details remain immutable. Today's restrictions are
 never projected backwards onto a different day's missing or different detail.
@@ -10,10 +10,11 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 
-from cdr_clean_export import append_bank_details
+from cdr_clean_export import append_bank_details, clean_value
 from cdr_savings_conditions import winner_rate_evidence
+from cdr_lending_disclosures import is_lending_loading
 
-POLICY = "retained-savings-winner-restrictions-v1"
+POLICY = "retained-winner-restrictions-and-lending-loadings-v2"
 _IDENTITY = ("provider", "product_id", "category", "dataset")
 _TEXT = ("rate_family", "rate_type", "application_type", "application_frequency",
          "repayment_type", "loan_purpose", "term")
@@ -110,7 +111,107 @@ def _unknown(unknown, product_identity, note, row, reason, details=None):
     evidence = {"row_sha256": digest(row), "reason": reason}
     if details is not None:
         evidence["details_sha256"] = digest(details)
-    issue["unresolved_rows"].append(evidence)
+    issue.setdefault("unresolved_rows", []).append(evidence)
+
+
+def _record(raw):
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return {}
+    return parsed if isinstance(parsed, Mapping) else {}
+
+
+def _lending_detail(product):
+    detail = _record(product.get("details_json"))
+    raw_capture = product.get("public_pricing_source_json")
+    sources = [detail]
+    if raw_capture:
+        sources.append(_record(_record(raw_capture).get("record")))
+    marked = []
+    valid = True
+    for source in sources:
+        rates = source.get("lendingRates")
+        entries = rates if isinstance(rates, list) else []
+        marked.append({i for i, item in enumerate(entries, 1)
+                       if isinstance(item, Mapping) and is_lending_loading(item)})
+        if (not entries or any(not isinstance(item, Mapping) for item in entries)
+                or not product.get("product_id") or source.get("productId") != product["product_id"]
+                or source.get("productCategory") != product.get("category")):
+            valid = False
+    affected = set().union(*marked)
+    if affected and len(sources) > 1:
+        # The cleaned detail can omit unrelated fields such as provider links.
+        # Both retained representations must identify the same charges.
+        valid = (valid and marked[0] == marked[1]
+                 and detail["lendingRates"] == clean_value(sources[1]["lendingRates"]))
+    return detail if valid else None, affected
+
+
+def _lending_sources(products, restricted_products):
+    groups = {}
+    for product in products:
+        if isinstance(product, Mapping) and product.get("dataset") == "Mortgage":
+            groups.setdefault(str(product.get("product_key") or ""), []).append(product)
+    result = {}
+    for key, group in groups.items():
+        details = [_lending_detail(product) for product in group]
+        affected = set().union(*(marked for _, marked in details))
+        if affected:
+            restricted_products.update(identity(p) for p in group)
+            # A conflict must quarantine the row identity too, even if only
+            # the conflicting observation contains the additive clause.
+            result[key] = (None, None, affected, [])
+        if not key or any(record is None for record, _ in details):
+            continue
+        first = group[0]
+        detail = details[0][0]
+        if any(identity(p) != identity(first) or p.get("product_name") != first.get("product_name")
+               or record != detail for p, (record, _) in zip(group[1:], details[1:])):
+            continue
+        # Do not retain or recompile entire mortgage books for ordinary days.
+        if not affected:
+            result[key] = (identity(first), None, set(), [])
+            continue
+        dataset = {field: [] for field in ("rates", "fees", "features", "eligibility", "constraints")}
+        append_bank_details(dataset, first, detail)
+        result[key] = (identity(first), detail, affected, dataset["rates"])
+    return result
+
+
+def _lending_projection(row, source, note, changes, unknown, restricted_products, seen):
+    ident = identity(row) if str(row.get("product_id") or "").strip() else "key:" + note["product_key"]
+    if (row.get("account_class") != "standard" or row.get("rate_type") == "DISCOUNT"
+            or row.get("rate") in (None, "")):
+        return row
+    if not source or source[0] != ident:
+        if source and source[2]:
+            restricted_products.add(ident)
+        # Missing historical detail is common. Retain one issue per
+        # product-day instead of accumulating a full receipt for every tier.
+        issue = unknown.setdefault(ident, {**note, "reason": "retained_lending_detail_unavailable_or_ambiguous"})
+        issue["unresolved_count"] = issue.get("unresolved_count", 0) + 1
+        return row
+    _, detail, marked, candidates = source
+    if not marked:
+        return row
+    # A repaired charge has no payable rate to join on. Match its retained
+    # non-price fields, plus the original ordinal where the export has one.
+    # Keep the full price comparison for every potential payable sibling.
+    compatible = [{**candidate, "rate": row["rate"]} if candidate["rate_index"] in marked else candidate
+                  for candidate in candidates]
+    matches = _matching_candidates(row, compatible)
+    if len(matches) != 1 or (ident, matches[0]["rate_index"]) in seen:
+        _unknown(unknown, ident, note, row, "retained_lending_mapping_unresolved", detail)
+        return row
+    ordinal = matches[0]["rate_index"]
+    seen.add((ident, ordinal))
+    if ordinal not in marked:
+        return row
+    changes.append({**note, "action": "exclude_lending_loading", "row_sha256": digest(row),
+                    "details_sha256": digest(detail),
+                    "source_rates": [{"index": ordinal, "sha256": digest(detail["lendingRates"][ordinal - 1])}]})
+    return {**row, "rate": "", "comparison_rate": "", "public_rate_disposition": "adjustment"}
 
 
 def project_standard_history_rows(banks, run_date):
@@ -119,9 +220,16 @@ def project_standard_history_rows(banks, run_date):
     # Source restriction evidence survives an incomplete flattened-rate export.
     restricted_products = {identity(product) for product, _details, restricted, _rates in sources.values()
                            if restricted}
+    lending = _lending_sources(banks.get("products") or [], restricted_products)
+    seen = set()
     rates, changes, unknown = [], [], {}
     for row in banks.get("rates") or []:
         if not isinstance(row, Mapping):
+            continue
+        if row.get("dataset") == "Mortgage":
+            key = str(row.get("product_key") or "")
+            rates.append(_lending_projection(row, lending.get(key), {"date": run_date, "product_key": key},
+                                             changes, unknown, restricted_products, seen))
             continue
         rates.append(row)
         if row.get("dataset") != "Savings":
