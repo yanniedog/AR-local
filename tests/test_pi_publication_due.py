@@ -314,7 +314,8 @@ def test_backfill_keeps_full_child_and_cleanup_inside_queue():
     workflow = Path(__file__).resolve().parents[1] / ".github/workflows/pi-payload-backfill.yml"
     text = workflow.read_text(encoding="utf-8")
     assert 'startswith("details-"+env.D+"-")' in text
-    assert 'unit 3000 --publish' in text
-    assert 'SECONDS + $1 + 90 > BUDGET' in text
-    assert 'unit 180 --verify-current --pending-since "$FROM"' in text
+    worker = (workflow.parents[2] / "deploy/pi/payload-backfill-worker.sh").read_text(encoding="utf-8")
+    assert 'unit 3000 --publish' in worker
+    assert 'SECONDS + $1 + 90 > BUDGET' in worker
+    assert 'unit 180 --verify-current --pending-since "$FROM"' in worker
     assert 'scripts/pi_ingest_manifest_check.py --public-receipt' in text
