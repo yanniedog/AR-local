@@ -61,7 +61,7 @@ def classify(exit_code: int, stage: str = "verify") -> dict:
             "title": TITLE_SSH,
             "active": True,
             "scope": (
-                "Restricted transport/auth failed (User ar-local-ci). "
+                "Restricted transport/auth failed (User ar-local-watchdog). "
                 "Commission per docs/CI_PI_ACCESS.md before treating as checkout drift."
             ),
         }

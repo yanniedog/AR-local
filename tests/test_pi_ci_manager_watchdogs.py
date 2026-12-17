@@ -57,7 +57,8 @@ def accepted():
                 last_plan=PLAN, acceptance="POST_SWITCH_D027_VERIFIED", manager_watchdogs=dict(OFF))
 
 
-def test_installed_status_samples_manager_after_immutable_release_proof(tmp_path, monkeypatch):
+@pytest.mark.parametrize("transition", ["stable", "missing", "mismatch", "pointer", "permanent"])
+def test_installed_status_samples_manager_after_immutable_release_proof(tmp_path, monkeypatch, transition):
     receipts = tmp_path / "accepted"
     receipts.mkdir()
     (receipts / "current.json").touch()
@@ -72,14 +73,35 @@ def test_installed_status_samples_manager_after_immutable_release_proof(tmp_path
     }
     calls = []
     monkeypatch.setattr(status, "STATE", tmp_path)
-    monkeypatch.setattr(status.release, "read", lambda path, *args: reads[path])
+    terminal = tmp_path / "completed" / (PLAN + ".json")
+    pointer = receipts / "current.json"
+    pauses = []
+
+    def read(path, *args):
+        if path == terminal and (not pauses or transition == "permanent"):
+            if transition == "missing":
+                raise FileNotFoundError(path)
+            if transition in {"mismatch", "permanent"}:
+                return reads[path] | {"accepted_release_sha256": "a" * 64}
+        if path == pointer and transition == "pointer" and calls and not pauses:
+            return reads[path] | {"plan": "e" * 64}
+        return reads[path]
+
+    monkeypatch.setattr(status.release, "read", read)
+    monkeypatch.setattr(status.time, "sleep", pauses.append)
     monkeypatch.setattr(status, "check_profile", lambda profile: None)
     monkeypatch.setattr(status.release, "verify_tree", lambda *args: calls.append("tree"))
     units = accepted()["units"]
     monkeypatch.setattr(status, "properties", lambda unit, fields: units[unit])
     monkeypatch.setattr(status, "require_manager_watchdogs_off", lambda: calls.append("manager") or dict(OFF))
-    assert status.check_snapshot(status.snapshot(), HEAD)["manager_watchdogs"] == OFF
-    assert calls == ["tree", "manager"]
+    if transition == "permanent":
+        with pytest.raises(ValueError, match="terminal restoration proof"):
+            status.snapshot()
+        assert not calls and 0 < sum(pauses) <= 10
+    else:
+        assert status.check_snapshot(status.snapshot(), HEAD)["manager_watchdogs"] == OFF
+        assert calls == ["tree", "manager"] * (2 if transition == "pointer" else 1)
+        assert len(pauses) == (0 if transition == "stable" else 1)
 
 
 @pytest.mark.parametrize("fault,expected", [

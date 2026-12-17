@@ -3,6 +3,7 @@ import hashlib
 import json
 import stat
 import os
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -222,7 +223,6 @@ def test_root_approvals_require_exact_integer_schema_version(monkeypatch, versio
 def test_installer_entrypoint_rejects_before_payload_import_or_install(tmp_path):
     import os
     import shutil
-    import subprocess
     if os.name != 'posix' or not Path('/usr/bin/python3').exists() or not shutil.which('bash'):
         pytest.skip('actual POSIX bash installer entrypoint is qualified on Linux')
     source = Path(__file__).resolve().parents[1] / 'deploy/pi/install-ci-access.sh'
@@ -280,7 +280,9 @@ def staging_validator(monkeypatch, tmp_path):
     installer.write_bytes(b"# reviewed installer bytes\n")
     payload.write_bytes(b"raise RuntimeError('payload must never execute during trust validation')\n")
     approval = tmp_path / "staging-approval.json"
-    approval.write_bytes(encoded({"schema_version": 1, "source_commit": "a" * 40, "files": {
+    approval.write_bytes(encoded({"schema_version": 2, "account": "ar-local-ci",
+        "ssh_connections": [{"host": "runner.test", "addr": "192.0.2.9", "laddr": "192.0.2.10", "lport": 22}],
+        "source_commit": "a" * 40, "files": {
         installer.name: digest(installer.read_bytes()), payload.name: digest(payload.read_bytes())}}))
     files = {installer, payload, approval}
     overrides = {}
@@ -396,7 +398,7 @@ def test_watchdog_control_does_not_read_deployment_input(monkeypatch, capsys):
 
 def test_watchdog_and_deployment_staging_approvals_are_not_interchangeable(staging_validator):
     validate, installer, _, approval, _ = staging_validator
-    with pytest.raises(ValueError, match="watchdog approval"):
+    with pytest.raises(ValueError, match="account-bound staging approval"):
         validate(str(installer), str(approval), digest(approval.read_bytes()), "ar-local-watchdog")
     approval.write_bytes(encoded(dict(json.loads(approval.read_bytes()), account="ar-local-watchdog")))
     validate(str(installer), str(approval), digest(approval.read_bytes()), "ar-local-watchdog")
@@ -404,14 +406,65 @@ def test_watchdog_and_deployment_staging_approvals_are_not_interchangeable(stagi
         validate(str(installer), str(approval), digest(approval.read_bytes()), "ar-local-ci")
 
 
-def test_installer_checks_ssh_config_before_account_or_sudoers_install():
+def test_installer_serializes_preflight_and_checks_real_groups_before_install():
     script = (Path(__file__).resolve().parents[1] / "deploy/pi/install-ci-access.sh").read_text()
-    assert 'PermitUserEnvironment no' not in script.split("Match User $account", 1)[1].split("Match all", 1)[0]
-    assert script.index("\nverify_ssh_policy\n") < script.index('install -o root')
-    assert script.index('sshd -t -f "$tmp/sshd"') < script.index('install -o root')
-    assert script.index('sshd_config.d/80-$account.conf"') < script.index('/usr/sbin/useradd --system')
+    lock = script.index("/usr/bin/flock -xn 9")
+    assert script.index("exec 9</etc/ssh") < lock < script.index("if path.exists()") < script.index("getent passwd")
+    assert "exec 9<&-" not in script and "flock -u" not in script
+    assert "sshd_config" not in script and "Match all" not in script
+    assert "Match User $2" in script and "PermitUserEnvironment no" not in script
+    check = 'verify_ssh_policy "$account" "$contexts"'
+    assert script.index(check) < script.index('/usr/sbin/useradd --system') < script.index('--shell /usr/sbin/nologin')
+    assert script.index('/usr/bin/id -Gn') < script.rindex(check) < script.index('install -o root')
+    assert script.index('visudo -cf /etc/sudoers') < script.index('/usr/sbin/usermod --shell')
     assert '"/etc/ssh/{account}-authorized-keys"' in script
     assert '$account ALL=(root) NOPASSWD: /usr/local/sbin/$account-control ""' in script
+
+
+@pytest.mark.skipif(not Path("/usr/bin/flock").is_file(), reason="native directory lock requires Linux flock")
+def test_installation_lock_refuses_overlap_and_releases_on_exit(tmp_path):
+    import fcntl
+
+    source = (Path(__file__).resolve().parents[1] / "deploy/pi/install-ci-access.sh").read_text()
+    lock = source[source.index("exec 9</etc/ssh"):source.index("staging=${0%/*}")]
+    # Exercise only the real lock fragment on a temporary directory.
+    argv = ["bash", "-ec", lock.replace("/etc/ssh", '"$1"'), "lock", str(tmp_path)]
+    directory = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        denied = subprocess.run(argv, capture_output=True, text=True, timeout=5)
+        assert denied.returncode == 2 and "exclusive CI access installation lock" in denied.stderr
+    finally:
+        os.close(directory)
+    subprocess.run(argv, check=True, timeout=5)
+    subprocess.run(argv, check=True, timeout=5)
+
+
+@pytest.mark.parametrize("change", [
+    {"addr": "127.0.0.1"}, {"addr": "::1"}, {"laddr": "0.0.0.0"}, {"laddr": "host.test"},
+    {"addr": "fe80::1%lo"}, {"host": "runner.test,user=other"}, {"lport": True},
+    {"lport": 0}, {"lport": 65536}, {"other": "unreviewed"},
+])
+def test_staging_requires_actual_reviewed_ssh_connections(staging_validator, change):
+    validate, installer, _, approval, _ = staging_validator
+    data = json.loads(approval.read_bytes())
+    data["ssh_connections"][0].update(change)
+    approval.write_bytes(encoded(data))
+    with pytest.raises(ValueError):
+        validate(str(installer), str(approval), digest(approval.read_bytes()))
+
+
+def test_staging_binds_client_and_server_for_dns_and_numeric_matching(staging_validator):
+    validate, installer, _, approval, _ = staging_validator
+    assert validate(str(installer), str(approval), digest(approval.read_bytes())) == [
+        "host=192.0.2.9,addr=192.0.2.9,laddr=192.0.2.10,lport=22",
+        "host=runner.test,addr=192.0.2.9,laddr=192.0.2.10,lport=22",
+    ]
+    approved = json.loads(approval.read_bytes())
+    for change in ({"ssh_connections": []}, {"schema_version": 1}):
+        approval.write_bytes(encoded(approved | change))
+        with pytest.raises(ValueError):
+            validate(str(installer), str(approval), digest(approval.read_bytes()))
 
 
 def test_watchdog_staging_approval_rejects_ambiguous_account(staging_validator):
@@ -425,8 +478,6 @@ def test_watchdog_staging_approval_rejects_ambiguous_account(staging_validator):
 @pytest.mark.parametrize("account", ["ar-local-ci", "ar-local-watchdog"])
 def test_installer_requires_the_effective_account_policy(account):
     script = (Path(__file__).resolve().parents[1] / "deploy/pi/install-ci-access.sh").read_text()
-    check_at = script.index('verify_ssh_policy "$account"')
-    assert script.index('sshd_config.d/80-$account.conf"') < check_at < script.index("/usr/sbin/useradd --system")
     source = script.split("<<'SSH_POLICY'\n", 1)[1].split("\nSSH_POLICY", 1)[0]
     namespace = {"__name__": "test_policy"}
     exec(compile(source, "installer-effective-policy", "exec"), namespace)
@@ -434,7 +485,7 @@ def test_installer_requires_the_effective_account_policy(account):
     allowed = (
         "authenticationmethods publickey\npubkeyauthentication yes\n"
         "passwordauthentication no\nkbdinteractiveauthentication no\n"
-        "disableforwarding yes\npermittty no\npermituserrc no\n"
+        "disableforwarding yes\npermittunnel no\npermittty no\npermituserrc no\n"
         "permituserenvironment no\nforcecommand none\n"
         "authorizedkeyscommand none\ntrustedusercakeys none\n"
         f"authorizedkeysfile /etc/ssh/{account}-authorized-keys\n"
@@ -451,6 +502,7 @@ def test_installer_requires_the_effective_account_policy(account):
         allowed.replace(account, other),
         allowed.replace("trustedusercakeys none", "trustedusercakeys /etc/ssh/site-ca"),
         allowed.replace("permittty no", "permittty yes"),
+        allowed.replace("permittunnel no", "permittunnel yes"),
         allowed.replace("disableforwarding yes\n", ""),
         allowed.replace("forcecommand none", "forcecommand internal-sftp"),
         allowed.replace("authorizedkeyscommand none", "authorizedkeyscommand /usr/local/bin/key"),
@@ -458,3 +510,18 @@ def test_installer_requires_the_effective_account_policy(account):
     ):
         with pytest.raises(ValueError, match="effective SSH"):
             check(account, policy)
+
+    contexts = ["host=192.0.2.9,addr=192.0.2.9,laddr=192.0.2.10,lport=22",
+                "host=runner.test,addr=192.0.2.9,laddr=192.0.2.10,lport=22"]
+    calls = []
+
+    def read(argv, *, text, timeout):
+        assert text and timeout > 0
+        calls.append(argv)
+        return allowed.replace("permittty no", "permittty yes") if "host=runner.test," in argv[-1] else allowed
+
+    namespace["subprocess"] = SimpleNamespace(check_output=read)
+    with pytest.raises(ValueError, match="permittty"):
+        namespace["verify_connections"](account, "\n".join(contexts))
+    assert calls == [["/usr/sbin/sshd", "-T"]] + [
+        ["/usr/sbin/sshd", "-T", "-C", f"user={account},{context}"] for context in contexts]
