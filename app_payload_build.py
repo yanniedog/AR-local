@@ -218,7 +218,7 @@ def build_payload(
     if executable_v4_root is not None:
         from cdr_terms.executable_v4_contract import require_publication_ready
         require_publication_ready()
-    # Only the rolling release ships separate search/aggregate history assets.
+    # The rolling build produces search and aggregate history for both aliases.
     # Every core, including a standalone dated core, embeds exact-tier history.
     data = _compute_payload(
         exports_dir,

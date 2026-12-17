@@ -345,7 +345,10 @@ def publish_payload(
     pre_promotion_guard: Callable[[], None] | None = None,
     pre_promotion_fence: Callable[[], ContextManager] | None = None,
 ) -> bool:
-    """Upload manifest + core + details to the rolling release. Returns True on upload.
+    """Publish or verify a compatibility alias, with its manifest written last.
+
+    Dated aliases keep data copies. For the rolling alias a selected revision
+    already supplies every data URL. Verify it before changing the selector.
 
     Token-gated: with no gh/auth it prints a message and returns False (a no-op),
     unless ``require_token`` is set, in which case it raises. ``force`` overrides the

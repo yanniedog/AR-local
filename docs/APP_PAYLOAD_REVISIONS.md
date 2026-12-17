@@ -76,6 +76,12 @@ checks the selected index, generation, exact encrypted revision manifest and
 every immutable asset against the staged bytes. A retained rolling copy must
 still authenticate. Selection is checked again at promotion and on retries.
 
+If the reviewed history compiler changes, an old readiness receipt cannot
+authorize a retry. Rebuild from the same selected export only after matching
+the observation, date and contract digest. Preserve the old immutable bytes
+and issue a new revision for changed content. A malformed receipt, changed
+source or broken compiler pin still blocks reuse.
+
 Download v1 data using the selected manifest's immutable URLs. The
 [app-data service](../services/app-data/README.md) can also recover the nine
 legacy v1 routes for a selected revision. New v2 insight URLs use the
@@ -106,9 +112,8 @@ Returning to an earlier bundle creates a new revision with the current parent.
 
 The legacy refresher refuses to regenerate an index after public revision
 adoption, including when an environment flag was accidentally omitted. Legacy
-alias writes cannot downgrade a revision-aware manifest, and pruning only acts
-on the rolling alias. Immutable revision and legacy-preservation releases are
-never pruned by this publisher.
+alias writes cannot downgrade a revision-aware manifest. Normal publication
+never prunes rolling, dated, revision or preservation releases.
 
 ## Verification
 
