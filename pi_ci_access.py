@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 CONTROL = "/usr/local/sbin/ar-local-ci-control"
+WATCHDOG_CONTROL = "/usr/local/sbin/ar-local-watchdog-control"
 ADAPTER = Path("/usr/local/lib/ar-local-ci/pi_ci_activate.py")
 RUNTIME = Path('/etc/ar-local/ci-runtime.json')
 LIBRARY = Path('/usr/local/lib/ar-local-ci')
@@ -320,9 +321,32 @@ def control_main() -> int:
     return 0
 
 
+def watchdog_login(argv: list[str]) -> int:
+    """A separate login shell. Never parse requests using deployment grammar."""
+    if argv != ["-c", "status"]:
+        raise ValueError("watchdog accepts only status")
+    result = subprocess.run(["/usr/bin/sudo", "-n", "--", WATCHDOG_CONTROL],
+                            stdin=subprocess.DEVNULL, env=ENV, cwd="/", text=True,
+                            timeout=120, shell=False, close_fds=True)
+    return result.returncode
+
+
+def watchdog_control() -> int:
+    """No arguments, request body, plan selection or deployment dispatch."""
+    if os.geteuid() != 0 or len(sys.argv) != 1 or os.environ.get("SUDO_USER") != "ar-local-watchdog":
+        raise ValueError("status requires the dedicated watchdog sudo entry")
+    print(json.dumps(status(), sort_keys=True), flush=True)
+    return 0
+
+
 def main() -> int:
     try:
-        return control_main() if Path(sys.argv[0]).name == "ar-local-ci-control" else login_main(sys.argv[1:])
+        entry = Path(sys.argv[0]).name
+        if entry == "ar-local-watchdog-login":
+            return watchdog_login(sys.argv[1:])
+        if entry == "ar-local-watchdog-control":
+            return watchdog_control()
+        return control_main() if entry == "ar-local-ci-control" else login_main(sys.argv[1:])
     except (ValueError, RuntimeError, OSError, TypeError, KeyError, subprocess.SubprocessError) as error:
         print(json.dumps({"result": "BLOCKED", "reason": str(error)}), flush=True)
         return 2

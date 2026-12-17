@@ -11,22 +11,51 @@ from pi_ci_activate import (PRODUCTION, STATE, RUNTIME, PROFILE_UNITS, MANAGER_W
                             check_profile, properties, require_manager_watchdogs_off)
 
 
+class _AcceptancePending(ValueError):
+    """The activation worker publishes current.json before finalization proves restoration."""
+
+
 def snapshot():
     deadline = time.monotonic() + 75
+
     def guard():
         if time.monotonic() >= deadline:
             raise RuntimeError('read-only snapshot deadline reached')
+
     profile = release.read(RUNTIME)
     check_profile(profile)
+    pointer = STATE / 'accepted/current.json'
     try:
-        (STATE / 'accepted/current.json').lstat()
+        pointer.lstat()
     except FileNotFoundError:
         # Commissioned runtime (profile and queue closure verified) before the
         # first accepted activation. Distinct from OBSERVED, so check_snapshot()
         # never treats it as an accepted deployment.
         return dict(schema='ar-local-ci-snapshot-v1', result='COMMISSIONED_NOT_ACCEPTED',
                     effective_profile_verified=True, acceptance='NONE')
-    current = release.read(STATE / 'accepted/current.json')
+    # Re-sample the whole observation when publication crosses a read. A missing
+    # or incomplete terminal proof must never yield success or a cached result.
+    retries = 20
+    for attempt in range(retries + 1):
+        guard()
+        current = release.read(pointer)
+        try:
+            result = _observe(current, guard)
+            if release.read(pointer) == current:
+                guard()
+                return result
+        except _AcceptancePending:
+            if attempt == retries:
+                raise
+        except (ValueError, FileNotFoundError):
+            if release.read(pointer) == current:
+                raise
+        if attempt == retries:
+            raise ValueError('accepted release changed during verification')
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+
+
+def _observe(current, guard):
     if (current.get('schema') != 'ar-local-ci-accepted-v1'
             or not release.COMMIT.fullmatch(str(current.get('commit', '')))
             or not release.HEX.fullmatch(str(current.get('release_sha256', '')))):
@@ -37,11 +66,14 @@ def snapshot():
     plan = current.get('plan')
     if not isinstance(plan, str) or not release.HEX.fullmatch(plan):
         raise ValueError('accepted release lacks exact terminal plan')
-    completed = release.read(STATE / 'completed' / (plan + '.json'))
+    try:
+        completed = release.read(STATE / 'completed' / (plan + '.json'))
+    except (FileNotFoundError, json.JSONDecodeError) as error:
+        raise _AcceptancePending('independent terminal restoration proof is unavailable') from error
     if (completed.get('plan') != plan or completed.get('result') != 'PASS'
             or completed.get('accepted_release_sha256') != current['release_sha256']
             or completed.get('restored_timers') is not True):
-        raise ValueError('independent terminal restoration proof is unavailable')
+        raise _AcceptancePending('independent terminal restoration proof is unavailable')
     # No Git, hooks, configuration, imports or source execution occurs here.
     release.verify_tree(PRODUCTION, descriptor, guard)
     with ThreadPoolExecutor(max_workers=4) as pool:
