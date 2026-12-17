@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 
-from cdr_clean_export import append_bank_details, clean_value
+from cdr_clean_export import append_bank_details, clean_value, text
 from cdr_savings_conditions import winner_rate_evidence
 from cdr_lending_disclosures import is_lending_loading
 
@@ -114,12 +114,36 @@ def _unknown(unknown, product_identity, note, row, reason, details=None):
     issue.setdefault("unresolved_rows", []).append(evidence)
 
 
+class _DisclosureDepthError(ValueError):
+    """A retained mortgage record cannot be safely inspected."""
+
+
+def _check_depth(record):
+    # Bound recursive cleaning, equality and JSON hashing, including records
+    # supplied already decoded. Keep one iterator per level, regardless of width.
+    stack = [iter(record.values())]
+    while stack:
+        for value in stack[-1]:
+            if isinstance(value, (dict, list)):
+                if len(stack) >= 64:
+                    raise _DisclosureDepthError("Excessive retained lending disclosure depth")
+                stack.append(iter(value.values() if isinstance(value, dict) else value))
+                break
+        else:
+            stack.pop()
+
+
 def _record(raw):
     try:
         parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except RecursionError as exc:
+        raise _DisclosureDepthError("Excessive retained lending disclosure depth") from exc
     except (ValueError, TypeError):
         return {}
-    return parsed if isinstance(parsed, Mapping) else {}
+    if not isinstance(parsed, Mapping):
+        return {}
+    _check_depth(parsed)
+    return parsed
 
 
 def _lending_detail(product):
@@ -127,7 +151,8 @@ def _lending_detail(product):
     raw_capture = product.get("public_pricing_source_json")
     sources = [detail]
     if raw_capture:
-        sources.append(_record(_record(raw_capture).get("record")))
+        record = _record(raw_capture).get("record")
+        sources.append(record if isinstance(record, Mapping) else _record(record))
     marked = []
     valid = True
     for source in sources:
@@ -136,14 +161,17 @@ def _lending_detail(product):
         marked.append({i for i, item in enumerate(entries, 1)
                        if isinstance(item, Mapping) and is_lending_loading(item)})
         if (not entries or any(not isinstance(item, Mapping) for item in entries)
-                or not product.get("product_id") or source.get("productId") != product["product_id"]
-                or source.get("productCategory") != product.get("category")):
+                or not product.get("product_id")
+                or text(source.get("productId") or source.get("id")) != product["product_id"]
+                or text(source.get("productCategory") or source.get("category")) != product.get("category")):
             valid = False
     affected = set().union(*marked)
+    if not valid:
+        return None, affected
     if affected and len(sources) > 1:
         # The cleaned detail can omit unrelated fields such as provider links.
         # Both retained representations must identify the same charges.
-        valid = (valid and marked[0] == marked[1]
+        valid = (marked[0] == marked[1]
                  and detail["lendingRates"] == clean_value(sources[1]["lendingRates"]))
     return detail if valid else None, affected
 
@@ -155,7 +183,13 @@ def _lending_sources(products, restricted_products):
             groups.setdefault(str(product.get("product_key") or ""), []).append(product)
     result = {}
     for key, group in groups.items():
-        details = [_lending_detail(product) for product in group]
+        try:
+            details = [_lending_detail(product) for product in group]
+        except _DisclosureDepthError:
+            # Never infer an ordinary price from a disclosure we could not inspect.
+            restricted_products.update(identity(product) for product in group)
+            result[key] = (None, None, True, [])
+            continue
         affected = set().union(*(marked for _, marked in details))
         if affected:
             restricted_products.update(identity(p) for p in group)

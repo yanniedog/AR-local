@@ -69,7 +69,7 @@ def exclusion_reason(row: Mapping[str, Any], *, public_rates_enabled: bool = Fal
     from cdr_public_rates_legacy import ADJUSTMENTS
     if row.get("rate") is None or str(row.get("rate")).strip() in {"", "null", "None"}:
         if (section == "Mortgage" and row.get("public_rate_disposition") == "adjustment"
-                and row.get("repayment_type") == "INTEREST_ONLY" and row.get("rate_type") not in ADJUSTMENTS):
+                and row.get("repayment_type") == "INTEREST_ONLY"):
             return "lending_adjustment"
         return "no_rate"
     if public_rates_enabled and row.get("rate_type") in ADJUSTMENTS or section == 'Mortgage' and row.get('rate_type') == 'DISCOUNT':
@@ -170,7 +170,7 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
         try:
             if not isinstance(json.loads(product.get("details_json") or "null"), dict):
                 malformed_details.append(number)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             malformed_details.append(number)
     return {
         "accounting": payload_accounting(products, rates), "provider_products": dict(by_provider),

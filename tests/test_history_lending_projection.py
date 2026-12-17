@@ -56,7 +56,14 @@ def test_historical_loading_never_wins_or_moves(tmp_path, retained, ordinal):
     assert audit["excluded_lending_loadings"] == 1
     change, = audit["records"]
     assert change["action"] == "exclude_lending_loading"
-    assert change["source_rates"][0]["index"] == 2
+    def sha256(value):
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        return hashlib.sha256(encoded).hexdigest()
+
+    detail = json.loads(original["products"][0]["details_json"])
+    assert change["row_sha256"] == sha256(original["rates"][1])
+    assert change["details_sha256"] == sha256(detail)
+    assert change["source_rates"] == [{"index": 2, "sha256": sha256(detail["lendingRates"][1])}]
     assert change["date"] == "2026-12-15"
     assert retained == original
 
@@ -193,3 +200,62 @@ def test_all_cohort_projection_preserves_the_evidence_and_other_prices(retained)
     for price in ("0", "0.0040", "0.04"):
         charge["rate"] = price
         assert payable_rows([product], [base, charge])[1]["rate"] == price
+
+
+@pytest.mark.parametrize("fault", ["missing", "missing_raw", "decoder_depth", "clean_depth"])
+def test_unreadable_retained_copies_cannot_authorise_a_price(retained, fault):
+    from app_payload_history_projection import payable_rows
+
+    product, = retained["products"]
+    detail = json.loads(product["details_json"])
+    capture = json.loads(product["public_pricing_source_json"])
+    if fault == "decoder_depth":
+        product["details_json"] = '{"extra":' + "[" * 4000 + "0" + "]" * 4000 + "}"
+    elif fault == "clean_depth":
+        nested = 0
+        for _ in range(128):
+            nested = [nested]
+        capture["record"]["lendingRates"][1]["extra"] = nested
+        product["public_pricing_source_json"] = json.dumps(capture)
+    elif fault == "missing_raw":
+        del capture["record"]["lendingRates"]
+        product["public_pricing_source_json"] = json.dumps(capture)
+    else:
+        del detail["lendingRates"]
+        product["details_json"] = json.dumps(detail)
+    _, audit = project_standard_history_rows(retained, "2026-12-16")
+    assert audit["restricted_products"] and set(audit["unknown"]) == audit["restricted_products"]
+    assert not audit["changes"]
+    with pytest.raises(ValueError, match="retained lending"):
+        payable_rows(retained["products"], retained["rates"])
+
+
+@pytest.mark.parametrize("primary,alias", [("productId", "id"), ("productCategory", "category")])
+def test_matching_source_aliases_and_conflicting_primary_identity(retained, primary, alias):
+    from app_payload_history_projection import payable_rows
+
+    product, = retained["products"]
+    detail = json.loads(product["details_json"])
+    capture = json.loads(product["public_pricing_source_json"])
+    for record in (detail, capture["record"]):
+        record[alias] = record.pop(primary)
+    product.update(details_json=json.dumps(detail), public_pricing_source_json=json.dumps(capture))
+    base, loading = payable_rows(retained["products"], retained["rates"])
+    assert base == retained["rates"][0] and loading["rate"] == ""
+    detail[primary] = "different"
+    product["details_json"] = json.dumps(detail)
+    with pytest.raises(ValueError, match="retained lending"):
+        payable_rows(retained["products"], retained["rates"])
+
+
+def test_adjustment_type_does_not_hide_a_proven_charge(retained):
+    from cdr_quality_accounting import audit_rows
+
+    product, = retained["products"]
+    detail = json.loads(product["details_json"])
+    capture = json.loads(product["public_pricing_source_json"])
+    for record in (detail, capture["record"]):
+        record["lendingRates"][1]["lendingRateType"] = "INTRODUCTORY"
+    product.update(details_json=json.dumps(detail), public_pricing_source_json=json.dumps(capture))
+    retained["rates"][1]["rate_type"] = "INTRODUCTORY"
+    assert audit_rows(**retained)["accounting"]["exclusions"] == {"lending_adjustment": 1}
