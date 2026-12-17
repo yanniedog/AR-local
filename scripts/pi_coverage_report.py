@@ -1,5 +1,8 @@
 """Bounded, read-only Pi coverage diagnostics; no URLs or response bodies emitted."""
 import collections
+from contextlib import contextmanager
+from datetime import date
+import hashlib
 import json
 import os
 import re
@@ -45,27 +48,47 @@ def readonly_fd(path, *, directory=False):
         os.close(current)
 
 
-def run_names(path):
-    if sys.platform != "linux":
-        return os.listdir(path)
-    fd = readonly_fd(path, directory=True)
+@contextmanager
+def entries(path):
+    fd = readonly_fd(path, directory=True) if sys.platform == "linux" else None
     try:
-        return os.listdir(fd)
+        with os.scandir(path if fd is None else fd) as listing:
+            yield listing
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
-def load(path, limit=4 << 20, *, missing=None):
+def valid_day(name):
+    try:
+        return (isinstance(name, str) and name.startswith("20") and
+                date.fromisoformat(name).isoformat() == name)
+    except ValueError:
+        return False
+
+
+def run_names(path):
+    with entries(path) as listing:
+        return [entry.name for entry in listing
+                if valid_day(entry.name) and entry.is_dir(follow_symlinks=False)]
+
+
+def load(path, limit=4 << 20, *, missing=None, record=None):
     try:
         with os.fdopen(readonly_fd(path), "rb") as handle:
             data = handle.read(limit + 1)
-        return json.loads(data) if len(data) <= limit else None
+        if len(data) > limit:
+            return None
+        if record is not None and (record.get("bytes") != len(data)
+                                   or record.get("sha256") != hashlib.sha256(data).hexdigest()):
+            return None
+        return json.loads(data)
     except FileNotFoundError:
         return missing
     except OSError as error:
         DENIED.append(error)
         return None
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -157,7 +180,7 @@ def status_report(status):
 def journal_report(path):
     """Use one known journal, never sum natural/revision copies of the same failures."""
     rows, providers = [], collections.Counter()
-    known, capped = True, False
+    capped = False
     try:
         with os.fdopen(readonly_fd(path), "rb") as handle:
             for index in range(5001):
@@ -165,26 +188,24 @@ def journal_report(path):
                 if not line:
                     break
                 if index == 5000 or len(line) > 64 << 10:
-                    known, capped = False, True
+                    capped = True
                     break
                 if not line.strip():
                     continue
                 try:
                     row = json.loads(line)
                 except ValueError:
-                    known = False
                     continue
                 if not isinstance(row, dict) or not isinstance(row.get("bank"), str):
-                    known = False
                     continue
                 providers[row["bank"]] += 1
                 rows.append(row)
     except OSError as error:
         DENIED.append(error)
-        known = False
+    # EOF in an append-only journal is a sample, never finalization evidence.
     report = status_report({"total": sum(providers.values()), "by_provider": dict(providers),
-                            "unresolved_requests": rows, "unresolved_requests_complete": known,
-                            "failure_provenance_complete": known})
+                            "unresolved_requests": rows, "unresolved_requests_complete": False,
+                            "failure_provenance_complete": False})
     report["capped"] = capped
     return report
 
@@ -197,7 +218,181 @@ def shape(node):
             for k, v in list(node.items())[:60]}
 
 
+def population_summary(value, day):
+    block = value.get("provider_population") if isinstance(value, dict) else None
+    if not isinstance(block, dict) or value.get("run_date") != day:
+        return "NOT_CHECKED"
+    status, findings = block.get("status"), block.get("findings")
+    if (status not in ("PASS", "WARN", "UNKNOWN") or not isinstance(findings, list)
+            or (status != "UNKNOWN" and block.get("unresolved_prior"))
+            or (status == "WARN") != bool(findings) or len(findings) > MAX_PROVIDERS):
+        return "NOT_CHECKED"
+    providers = []
+    for row in findings:
+        name = row.get("provider") if isinstance(row, dict) else None
+        if (not isinstance(name, str) or not name.strip() or name in providers
+                or row.get("code") != "provider_population_disappeared"
+                or row.get("severity") != "HIGH" or row.get("population_known") is not False
+                or row.get("disposition") != "UNVERIFIED_SOURCE_ABSENCE"
+                or any(count(row.get(k)) is None for k in ("products_prev", "products_curr",
+                                                          "rates_prev", "rates_curr"))):
+            return "NOT_CHECKED"
+        carried = row.get("carried_unresolved") is True or isinstance(row.get("historical_absence"), dict)
+        if not carried and (not row["products_prev"] or row["products_curr"] or row["rates_curr"]):
+            return "NOT_CHECKED"
+        providers.append(name)
+    return [(status, [safe(name, 64) for name in providers[:12]])]
+
+
+def digest(document, *omit):
+    material = {key: value for key, value in document.items() if key not in omit}
+    canonical = json.dumps(material, allow_nan=False, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256((canonical + "\n").encode()).hexdigest()
+
+
+def metadata_names(directory, pattern, maximum):
+    names = []
+    try:
+        with entries(directory) as listing:
+            for item in listing:
+                if not item.name.endswith(".json"):
+                    continue
+                name = item.name[:-5]
+                if (len(names) >= maximum or not re.fullmatch(pattern, name)
+                        or not item.is_file(follow_symlinks=False)):
+                    raise ValueError
+                names.append(name)
+    except FileNotFoundError:
+        pass
+    return names
+
+
+def metadata(path, limit=65536):
+    value = load(path, limit)
+    if not isinstance(value, dict):
+        raise ValueError
+    return value
+
+
+def selected_generation(directory, day, events):
+    """Mirror the bounded historical receipt chain without importing a writable checkout."""
+    decisions = {}
+    for name in metadata_names(directory, r"[0-9a-f]{64}", 16):
+        receipt = metadata(os.path.join(directory, name + ".json"))
+        prior, candidate = receipt["previous_generation_id"], receipt["candidate_generation_id"]
+        selected = receipt["selected"]
+        if (receipt["schema_version"] != 1 or receipt["observation_date"] != day
+                or digest(receipt) != name or type(selected) is not bool or prior == candidate
+                or events[prior]["event_digest"] != receipt["previous_event_digest"]
+                or events[candidate]["event_digest"] != receipt["candidate_event_digest"]):
+            raise ValueError
+        # A reconsidered refusal can have an acceptance for the same pair.
+        predecessor, outcomes = decisions.setdefault(candidate, (prior, set()))
+        if prior != predecessor or selected in outcomes:
+            raise ValueError
+        outcomes.add(selected)
+    if not events:
+        return None
+    initial = set(events) - set(decisions)
+    if len(initial) != 1:
+        raise ValueError
+    current = initial.pop()
+    while decisions:
+        ready = [key for key, (previous, _) in decisions.items() if previous == current]
+        accepted = [key for key in ready if True in decisions[key][1]]
+        if not ready or len(accepted) > 1 or (not accepted and len(ready) != len(decisions)):
+            raise ValueError
+        for key in ready:
+            del decisions[key]
+        if accepted:
+            current = accepted[0]
+    return current
+
+
+def selected_contract(state, day):
+    directory = os.path.join(state, "export-contracts-v2", day)
+    events = {}
+    for generation in metadata_names(directory, rf"obs-{day}-[0-9a-f]{{16}}", 8):
+        event = metadata(os.path.join(state, "ledger-v2", "events", day, generation + ".json"))
+        if (event["generation_id"] != generation or event["observation_date"] != day
+                or event["schema_version"] != 2 or event["ledger_state"] != "finalized"
+                or event["contract_path"] != f"export-contracts-v2/{day}/{generation}.json"
+                or digest(event, "event_digest") != event["event_digest"]):
+            raise ValueError
+        events[generation] = event
+    generation = selected_generation(os.path.join(state, "observation-selections-v1", day), day, events)
+    if generation is None:
+        return None
+    event = events[generation]
+    contract = metadata(os.path.join(directory, generation + ".json"), 16 << 20)
+    if (contract["schema_version"] != 2 or contract["generation_id"] != generation
+            or contract["observation_date"] != day or contract["observation_state"] != event["observation_state"]
+            or contract["contract_digest"] != event["contract_digest"]
+            or digest(contract, "contract_digest", "generation_id") != event["contract_digest"]):
+        raise ValueError
+    source = contract["source_path"]
+    revision = re.fullmatch(rf"runs/{day}/_revisions/([A-Za-z0-9_-]{{1,100}})/_exports", source)
+    if not revision and source != f"runs/{day}/_exports":
+        raise ValueError
+    marker_name = f"{day}.revision.{revision[1]}.json" if revision else f"{day}.done.json"
+    if contract["completion_marker_path"] != marker_name:
+        raise ValueError
+    marker = metadata(os.path.join(state, marker_name))
+    if (marker["finalization_schema_version"] != 2 or marker["run_date"] != day
+            or marker["generation_id"] != generation or marker["ledger_state"] != "finalized"
+            or marker["observation_state"] != event["observation_state"]
+            or marker["export_contract_path"] != event["contract_path"]
+            or marker["export_contract_digest"] != event["contract_digest"]
+            or marker["ledger_event_digest"] != event["event_digest"]):
+        raise ValueError
+    return contract, event["event_digest"]
+
+
+def selected_files(root):
+    day = os.path.basename(root)
+    if not valid_day(day) or os.path.basename(os.path.dirname(root)) != "runs":
+        return None
+    data = os.path.dirname(os.path.dirname(root))
+    state = os.path.join(data, "state")
+    binding = selected_contract(state, day)
+    missing = object()
+    pointer = load(os.path.join(state, "observation-pointers-v2", "latest-observation.json"), 65536, missing=missing)
+    if pointer is not missing:
+        if not isinstance(pointer, dict) or not valid_day(pointer.get("observation_date")):
+            raise ValueError
+        if pointer["observation_date"] == day:
+            if binding is None:
+                raise ValueError
+            contract, event_digest = binding
+            if (pointer["schema_version"] != 2 or pointer["generation_id"] != contract["generation_id"]
+                    or pointer["observation_state"] != contract["observation_state"]
+                    or pointer["ledger_event_digest"] != event_digest
+                    or pointer["marker_path"] != contract["completion_marker_path"]
+                    or pointer["export_path"] != contract["source_path"]):
+                raise ValueError
+    if binding is None:
+        return None
+    contract, _ = binding
+    directory = os.path.join(data, contract["source_path"])
+
+    def artifact(name, limit):
+        matching = [record for record in contract["artifacts"] if record["path"] == name]
+        if len(matching) == 1:
+            return load(os.path.join(directory, name), limit, record=matching[0])
+        return None
+
+    return artifact("ingest-status.json", 4 << 20), artifact("provider-population-report.json", 512 << 10)
+
+
 def day_report(root):
+    try:
+        selected = selected_files(root)
+    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+        return dict(status_report(None), source="selection-unverified", population="NOT_CHECKED"), None
+    if selected is not None:
+        status, population = selected
+        return dict(status_report(status), source="selected-ingest-status",
+                    population=population_summary(population, os.path.basename(root))), status
     # Only a missing file permits fallback. A broken export must remain unknown.
     missing = object()
     for directory in ("_exports", "banks"):
@@ -211,13 +406,7 @@ def day_report(root):
         report = journal_report(os.path.join(root, "banks", "failures.jsonl"))
         report["source"] = "primary-journal"
     value = load(os.path.join(root, "_exports", "provider-population-report.json"))
-    block = value.get("provider_population") if isinstance(value, dict) else None
-    report["population"] = "NOT_CHECKED"
-    if isinstance(block, dict) and value.get("run_date") == os.path.basename(root):
-        findings = block.get("findings")
-        if isinstance(findings, list) and isinstance(block.get("status"), str):
-            report["population"] = [(safe(block["status"]), [safe(f.get("provider"), 64)
-                                     for f in findings[:12] if isinstance(f, dict)])]
+    report["population"] = population_summary(value, os.path.basename(root))
     return report, status
 
 
@@ -228,7 +417,7 @@ def main(argv=None):
     runs = os.path.join(data, "runs")
     DENIED.clear()
     try:
-        dates = sorted(d for d in run_names(runs) if re.fullmatch(r"20\d\d-\d\d-\d\d", d))[-days:]
+        dates = sorted(run_names(runs))[-days:]
     except OSError as error:
         print("RUNS_UNREADABLE", safe(type(error).__name__))
         return 3
@@ -248,7 +437,7 @@ def main(argv=None):
             print("FAILURE_AGGREGATES", json.dumps(report["aggregates"])[:8000])
         names = set(report["providers"]) | {key[0] for key in report["samples"]}
         for name in sorted(names)[:MAX_PROVIDERS]:
-            number = report["providers"].get(name)
+            number = report["providers"].get(name) if report["total"] is not None else None
             if number == 0:
                 continue
             sample = ["%s/%s/%s x%d" % (*key[1:], n) for key, n in report["samples"].items() if key[0] == name][:16]
@@ -262,7 +451,7 @@ def main(argv=None):
     for pointer in ("latest-observation.json", "latest-complete.json"):
         value = load(os.path.join(data, "state", "observation-pointers-v2", pointer))
         print("POINTER", pointer, json.dumps({k: safe(value[k]) for k in
-              ("generation_id", "run_date", "state") if k in value}) if isinstance(value, dict) else "absent")
+              ("generation_id", "observation_date", "observation_state") if k in value}) if isinstance(value, dict) else "absent")
     if DENIED:
         print("PERMISSION_OR_READ_ERRORS", len(DENIED), type(DENIED[0]).__name__)
         return 3

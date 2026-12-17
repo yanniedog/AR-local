@@ -91,7 +91,6 @@ def test_installed_custody(monkeypatch, tmp_path, failure):
             assert login.trusted_file(f, digest) == b"content"
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux account and group checks")
 @pytest.mark.parametrize("uid,groups,group_name,members,allowed", [
     (0, [], login.ROLE, [], False),
     (1000, [1000, 27], login.ROLE, [], False),
@@ -101,18 +100,19 @@ def test_installed_custody(monkeypatch, tmp_path, failure):
     (1000, [1000], login.ROLE, [], True),
     (1000, [], login.ROLE, [login.ROLE], True),
 ])
-def test_dedicated_login_identity(monkeypatch, uid, groups, group_name, members, allowed):
-    import grp
-    import pwd
-    account = SimpleNamespace(pw_name=login.ROLE, pw_shell=str(login.LOGIN), pw_gid=1000)
+@pytest.mark.parametrize("other_gid", [1000, 1001])
+def test_dedicated_login_identity(monkeypatch, uid, groups, group_name, members, allowed, other_gid):
+    account = SimpleNamespace(pw_name=login.ROLE, pw_shell=str(login.LOGIN), pw_uid=uid, pw_gid=1000)
+    other = SimpleNamespace(pw_name="other", pw_uid=1001, pw_gid=other_gid)
+    group = SimpleNamespace(gr_name=group_name, gr_mem=members)
     fake_os = SimpleNamespace(getuid=lambda: uid, geteuid=lambda: uid, getgroups=lambda: groups,
                               getgid=lambda: 1000, getegid=lambda: 1000)
     monkeypatch.setattr(login, "os", fake_os)
     monkeypatch.setattr(login, "sys", SimpleNamespace(flags=SimpleNamespace(isolated=1, no_site=1, dont_write_bytecode=1)))
     monkeypatch.setattr(login, "__file__", str(login.LOGIN))
-    monkeypatch.setattr(pwd, "getpwuid", lambda _: account)
-    monkeypatch.setattr(grp, "getgrgid", lambda _: SimpleNamespace(gr_name=group_name, gr_mem=members))
-    if allowed:
+    monkeypatch.setitem(sys.modules, "pwd", SimpleNamespace(getpwuid=lambda _: account, getpwall=lambda: [account, other]))
+    monkeypatch.setitem(sys.modules, "grp", SimpleNamespace(getgrgid=lambda _: group))
+    if allowed and other_gid != account.pw_gid:
         login.check_identity()
     else:
         with pytest.raises(ValueError):
