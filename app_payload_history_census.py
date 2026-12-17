@@ -87,7 +87,7 @@ def _check_ancestry(revision):
         raise RevisionError("Invalid payload revision ancestry")
 
 
-def _edition(root, day, head, repo):
+def read_edition(root, day, head, repo):
     tag = revision_tag(day, head["revision"])
     manifest = decode_document(_read(root, tag, "manifest.json", MAX_DOCUMENT_BYTES, head["manifest_sha256"]))
     validate_manifest(manifest)
@@ -168,7 +168,7 @@ def capacity(existing, daily_new):
                 whole_days_without_pruning=max(0, remaining) // daily_new)
 
 
-def census(root, start=None, end=None, *, index_sha256, repo=DEFAULT_REPO, fingerprints=False):
+def read_index(root, *, index_sha256, repo=DEFAULT_REPO):
     root = root.resolve(strict=True)
     if not isinstance(index_sha256, str) or not HASH_RE.fullmatch(index_sha256):
         raise RevisionError("A trusted index SHA-256 is required")
@@ -180,6 +180,13 @@ def census(root, start=None, end=None, *, index_sha256, repo=DEFAULT_REPO, finge
     if (not dates or type(index.get("count")) is not int or index.get("count") != len(dates)
             or index.get("latest_date") != dates[-1] or set(index.get("revision_heads", {})) != set(dates)):
         raise RevisionError("Incomplete dates index or immutable revision coverage")
+    return index
+
+
+def census(root, start=None, end=None, *, index_sha256, repo=DEFAULT_REPO, fingerprints=False):
+    root = root.resolve(strict=True)
+    index = read_index(root, index_sha256=index_sha256, repo=repo)
+    dates = index["dates"]
     start = start or date.fromisoformat(dates[0])
     end = end or date.fromisoformat(dates[-1])
     absent = gaps(start, end, set(dates))
@@ -187,12 +194,12 @@ def census(root, start=None, end=None, *, index_sha256, repo=DEFAULT_REPO, finge
         if not start.isoformat() <= day <= end.isoformat():
             continue
         head = index["revision_heads"][day]
-        manifest, core = _edition(root, day, head, repo)
+        manifest, core = read_edition(root, day, head, repo)
         yield dict(date=day, revision=head["revision"], manifest_sha256=head["manifest_sha256"],
                    core_sha256=manifest["files"]["core"]["sha256"], counts=manifest.get("counts", {}),
                    asset_bytes=_asset_sizes(manifest), coverage=core.get("coverage"),
                    **_counts(core, fingerprints=fingerprints))
-    yield dict(index_sha256=digest(raw), start=start.isoformat(), end=end.isoformat(), missing_dates=absent,
+    yield dict(index_sha256=index_sha256, start=start.isoformat(), end=end.isoformat(), missing_dates=absent,
                verified_days=(end - start).days + 1 - len(absent))
 
 
