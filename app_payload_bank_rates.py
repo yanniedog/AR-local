@@ -165,6 +165,8 @@ def attach_history(core, observations, dates):
 def bank_rate_history_rows(core, exports_dir):
     """Encode tiers while yielding each selected day's rows to other reducers."""
     from app_payload_bank_catalogue import HistoricalCatalogue, RetainedEvidenceCache, UNKNOWN, StreamedRetainedEvidence
+    from app_payload_history_projection import RetainedLending
+
     observed = _history_dates(exports_dir, core["run_date"])
     if not observed:
         return
@@ -181,9 +183,14 @@ def bank_rate_history_rows(core, exports_dir):
     print(f"[app_payload] bank-rate history starting dates={len(observed)} run_date={core['run_date']}", flush=True)
     for position, day in enumerate(observed, 1):
         projected = StreamedRetainedEvidence(cache=evidence_cache)
-        banks = historical_banks(exports_dir, day, unavailable, sources, product_consumer=projected.consume)
-        rows = [row for row in (banks.get("rates") or [])
-                if isinstance(row, dict)]
+        lending = RetainedLending()
+
+        def consume(product):
+            projected.consume(product)
+            lending.consume(product)
+
+        banks = historical_banks(exports_dir, day, unavailable, sources, product_consumer=consume)
+        rows = lending.apply([row for row in (banks.get("rates") or []) if isinstance(row, dict)])
         sections = {}
         for section in VALID_SECTIONS:
             sections[section] = [project_history_rate(row, section) for row in rows

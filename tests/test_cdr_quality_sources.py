@@ -68,19 +68,20 @@ def test_same_count_and_product_key_cannot_conceal_different_real_details(tmp_pa
         audit_source(tmp_path, source)
 
 
-def test_old_audit_version_cannot_supply_new_detail_equality_proof(tmp_path):
+@pytest.mark.parametrize("old_version", [4, 7])
+def test_old_audit_version_cannot_supply_detail_or_payable_rate_proof(tmp_path, old_version):
     index = AuditIndex(tmp_path / "audit/index.sqlite")
-    result = {"key": "retained", "run_date": "2026-05-25", "fingerprint": "unchanged"}
+    result = {"key": "retained", "run_date": "2026-05-25", "fingerprint": "unchanged",
+              "excluded_rate_evidence": [], "products_without_published_rate_evidence": []}
     try:
         index.db.execute("INSERT INTO audits VALUES(?,?,?,?,?)", (
-            result["key"], result["run_date"], result["fingerprint"], 4,
+            result["key"], result["run_date"], result["fingerprint"], old_version,
             zlib.compress(json.dumps(result).encode())))
         index.db.commit()
-        assert AUDIT_VERSION > 4
         assert index.get("retained", "unchanged") is None
-        current = {**result, "excluded_rate_evidence": [], "products_without_published_rate_evidence": []}
-        index.put(current)
-        assert index.get("retained", "unchanged") == current
+        assert AUDIT_VERSION > old_version
+        index.put(result)
+        assert index.get("retained", "unchanged") == result
     finally:
         index.close()
 

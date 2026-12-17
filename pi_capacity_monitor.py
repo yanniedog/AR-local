@@ -154,6 +154,28 @@ def _timestamp(value: Any) -> float:
     return parsed if math.isfinite(parsed) and parsed >= 0 else 0.0
 
 
+def _carry_channels(report: dict[str, Any], state: dict[str, Any]) -> None:
+    """Preserve the last attempt during suppression, never arbitrary response data."""
+    if state.get("email_delivery") in ("SENT", "FAILED", "NOT_CONFIGURED"):
+        report["email_delivery"] = state["email_delivery"]
+        name = state.get("email_error_class")
+        if state["email_delivery"] == "FAILED" and isinstance(name, str) and len(name) <= 80 and name.isidentifier():
+            report["email_error_class"] = name
+    if state.get("github_delivery_error") == "GITHUB_TOKEN_MISSING_OR_INVALID":
+        report["github_delivery_error"] = state["github_delivery_error"]
+    if _timestamp(state.get("github_delivered_at")):
+        report["github_delivered_at"] = state["github_delivered_at"]
+    revision = state.get("github_revision")
+    if not isinstance(revision, dict):
+        return
+    required, delivered = revision.get("required"), revision.get("delivered")
+    if type(required) is int and type(delivered) is int and 0 <= delivered <= required and required > 0:
+        report["github_revision"] = {"required": required, "delivered": delivered}
+        issue = revision.get("issue")
+        if delivered == required and type(issue) is int and issue > 0:
+            report["github_revision"]["issue"] = issue
+
+
 def _carry_delivery(report: dict[str, Any], state: dict[str, Any]) -> None:
     if _timestamp(state.get("last_alert_at")):
         report["last_alert_at"] = state["last_alert_at"]
@@ -161,6 +183,7 @@ def _carry_delivery(report: dict[str, Any], state: dict[str, Any]) -> None:
         report["last_alert_status"] = state["last_alert_status"]
     if state.get("github_delivery") in ("DELIVERED", "QUEUED", "FAILED"):
         report["github_delivery"] = state["github_delivery"]
+    _carry_channels(report, state)
     prior = state.get("notification")
     if isinstance(prior, dict):
         report["notification"] = {key: prior[key] for key in (
@@ -189,7 +212,10 @@ def _reserve_attempt(
 
 def _mark_alert_success(report: dict[str, Any], now: datetime, status: str) -> None:
     report["notification"]["status"] = status
-    report["last_alert_at"] = now.timestamp()
+    # An earlier GitHub receipt can be reconciled later by the monitor.
+    # The read time must never restart the reminder clock.
+    acknowledged = _timestamp(report.get("github_delivered_at")) if status == "SENT_GITHUB" else 0
+    report["last_alert_at"] = acknowledged or now.timestamp()
     report["last_alert_status"] = report["status"]
 
 
@@ -237,6 +263,7 @@ def _github_capacity_alert_status(report: dict[str, Any], *, healthy: bool) -> s
             title,
             "CAPACITY_PRESSURE",
             healthy=healthy,
+            reminder_seconds=ALERT_COOLDOWN_SECONDS,
         )
         outcome = deliver(store)
         # An unchanged alert is absent from the pending batch. An unrelated
@@ -247,18 +274,32 @@ def _github_capacity_alert_status(report: dict[str, Any], *, healthy: bool) -> s
         revision = row.get("revision")
         if row.get("active") is not (not healthy) or type(revision) is not int or revision <= 0:
             return "FAILED"
-        if row.get("delivered_revision") == revision and type(row.get("issue_number")) is int and row["issue_number"] > 0:
+        number = row.get("issue_number")
+        delivered = row.get("delivered_revision")
+        if type(delivered) is not int or not 0 <= delivered <= revision:
+            return "FAILED"
+        report["github_revision"] = {"required": revision, "delivered": delivered}
+        if delivered == revision and type(number) is int and number > 0:
+            report["github_revision"]["issue"] = number
+            receipt = datetime.fromisoformat(row["delivered_at"])
+            if receipt.tzinfo is None:
+                return "FAILED"
+            report["github_delivered_at"] = receipt.timestamp()
             return "DELIVERED"
+        if outcome.get("category") == "GITHUB_TOKEN_MISSING_OR_INVALID":
+            report["github_delivery_error"] = "GITHUB_TOKEN_MISSING_OR_INVALID"
         # A concurrent transition can supersede a successful HTTP request.
         if _github_capacity_outcome(outcome, healthy=healthy) == "DELIVERED":
             return "QUEUED"
         return "QUEUED" if outcome.get("result") in {"DELIVERY_ALREADY_RUNNING", "QUEUED"} else "FAILED"
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
         return "FAILED"
 
 
 def _github_capacity_alert(report: dict[str, Any], *, healthy: bool) -> bool:
     """A queued notification must remain retryable until its receipt arrives."""
+    for key in ("github_revision", "github_delivery_error", "github_delivered_at"):
+        report.pop(key, None)
     outcome = _github_capacity_alert_status(report, healthy=healthy)
     report["github_delivery"] = outcome
     return outcome == "DELIVERED"
@@ -286,6 +327,8 @@ def _maybe_notify(
     last_status = state.get("last_alert_status")
     last = _timestamp(last_value)
     if report["status"] == "healthy":
+        report.pop("email_delivery", None)
+        report.pop("email_error_class", None)
         recovered = _github_capacity_alert(report, healthy=True)
         # Clear reminder cooldown and retry reservation so a same-severity
         # recurrence after recovery can reopen the GitHub incident.
@@ -296,8 +339,10 @@ def _maybe_notify(
             _record_github_failure(report, now, email_error=None)
         return recovered
     if now.timestamp() - last < ALERT_COOLDOWN_SECONDS and last_status == report["status"]:
-        # A prior email can succeed while the incident revision remains pending.
-        if state.get("github_delivery") in {"QUEUED", "FAILED"}:
+        # A sent email does not move the independent GitHub reminder deadline.
+        acknowledged = _timestamp(state.get("github_delivered_at"))
+        if (state.get("github_delivery") in {"QUEUED", "FAILED"}
+                or (acknowledged and now.timestamp() - acknowledged >= ALERT_COOLDOWN_SECONDS)):
             return _github_capacity_alert(report, healthy=False)
         return True
     delivery = report.get("notification", {})
@@ -306,6 +351,8 @@ def _maybe_notify(
             and now.timestamp() < _timestamp(delivery.get("retry_after"))):
         return False
 
+    report.pop("email_error_class", None)
+    report.pop("email_delivery", None)
     email_error: str | None = None
     try:
         configured = email_configured()
@@ -319,6 +366,10 @@ def _maybe_notify(
         email_sent, send_error = _attempt_email(report)
         if send_error:
             email_error = send_error
+
+    report["email_delivery"] = ("SENT" if email_sent else "FAILED" if configured or email_error else "NOT_CONFIGURED")
+    if email_error:
+        report["email_error_class"] = email_error
 
     # Always reconcile the durable GitHub incident on active capacity pressure,
     # including when SMTP succeeds, so prior fallback issues do not go stale.
@@ -389,7 +440,8 @@ def main(argv: list[str] | None = None) -> int:
     state_path = (args.state or _state_path()).expanduser().resolve()
     report, delivered = _sample_and_notify(data_root, state_path, args.notify)
     keys = ("status", "filesystem", "growth_bytes_per_day_p90", "runway_days", "policy",
-            "warning_target_bytes", "shortfall_bytes", "notification", "github_delivery")
+            "warning_target_bytes", "shortfall_bytes", "notification", "github_delivery",
+            "github_revision", "github_delivered_at", "github_delivery_error", "email_delivery", "email_error_class")
     print(json.dumps({key: report[key] for key in keys if key in report}, sort_keys=True))
     return 0 if delivered else 1
 
