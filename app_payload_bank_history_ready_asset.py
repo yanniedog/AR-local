@@ -43,7 +43,7 @@ def node_runtime():
 
 def _invoke(document, *, validate=False):
     compiler, identity = compiler_identity()
-    arguments = [node_runtime(), str(compiler)] + (["--validate"] if validate else [])
+    arguments = [node_runtime(), "--optimize-for-size", str(compiler)] + (["--validate"] if validate else [])
     try:
         result = subprocess.run(arguments, input=canonical(document), capture_output=True, timeout=120, check=False)
     except subprocess.TimeoutExpired as error:

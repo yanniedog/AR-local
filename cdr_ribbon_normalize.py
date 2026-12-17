@@ -13,6 +13,7 @@ import math
 import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from cdr_deposit_bounds import balance_text
 from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
 from cdr_lvr import intersect_bounds, interval_tier, invalid_structured_bounds, minimum_inclusive, percent as lvr_percent
 from cdr_term_deposit_normalize import (
@@ -683,21 +684,21 @@ def normalize_feature_set(text: str, annual_fee: Optional[float]) -> str:
     return "basic"
 
 
-def parse_tier_bounds(rate_rec: Mapping[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+def parse_tier_bounds(rate_rec: Mapping[str, Any]) -> Tuple[str, str]:
     tiers = rate_rec.get("tiers")
     if not isinstance(tiers, list):
-        return (None, None)
+        return ("", "")
     for tier in tiers:
         if not isinstance(tier, Mapping):
             continue
         unit = str(tier.get("unitOfMeasure") or "").upper()
         if unit and unit not in ("DOLLAR", "AMOUNT"):
             continue
-        t_min = parse_numeric(tier.get("minimumValue"))
-        t_max = parse_numeric(tier.get("maximumValue"))
-        if t_min is not None or t_max is not None:
+        t_min = balance_text(tier.get("minimumValue"))
+        t_max = balance_text(tier.get("maximumValue"))
+        if t_min or t_max:
             return (t_min, t_max)
-    return (None, None)
+    return ("", "")
 
 
 def normalize_account_type(product_hint: str) -> str:
@@ -859,8 +860,8 @@ def ribbon_columns_for_bank_rate_row(
                 "ribbon_normalized": True,
                 "account_type": account_type,
                 "ribbon_deposit_kind": rate_kind,
-                "balance_min": _num_or_empty(b_min),
-                "balance_max": _num_or_empty(b_max),
+                "balance_min": b_min,
+                "balance_max": b_max,
                 "feature_set": feature_set,
             }
         )
@@ -913,8 +914,8 @@ def ribbon_columns_for_bank_rate_row(
                 "interest_payment": interest_payment,
                 "ribbon_rate_structure": rate_structure_group,
                 "feature_set": feature_set,
-                "balance_min": _num_or_empty(b_min),
-                "balance_max": _num_or_empty(b_max),
+                "balance_min": b_min,
+                "balance_max": b_max,
             }
         )
         out["taxonomy_path"] = _classify(dataset, flat_base, out)

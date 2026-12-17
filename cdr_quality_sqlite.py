@@ -6,7 +6,7 @@ import tempfile
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
-from ar_local_restore_io import copy_stream, database_copy, pinned_reader, regular_identity
+from ar_local_restore_io import copy_stream, database_copy, hash_file, pinned_reader, regular_identity
 from cdr_sqlite_budget import install_progress_deadline
 
 
@@ -28,26 +28,32 @@ def identities(path: Path) -> dict:
 
 
 @contextmanager
-def database_view(path: Path, *, validate_copy=None):
-    """Recover retained journals only in a verified copy, after optional policy checks."""
+def database_view(path: Path, *, validate_copy=None, scratch_root: Path | None = None, max_input_bytes: int | None = None):
+    """Recover journals in a private copy. Bounded views rehash before SQLite opens it."""
     files = database_files(path)
     if path not in files:
         raise ValueError("SQLite source database is missing or not a regular file")
     if any(p.is_symlink() for p in files):
         raise ValueError("SQLite source cannot be linked")
     before = identities(path)
+    if {p.name for p in files} != set(before):
+        raise ValueError("SQLite inventory changed before opening")
+    if max_input_bytes is not None and sum(info[3] for info in before.values()) > max_input_bytes:
+        raise ValueError("SQLite snapshot exceeds input limit")
     # SQLite reopens pathnames itself. Never let it re-resolve a preserved
     # source after a precheck: pin every inventoried inode and copy from those
     # descriptors, including the no-journal case.
     with ExitStack() as held:
         readers = {source: held.enter_context(pinned_reader(source, expected=before[source.name]))
                    for source in files}
-        with tempfile.TemporaryDirectory(prefix="cdr-audit-sqlite-") as temp:
+        with tempfile.TemporaryDirectory(prefix="cdr-audit-sqlite-", dir=scratch_root) as temp:
             root = Path(temp)
             hashes = {}
             for source in files:
                 target = root / source.name
                 hashes[source.name] = copy_stream(*readers[source], target)
+                if max_input_bytes is not None and hash_file(target) != hashes[source.name]:
+                    raise ValueError("SQLite private copy digest differs")
             if identities(path) != before:
                 raise ValueError("SQLite journal inventory changed while copying")
             if validate_copy is not None:

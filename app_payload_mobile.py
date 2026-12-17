@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import bank_behaviour
 import rba_decisions
 from app_payload_contracts import ALL_PRODUCTS_COHORT
+from app_payload_wire_order import grouped_products
 from app_payload_tier_identity import comparable, product_reference, project_history_rate, reused_occurrences, tier_signature
 
 VALID_SECTIONS = ("Mortgage", "Savings", "TD")
@@ -94,7 +95,8 @@ def build_search_index(core_rows, details_map, *, run_date: str, schema_version:
             chunks.extend(_standardized_terms(detail.get("standardized")))
         chunks.append(key)
         products[key] = _norm(" ".join(chunks))
-    return {"schema_version": schema_version, "run_date": run_date, "products": products}
+    return {"schema_version": schema_version, "run_date": run_date,
+            "products": grouped_products(products, details_map)}
 
 def _runs_root(exports_dir: Path):
     """Locate the runs root above an export directory.
