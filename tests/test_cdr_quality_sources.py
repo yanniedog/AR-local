@@ -68,7 +68,7 @@ def test_same_count_and_product_key_cannot_conceal_different_real_details(tmp_pa
         audit_source(tmp_path, source)
 
 
-@pytest.mark.parametrize("old_version", [4, 7])
+@pytest.mark.parametrize("old_version", [4, 7, 8])
 def test_old_audit_version_cannot_supply_detail_or_payable_rate_proof(tmp_path, old_version):
     index = AuditIndex(tmp_path / "audit/index.sqlite")
     result = {"key": "retained", "run_date": "2026-05-25", "fingerprint": "unchanged",

@@ -15,7 +15,8 @@ from cdr_quality_relocations import capture_reference
 SECTIONS = ("Mortgage", "Savings", "TD")
 ACCOUNTING_VERSION = 1
 RATE_FIELDS = ("provider", "product_id", "product_key", "product_name", "category", "rate", "comparison_rate",
-               "rate_type", "repayment_type", "loan_purpose", "term", "term_months", "lvr_tier", "taxonomy_path", "rate_index")
+               "rate_type", "repayment_type", "loan_purpose", "term", "term_months", "lvr_tier", "taxonomy_path", "rate_index",
+               "interest_payment")
 # Transport routing is absent from compact app rows, but must be compared
 # before trusting an export to determine which SQLite rates reach each section.
 SQLITE_RATE_FIELDS = tuple(key for key in RATE_FIELDS if key not in {"category", "rate_index"}) + (
@@ -138,7 +139,8 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
     excluded_rows = []
     from app_payload_history_projection import payable_rows
     source_rates = rates
-    rates = payable_rows(products, source_rates)
+    payment_changes = []
+    rates = payable_rows(products, source_rates, changes=payment_changes)
     for number, row in enumerate(rates):
         provider = by_provider[str(row.get("provider") or "")]
         provider["rates"] += 1
@@ -173,6 +175,7 @@ def audit_rows(products: list[dict], rates: list[dict]) -> dict:
         except (ValueError, TypeError, RecursionError):
             malformed_details.append(number)
     return {
+        "deposit_payment_projection": {"count": len(payment_changes), "sha256": canonical_digest(payment_changes)},
         "accounting": payload_accounting(products, rates), "provider_products": dict(by_provider),
         "published_rate_digests": {section: rate_rows_digest([r for r in rates
                                     if r.get("dataset") == section and exclusion_reason(r) is None]) for section in SECTIONS},
