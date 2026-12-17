@@ -106,3 +106,56 @@ def test_unproven_original_cannot_donate_cadence(tmp_path, mutation):
         product["description"] = "Contradictory disclosure"
     product["public_pricing_source_json"] = json.dumps(capture)
     assert payable_rows(products, rows) == rows
+
+
+@pytest.mark.parametrize("field", ["details_json", "public_pricing_source_json"])
+def test_deep_deposit_document_cannot_supply_payment(tmp_path, field):
+    products, rates, _ = retained(tmp_path)
+    record = json.loads(products[0][field])
+    record["extra"] = json.loads("[" * 65 + "]" * 65)
+    products[0][field] = json.dumps(record)
+    assert payable_rows(products, rates) == rates
+
+
+def export(tmp_path, products, rates):
+    day = "2026-12-17"
+    root = tmp_path / "runs" / day / "_exports"
+    path = root / "dashboard-cache" / day / "banks.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"run_date": day, "products": products, "rates": rates}), encoding="utf-8")
+    return root, path, day
+
+
+@pytest.mark.parametrize("example", CASES)
+def test_selected_history_stream_remaps_retained_payment(tmp_path, example):
+    from app_payload_bank_rates import bank_rate_history_rows
+    from app_payload_common import VALID_SECTIONS
+    from app_payload_tier_identity import project_core_rate
+
+    products, rates, current = retained(tmp_path, example)
+    root, path, day = export(tmp_path, products, rates)
+    original = path.read_bytes()
+    core = {"run_date": day, "sections": {s: {"rates": []} for s in VALID_SECTIONS}}
+    core["sections"]["TD"]["rates"].append(project_core_rate(current, "TD"))
+    assert list(bank_rate_history_rows(core, root)) == [(day, [current])]
+    history = core["bank_rate_history"]
+    assert history["row_tiers"]["TD"] == [0] and history["sections"]["TD"][0][0][:2] == [0, 1]
+    assert path.read_bytes() == original
+
+
+def test_selected_export_cannot_change_payment_without_sqlite(tmp_path):
+    from cdr_outputs import rebuild_run_db
+    from cdr_quality_sources import audit_source
+
+    products, rates, current = retained(tmp_path)
+    root, path, day = export(tmp_path, products, rates)
+    banks = {key: [] for key in ("fees", "features", "eligibility", "constraints", "product_facts", "failures")}
+    banks.update(products=products, rates=rates)
+    rebuild_run_db(root / "local-cdr.sqlite", day, banks)
+    source = {"root": root, "key": root.relative_to(tmp_path).as_posix(), "run_date": day, "contract": None}
+    assert audit_source(tmp_path, source)["deposit_payment_projection"]["count"] == 1
+    data = json.loads(path.read_bytes())
+    data["rates"][0]["interest_payment"] = current["interest_payment"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="do not reconcile"):
+        audit_source(tmp_path, source)

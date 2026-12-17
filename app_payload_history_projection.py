@@ -367,7 +367,11 @@ class RetainedPayments:
         result = list(rows)
         for key, positions in selected.items():
             product = self.sources[key]
-            proof = self._proof(product)
+            try:
+                proof = self._proof(product)
+            except _DisclosureDepthError:
+                # No safe payment proof. Keep this product's original observations.
+                continue
             if proof is None:
                 continue
             detail, sha = proof
