@@ -127,13 +127,18 @@ def test_workflow_and_server_agree_on_bundle_order():
     assert cmd.fingerprint((ROOT / name).read_bytes() for name in reversed(files)) != BUNDLE
 
 
-def test_shell_syntax_and_plan_selection():
+def bash_executable():
     bash = shutil.which("bash")
     if sys.platform == "win32":
         git = shutil.which("git")
         bash = Path(git).resolve().parents[1] / "bin/bash.exe" if git else None
     if not bash or not Path(bash).exists():
         pytest.skip("Bash unavailable")
+    return bash
+
+
+def test_shell_syntax_and_plan_selection():
+    bash = bash_executable()
     body = WORKER.read_text(encoding="utf8")
     workflow = WORKFLOW.read_text(encoding="utf8")
     selection = workflow.split("      - name: Inventory, report", 1)[1].split("        run: |\n", 1)[1]
@@ -162,7 +167,7 @@ def test_plan_is_all_or_nothing_across_a_complete_report():
             cmd.plan(entry(day, BUNDLE) + complete, cmd.parse(WRITE, TODAY), TODAY)
 
 
-def test_server_revalidates_approval_and_checkout_on_each_unit(monkeypatch):
+def test_server_revalidates_approval(monkeypatch):
     # Use automatic selection to avoid making this clock-dependent.
     original = WRITE.replace("publish", "report")
     monkeypatch.setattr(cmd, "admitted", lambda request: SOURCE)
@@ -170,11 +175,81 @@ def test_server_revalidates_approval_and_checkout_on_each_unit(monkeypatch):
     monkeypatch.setattr(cmd, "admitted", lambda request: "b" * 40)
     with pytest.raises(ValueError):
         cmd.check_request(original, SOURCE)
-    body = WORKER.read_text(encoding="utf8")
-    start = body.index("unit() {")
-    assert start < body.index('"$guard" --check', start) < body.index("SECONDS +", start)
-    assert body.index("SECONDS +", start) < body.index("sudo -n systemd-run", start)
-    assert body.index('"$guard" --plan') < body.index("unit 3000 --publish")
+
+
+def run_worker_functions(probe, *args):
+    # Run the actual worker functions without a queue, privileges or external
+    # programs. Only the shell stand-ins in each probe can service a command.
+    source = WORKER.read_text(encoding="utf8")
+    functions = source[source.index("stop_child() {"):source.index("# Report and per-date")]
+    script = "set -efuo pipefail\nPATH=/unavailable\n" + functions + probe
+    return subprocess.run([bash_executable(), "--noprofile", "--norc", "-s", "--", *args],
+                          input=script.encode(), capture_output=True, timeout=10)
+
+
+def test_worker_stops_before_child_when_grant_revoked():
+    probe = r"""
+guard=check; APPROVED_COMMIT=commit; APPROVED_REQUEST="payload-v1 publish all auto bundle"
+RUN=job; RUNNER=runner; REPO=checkout; POLICY=all; BUDGET=5000; seq=0; props=()
+check() {
+  [[ "$#" == 3 && "$1" == --check && "$2" == commit && "$3" == "$APPROVED_REQUEST" ]] || exit 9
+  echo checking
+  [[ "$grant" == allowed ]]
+}
+sudo() {
+  [[ "$1" == -n && "$2" == systemd-run ]] || exit 7
+  [[ "$*" == *"/usr/bin/python3 -I -B -X pycache_prefix=/dev/null runner "* ]] || exit 8
+  echo launched
+}
+grant=allowed
+unit 900 --report || exit 5
+grant=revoked
+unit 3000 --publish || exit 6
+"""
+    result = run_worker_functions(probe)
+    assert result.returncode == 1, result.stderr
+    assert result.stdout.splitlines() == [b"checking", b"launched", b"checking"]
+
+
+@pytest.mark.parametrize("state,listing,stopped", [
+    ("inactive", "failed", True), ("failed", "failed", True), ("active", "empty", False),
+    ("empty", "empty", True), ("error", "empty", True), ("error", "present", False),
+    ("empty", "failed", False), ("error", "failed", False),
+])
+def test_worker_confirms_collection_before_releasing_child(state, listing, stopped):
+    result = run_worker_functions(r"""
+CHILD=ar-local-payload-waiver-job-1.service
+observed=$1; listing=$2
+sudo() { return 1; }
+seq() { echo "1 2"; }
+sleep() { echo waiting; }
+systemctl() {
+  if [[ "$*" == "show -p ActiveState --value $CHILD" ]]; then
+    case "$observed" in
+      error) echo inactive; return 1 ;;
+      empty) return 0 ;;
+      *) echo "$observed"; return 0 ;;
+    esac
+  fi
+  [[ "$*" == "list-units --all --plain --no-legend --no-pager $CHILD" ]] || return 2
+  case "$listing" in
+    present) echo "$CHILD loaded active running" ;;
+    empty) return 0 ;;
+    failed) return 1 ;;
+  esac
+}
+if stop_child; then
+  [[ -z "$CHILD" ]] && echo cleared
+else
+  [[ -n "$CHILD" ]] && echo retained
+fi
+""", state, listing)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    if stopped:
+        assert lines == [b"cleared"]
+    else:
+        assert lines.count(b"waiting") == 2 and lines[-1] == b"retained"
 
 
 def test_checkout_must_be_clean_and_exact(monkeypatch):
@@ -188,6 +263,49 @@ def test_checkout_must_be_clean_and_exact(monkeypatch):
                 cmd.clean(SOURCE)
         else:
             cmd.clean(SOURCE)
+
+
+def test_checkout_rejects_ignored_code_and_masked_sources(tmp_path, monkeypatch):
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("Git unavailable")
+
+    def invoke(*args):
+        return subprocess.run([git, *args], cwd=tmp_path, check=True, capture_output=True).stdout
+
+    invoke("init", "--quiet")
+    (tmp_path / ".gitignore").write_text("__pycache__/\nignored/\n*.pyc\n*.sqlite\n*.log\n")
+    (tmp_path / "daily.py").write_text("version = 1\n")
+    invoke("add", ".gitignore", "daily.py")
+    invoke("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+           "-c", "commit.gpgsign=false", "commit", "-qm", "approved source")
+    head = invoke("rev-parse", "HEAD").decode().strip()
+    monkeypatch.setattr(cmd, "REPO", tmp_path)
+    monkeypatch.setattr(subprocess, "check_output", lambda args, **kwargs: invoke(*args[1:]))
+    for name in ("__pycache__/daily.cpython-311.pyc", "state/local-macro.sqlite", "debug.log"):
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"runtime data")
+    cmd.clean(head)
+    for name in ("ignored/extra.py", "ignored/extra.so", "daily.pyc", "__pycache__/extra.pyc"):
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"unreviewed")
+        assert not invoke("status", "--porcelain")
+        with pytest.raises(ValueError):
+            cmd.clean(head)
+        path.unlink()
+    if sys.platform == "linux":
+        link = tmp_path / "ignored" / "package"
+        link.symlink_to(tmp_path, target_is_directory=True)
+        with pytest.raises(ValueError):
+            cmd.clean(head)
+        link.unlink()
+    invoke("update-index", "--assume-unchanged", "daily.py")
+    (tmp_path / "daily.py").write_text("version = 2\n")
+    assert not invoke("status", "--porcelain")
+    with pytest.raises(ValueError):
+        cmd.clean(head)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux login pipe and process replacement")

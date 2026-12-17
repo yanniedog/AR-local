@@ -25,10 +25,21 @@ props+=(-p "BindsTo=$QUNIT" -p "After=$QUNIT" -p MemoryHigh=1536M -p MemoryMax=2
 seq=0; CHILD=""
 stop_child() {
   [ -n "$CHILD" ] || return 0
+  local state listed
   sudo -n systemctl stop "$CHILD" 2>/dev/null || true
   for _ in $(seq 1 30); do
-    state="$(systemctl show -p ActiveState --value "$CHILD" 2>/dev/null || true)"
-    case "$state" in inactive|failed) CHILD=""; return 0 ;; esac
+    if state="$(systemctl show -p ActiveState --value "$CHILD" 2>/dev/null)"; then
+      case "$state" in inactive|failed) CHILD=""; return 0 ;; esac
+    else
+      state=""
+    fi
+    # --collect can unload the child before show returns. Only a successful
+    # all-state lookup of the exact unit can confirm an empty result.
+    if [ -z "$state" ] &&
+       listed="$(systemctl list-units --all --plain --no-legend --no-pager "$CHILD" 2>/dev/null)" &&
+       [ -z "$listed" ]; then
+      CHILD=""; return 0
+    fi
     sleep 2
   done
   echo "child $CHILD did not stop"; return 1
@@ -47,7 +58,7 @@ unit() {
   seq=$((seq + 1)); CHILD="ar-local-payload-waiver-$RUN-$seq.service"
   sudo -n systemd-run --expand-environment=no --quiet --wait --pipe --collect \
     --unit="$CHILD" "${props[@]}" -p RuntimeMaxSec="$1" \
-    /usr/bin/python3 -I "$RUNNER" --repo "$REPO" --policy "$POLICY" "${@:2}" &
+    /usr/bin/python3 -I -B -X pycache_prefix=/dev/null "$RUNNER" --repo "$REPO" --policy "$POLICY" "${@:2}" &
   local pid=$! rc=0
   wait "$pid" || rc=$?
   CHILD=""

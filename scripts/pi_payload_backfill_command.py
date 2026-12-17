@@ -148,12 +148,32 @@ def worker_args(request, now, maximum, elapsed):
             str(duration), *request.dates]
 
 
+def check_ignored(files):
+    """An ignored import, native extension or directory link can shadow the approved tree."""
+    require(len(files) <= 8 * 1024 * 1024)
+    for name in files.split(b"\0"):
+        if not name:
+            continue
+        path = REPO / os.fsdecode(name)
+        require(stat.S_ISREG(path.lstat().st_mode))
+        # The worker runs isolated with -B -X pycache_prefix=/dev/null.
+        # Ordinary interpreter caches are therefore inert. A legacy .pyc
+        # beside the sources remains directly importable and is refused.
+        if path.parent.name == "__pycache__" and re.fullmatch(
+                r".+\.cpython-[0-9]+t?(?:\.opt-[0-9]+)?\.pyc", path.name):
+            continue
+        require(not name.endswith((b".py", b".pyc", b".pyo", b".so", b".pyd")))
+
+
 def clean(expected):
     def git(*args):
-        return subprocess.check_output(["/usr/bin/git", "--no-optional-locks", *args],
+        return subprocess.check_output(["/usr/bin/git", "--no-optional-locks", "--no-replace-objects",
+                                        "-c", "core.fsmonitor=false", *args],
                                        cwd=REPO, env=ENV, timeout=30, stderr=subprocess.DEVNULL)
     require(git("rev-parse", "HEAD") == (expected + "\n").encode("ascii"))
-    require(not git("status", "--porcelain"))
+    require(not git("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"))
+    require(all(row.startswith(b"H ") for row in git("ls-files", "-v", "-z").split(b"\0") if row))
+    check_ignored(git("ls-files", "--others", "--ignored", "--exclude-standard", "-z"))
 
 
 def plan(report, request, today):

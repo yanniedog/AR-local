@@ -57,6 +57,14 @@ queue admission and before each child. Revocation stops subsequent phases.
 An already running child stays under the transaction, runtime and cleanup
 rules. Never start a second writer to interrupt it.
 
+The admission check rejects masked index entries, ignored importable modules,
+native extensions and ignored links. Normal runtime data can stay in place.
+The worker uses isolated Python with bytecode writes disabled and redirects
+cache lookup to an unusable path so existing interpreter caches cannot supply
+the imported code. During cancellation, an empty unit state requires a
+successful, exact all-state lookup confirming collection. A failed lookup
+leaves ownership uncertain and the worker continues its bounded stop check.
+
 ## Commissioning evidence
 
 1. Verify the independent recovery and owner approvals first. Require the
