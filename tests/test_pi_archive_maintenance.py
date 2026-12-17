@@ -59,6 +59,29 @@ def test_real_worker_dry_run_does_not_claim_or_hide_a_receipt():
         api.inventory(wire({**dry, "bytes": False}), NOW.date())
 
 
+def test_failure_only_reconciles_with_a_pass_for_its_own_generation():
+    failed = dict(schema=api.SCHEMA, date=DAY, generation_id=OBS, result="FAIL")
+    with pytest.raises(ValueError):
+        api.inventory(wire({**failed, "series": "daily-cdr-day-archives"}), NOW.date())
+    assert api.inventory(wire(failed), NOW.date())["failed"] == [DAY]
+    assert api.inventory(wire(failed, receipt()), NOW.date())["ledger_pass_days"] == 1
+    other = OBS[:-1] + "2"
+    data = wire(failed, receipt(generation_id=other))
+    report = api.inventory(data, NOW.date())
+    assert report["disputed"] == [DAY] and report["ledger_pass_days"] == 0
+    with pytest.raises(ValueError):
+        api.proposal(PREFIX + "plan-dates " + DAY, data, NOW)
+
+
+def test_proposal_hash_includes_limit_even_if_fewer_dates_are_eligible():
+    now = datetime(2026, 5, 16, 8, tzinfo=api.HOBART)
+    data = wire(dict(schema=api.SCHEMA, date="2026-05-13", result="FAIL"))
+    body, digest = api.proposal(PREFIX + "plan-backfill 2", data, now)
+    larger, changed = api.proposal(PREFIX + "plan-backfill 3", data, now)
+    assert json.loads(body)["selected"] == json.loads(larger)["selected"]
+    assert json.loads(body)["max_days"] == 2 and digest != changed
+
+
 def test_installer_preserves_metadata_custody():
     script = Path("deploy/pi/install-day-archive.sh").read_text()
     assert 'ensure_spool_child meta 0751' in script
@@ -156,11 +179,20 @@ def test_file_controls(tmp_path, monkeypatch):
     ledger.chmod(0o640)
     read = lambda: api.checked_bytes(Path("/ledger"), os.getuid(), 3)
     assert read() == b"abc"
+    ledger.chmod(0o751)
+    with pytest.raises(ValueError):
+        api.checked_bytes(Path("/ledger"), os.getuid(), 3, source=True)
+    ledger.chmod(0o755)
+    assert api.checked_bytes(Path("/ledger"), os.getuid(), 3, source=True) == b"abc"
     meta = tmp_path / "meta"
     meta.mkdir()
+    monkeypatch.setattr(api, "LEDGER", Path("/meta/receipt"))
     (meta / "receipt").write_bytes(b"abc")
     (meta / "receipt").chmod(0o640)
     meta.chmod(0o775)
+    with pytest.raises(ValueError):
+        api.checked_bytes(Path("/meta/receipt"), os.getuid(), 3)
+    meta.chmod(0o755)
     with pytest.raises(ValueError):
         api.checked_bytes(Path("/meta/receipt"), os.getuid(), 3)
     meta.chmod(0o751)

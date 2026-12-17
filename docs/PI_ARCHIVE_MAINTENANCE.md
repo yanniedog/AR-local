@@ -33,7 +33,8 @@ A stale dispatcher asking for any previous write mode fails. See the
    request, journal or backup directory grants. Refuse commissioning if these
    constraints cannot be met. During authorised migration verify the new
    installer sets only the metadata child to 0751 with the service UID as
-   owner. Leave file permissions and the other spool children intact.
+   owner. The reader refuses a metadata directory that other users can list.
+   Leave file permissions and the other spool children intact.
    Recheck the ledger after rotation. A dry-run record never proves upload.
 4. Protect `pi-day-archive` with reviewer approval, main-only access, a unique
    credential, client fingerprint, verified host pin and the approved
@@ -55,9 +56,12 @@ restore and all required observation evidence separately.
 
 Use `status` first. Report disputed dates, missing gap receipts and upstream
 failures to the owner. A repeated receipt for the same bytes is harmless.
-Conflicting object bytes or a failure after a pass require human investigation.
+Conflicting object bytes, a failure after a pass or an outstanding failed
+generation alongside a different successful capture require human investigation.
+An explicit foreign series invalidates the snapshot, including on failed rows.
 Explicit plans reject every date outside the set of missing or failed days.
-Backfill selects the oldest eligible dates, up to the requested limit.
+Backfill selects the oldest eligible dates and binds the requested limit
+to the snapshot even when fewer dates qualify.
 A GAP marker never counts as a recovered day. No publication boundary changes.
 
 The command is a bounded read. It cannot acquire a maintenance transaction,

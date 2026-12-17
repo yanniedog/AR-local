@@ -87,6 +87,10 @@ def validated_row(line, today):
     generation = row.get("generation_id")
     if "generation_id" in row and not re.fullmatch(rf"obs-{day}-[0-9a-f]{{16}}", generation):
         raise ValueError
+    # The worker emits bare failures, but an explicit foreign series must
+    # never make a date eligible for a raw-record repair.
+    if "series" in row and row["series"] != SERIES:
+        raise ValueError
     if row["result"] == "FAIL":
         return day, generation, None
     kind, suffix = ("gap", ".GAP.json") if day in GAPS else ("day", ".tar.zst")
@@ -109,6 +113,7 @@ def inventory(data, today):
     if not data or not data.endswith(b"\n") or today <= FIRST or (today - FIRST).days > 36525:
         raise ValueError
     prior, objects, latest, disputed = {}, {}, {}, set()
+    failed_generations = set()
     for line in data[:-1].split(b"\n"):
         if not line or len(line) > 65536:
             raise ValueError
@@ -119,12 +124,18 @@ def inventory(data, today):
         if day == today.isoformat():
             continue
         if receipt:
+            failed_generations.discard((day, generation))
             if (prior.setdefault((day, generation), receipt) != receipt
                     or objects.setdefault(receipt[0], receipt[1:]) != receipt[1:]):
                 disputed.add(day)
-        elif latest.get(day):
-            disputed.add(day)
+        else:
+            if generation:
+                failed_generations.add((day, generation))
+            if latest.get(day):
+                disputed.add(day)
         latest[day] = receipt
+    # A PASS for one capture cannot attest to an outstanding failed capture.
+    disputed.update(day for day, _ in failed_generations if latest.get(day))
     gaps, gap_receipts, missing, failed, passed = [], [], [], [], 0
     for offset in range((today - FIRST).days):
         day = (FIRST + timedelta(days=offset)).isoformat()
@@ -162,6 +173,8 @@ def proposal(command, data, now):
                 ledger_sha256=sha(data), as_of=now.isoformat(), through=(now.date() - timedelta(days=1)).isoformat(),
                 selected=selected, max_runtime_seconds=runtime, wait_timeout_seconds=wait,
                 result="INVENTORY" if mode == "status" else "PROPOSAL_ONLY", **overview)
+    if mode == "plan-backfill":
+        body["max_days"] = int(value)
     encoded = json.dumps(body, sort_keys=True, separators=(",", ":"))
     return encoded, sha(encoded.encode("ascii"))
 
@@ -178,13 +191,16 @@ def checked_bytes(path, owner, limit, *, source=False):
             directory = os.fstat(fd)
             if directory.st_uid not in (0, owner) or directory.st_mode & 0o022:
                 raise ValueError
+            if (path == LEDGER and position == len(path.parts) - 1
+                    and (directory.st_uid != owner or directory.st_mode & 0o004)):
+                raise ValueError  # The reader may traverse meta, never enumerate it.
             successor = os.open(part, flags if position == len(path.parts) - 1 else directory_flags, dir_fd=fd)
             os.close(fd)
             fd = successor
         before = os.fstat(fd)
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != owner or before.st_nlink != 1
                 or before.st_mode & 0o6022 or not 0 < before.st_size <= limit
-                or (source and not before.st_mode & 0o001)):
+                or (source and stat.S_IMODE(before.st_mode) != 0o755)):
             raise ValueError
         with os.fdopen(fd, "rb", closefd=False) as stream:
             data = stream.read(before.st_size + 1)
