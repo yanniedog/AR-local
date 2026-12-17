@@ -18,7 +18,7 @@ SPOOL=/var/lib/ar-local-day-archives
 install -d -m 0755 -o root -g root "$SPOOL"
 
 ensure_spool_child() {
-  local child="$1"
+  local child="$1" mode="${2:-0775}"
   local path="$SPOOL/$child"
   if [[ -L "$path" ]]; then
     echo "refusing day-archive spool symlink: $path" >&2
@@ -29,13 +29,13 @@ ensure_spool_child() {
     exit 1
   fi
   # Create without following links; then chown only the real directory inode.
-  install -d -m 0775 "$path"
+  install -d -m "$mode" "$path"
   if [[ -L "$path" ]]; then
     echo "refusing day-archive spool symlink after create: $path" >&2
     exit 1
   fi
   chown -h "$run_user:$run_group" "$path"
-  chmod 0775 "$path"
+  chmod "$mode" "$path"
 }
 
 # Ingest and the day-archive oneshot both run as the application account.
@@ -44,7 +44,8 @@ ensure_spool_child work
 ensure_spool_child verify
 ensure_spool_child locks
 # Progress/latest live under meta/ so the root-owned spool parent need not be writable.
-ensure_spool_child meta
+# Default to producer-only. A reviewed reader grant is separate from installation.
+ensure_spool_child meta 0700
 # Parent remains root:root 0755 — do not chown -R the spool.
 # Migrate legacy root progress files into meta/ once (no-clobber).
 if [[ -f "$SPOOL/progress.jsonl" && ! -e "$SPOOL/meta/progress.jsonl" ]]; then
