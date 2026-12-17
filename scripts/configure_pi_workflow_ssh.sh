@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 case "${1:-}" in
-  ar-local-ci|ar-local-coverage|ar-local-quality|ar-local-day-archive|ar-local-payload-backfill) ;;
+  ar-local-ci|ar-local-watchdog|ar-local-coverage|ar-local-quality|ar-local-day-archive|ar-local-payload-backfill) ;;
   *) echo "Unrecognized Pi automation account" >&2; exit 1 ;;
 esac
 account=$1
