@@ -77,7 +77,7 @@ def validate_commissioning_packet(probe, nonce, current):
             or probe.get("nonce") != nonce or probe.get("unit") != "ar-local-plain-backup-"+nonce+".service"):
         raise Blocked("referenced commissioning packet identity differs")
     packet_runtime_seconds(probe)  # Missing runtime is never new commissioning authority.
-    for key in ("root_control_manifest_sha256", "source_closure_sha256", "queue_closure_sha256",
+    for key in ("root_control_manifest_sha256", "source_closure_sha256", "queue_closure_sha256", "global_hold_sha256",
                 "bwrap_sha256", "setpriv_sha256", "parent_sha256", "resources_sha256", "broker_sha256"):
         if not current.get(key) or probe.get(key) != current[key]:
             raise Blocked("commissioning packet does not qualify the current exact controls")

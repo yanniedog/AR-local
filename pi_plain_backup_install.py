@@ -192,12 +192,37 @@ def admitted_owner():
     return {key:job[key] for key in ('id','pid','start_ticks','boot_id','unit','invocation_id','cgroup')}
 
 
+DRIVE_CONTROL=Path('/etc/ar-local')
+
+
+def check_drive_state(expected):
+    # This bootstrap must not import or execute staged control modules.
+    if expected == sha(b'ar-local-drive-state-v1:global-marker-and-intent-absent\n'):
+        for parent in (DRIVE_CONTROL, *DRIVE_CONTROL.parents):
+            validate_directory_stat(parent.lstat())
+        names = {entry.name for entry in DRIVE_CONTROL.iterdir()}
+        if names.intersection({'drive-write-hold.json', '.drive-write-hold-activation.lock'}):
+            raise RuntimeError('Drive hold pending or active')
+    elif sha(protected(DRIVE_CONTROL/'drive-write-hold.json')) != expected:
+        raise RuntimeError('global legacy Drive hold changed')
+
+
+def require_new_installation():
+    # The final receipt is create-only. Refuse before replacing any queue or
+    # broker files if that publication is already known to be impossible.
+    try:
+        (STATE/'installation.json').lstat()
+    except FileNotFoundError:
+        return
+    raise RuntimeError('existing plaintext installation requires a reviewed migration')
+
+
 def preflight(plan):
     owner=admitted_owner()
+    require_new_installation()
     if Path('/proc/sys/vm/swappiness').read_text().strip()!='60' or Path('/var/lib/ar-local-drive-reclaim/current.json').exists():
         raise RuntimeError('unowned reclaim policy or active legacy journal')
-    if sha(protected(Path('/etc/ar-local/drive-write-hold.json')))!=plan['global_hold_sha256']:
-        raise RuntimeError('global legacy Drive hold changed')
+    check_drive_state(plan['global_hold_sha256'])
     if STATE.exists() and any((entry/'intent.json').exists() for entry in STATE.iterdir()):
         raise RuntimeError('prior plaintext operation state needs independent review')
     for name,expected in plan['expected_existing_queue'].items():

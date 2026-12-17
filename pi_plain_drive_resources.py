@@ -240,6 +240,7 @@ def supervise(host,packet,owner):
         'operation_mode':packet['mode'],'baseline':before,'peak_rss_bytes':0,'peak_workload_swap_bytes':0,
         'minimum_available_bytes':before['available_bytes'],'maximum_sample_gap_seconds':0,'samples':0,'group_clean':False}
     try:
+        host.drive_guard(packet)
         child=fork_worker(host,packet,fd)
         # A direct child cannot recycle its PID before we reap it. If it has
         # already exited, the normal wait-status path below is authoritative.
@@ -251,6 +252,7 @@ def supervise(host,packet,owner):
                 if not poll.poll(0):raise
             finally:os.close(handle)
         while True:
+            host.drive_guard(packet)
             host._job(packet)
             native=host._lease({'pid':owner['owner_pid'],'boot_id':owner['boot_id'],'id':owner['job_id']})
             if (native.st_dev,native.st_ino)!=(owner['device'],owner['inode']):raise RuntimeError('native lease inode changed during monitoring')
@@ -288,6 +290,7 @@ def supervise(host,packet,owner):
                 status=os.waitstatus_to_exitcode(waitstatus)
                 if status!=0:raise RuntimeError('producer_exit_nonzero')
                 if set(host._members(group))-set(excluded):raise RuntimeError('producer_left_descendants')
+                host.drive_guard(packet)
                 result.update(result='PASS',group_clean=True,workload_exit_code=0)
                 break
             previous,last=sample,now;time.sleep(0.1)

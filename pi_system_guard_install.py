@@ -43,6 +43,35 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+DRIVE_CONTROL = Path("/etc/ar-local")
+
+
+def check_drive_state(expected):
+    # Independent stdlib bootstrap. Never execute the incumbent or staged broker to validate it.
+    if expected != sha(b"ar-local-drive-state-v1:global-marker-and-intent-absent\n"):
+        if sha(protected(DRIVE_CONTROL / "drive-write-hold.json", readonly=False)) != expected:
+            raise RuntimeError("existing global Drive hold changed")
+        return
+    for item in (DRIVE_CONTROL, *DRIVE_CONTROL.parents):
+        info = item.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise RuntimeError("unprotected Drive control directory")
+    if any(p.name in ("drive-write-hold.json", ".drive-write-hold-activation.lock") for p in DRIVE_CONTROL.iterdir()):
+        raise RuntimeError("Drive hold pending or active")
+
+
+def check_plain_policy(plan):
+    receipt = json.loads(protected(Path("/var/lib/ar-local-plain-backup-control/installation.json"), readonly=False))
+    incumbent = receipt.get("plan", {})
+    if (receipt.get("schema") != "ar-local-plain-backup-installation-v1"
+            or incumbent.get("schema") != "ar-local-plain-backup-install-v1"
+            or incumbent.get("manual_plaintext_backup_scope") is not True
+            or incumbent.get("global_hold_sha256") != plan["global_hold_sha256"]
+            or any(incumbent["control"].get(name) != plan["plain"][name] for name in PLAIN_FILES)):
+        raise RuntimeError("qualified plain installation or Drive policy differs")
+    check_drive_state(plan["global_hold_sha256"])
+
+
 def validate(stage, plan_hash, installer_hash):
     own = Path(__file__).resolve()
     if (sys.platform != "linux" or os.geteuid() != 0 or not sys.flags.isolated or not sys.flags.no_site
@@ -72,8 +101,7 @@ def validate(stage, plan_hash, installer_hash):
     wrapper = Path("/usr/local/lib/ar-local-drive-reclaim/pi_drive_reclaim.py")
     if sha(protected(wrapper, readonly=False)) != plan.get("wrapper_sha256"):
         raise RuntimeError("qualified independent recovery wrapper changed")
-    if sha(protected(Path("/etc/ar-local/drive-write-hold.json"), readonly=False)) != plan.get("global_hold_sha256"):
-        raise RuntimeError("existing global Drive hold changed")
+    check_plain_policy(plan)
     return plan, payload
 
 
@@ -158,6 +186,7 @@ def main(argv=None):
     plan, payload = validate(args.stage, args.plan_sha256, args.installer_sha256)
     if args.install:
         admitted()
+        check_plain_policy(plan)
         result = install(plan, payload)
     else:
         result = {"result": "VALIDATED_NOT_INSTALLED", "files": len(payload)}

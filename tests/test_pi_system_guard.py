@@ -494,6 +494,7 @@ def test_directory_exact_mode_survives_service_umask_0077(tmp_path, monkeypatch)
         shutil.rmtree(base)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="actual POSIX root ownership proof")
 def test_coupled_probe_publication_mode_is_readable_by_packet_preparation():
     if os.geteuid() != 0: pytest.skip("native root custody test")
     import shutil, tempfile

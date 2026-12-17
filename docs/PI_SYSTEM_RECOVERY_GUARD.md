@@ -27,9 +27,14 @@ review; they cannot establish trust in malicious initial executable bytes.
 mapping the exact `ALIASES | MODULES` target set to SHA256 values, and `plain`
 mapping the four qualified incumbent controls to SHA256 values. Alias targets
 use the exact reviewed `pi_system_guard_entry.py` bytes. Also bind the incumbent
-recovery wrapper SHA, unchanged global Drive hold SHA, existing
+recovery wrapper SHA, [reviewed Drive policy digest](PLAIN_BACKUP_HOST_CONTROL.md#pin-the-current-drive-policy), existing
 `NAME:plaintext-recovery` remote and approved Drive root folder ID. No OAuth
 enrollment or new credentials are requested.
+
+Use the same policy as the qualified plain controls. Requalify both probes
+after a policy change. A marker or pending activation blocks the daily
+setting at installation and during work. Keep the queue claim, rollback
+controls and terminal reconciliation even when the policy check fails.
 
 Validate only, from that protected stage:
 

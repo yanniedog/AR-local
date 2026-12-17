@@ -114,8 +114,7 @@ class ImageHost(PlainHost):
                 raise Blocked("alternate host proc mount exposed")
         if digest(ROOT / "backend-approval.json") != packet["backend_approval_sha256"]:
             raise Blocked("image backend review binding differs")
-        if digest(Path("/etc/ar-local/drive-write-hold.json")) != packet["global_hold_sha256"]:
-            raise Blocked("global Drive hold changed outside this specific manual authority")
+        self.drive_guard(packet)
         self._recovery_controls(packet)
         if packet["phase"] in {"fetch", "restore", "rejoin"}:
             from pi_system_guard_cold import controls
