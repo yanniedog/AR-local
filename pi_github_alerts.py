@@ -137,6 +137,19 @@ def lock(path: Path, *, wait: bool = True):
                 stream.seek(0); msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def _reminder_due(row: dict, seconds: int | None) -> bool:
+    """An active incident can have at most one outstanding reminder."""
+    if seconds is None or row["revision"] != row["delivered_revision"]:
+        return False
+    try:
+        delivered = datetime.fromisoformat(row["delivered_at"])
+        return (datetime.fromisoformat(utc()) - delivered).total_seconds() >= seconds
+    except (KeyError, TypeError, ValueError, OverflowError):
+        # Old or malformed receipts cannot prove a recent delivery. Refresh
+        # the same issue once and wait for acknowledgement of that revision.
+        return True
+
+
 class AlertStore:
     def __init__(self, root: Path, repository="yanniedog/AR-local"):
         if not root.is_absolute() or root.resolve() != root or root.is_symlink():
@@ -173,7 +186,9 @@ class AlertStore:
 
     def observe(self, key: str, title: str, category: str, *, healthy: bool,
                 recovery_started_at: datetime | None = None, record_failure: bool = False,
-                observation_at: datetime | None = None):
+                observation_at: datetime | None = None, reminder_seconds: int | None = None):
+        if reminder_seconds is not None and (type(reminder_seconds) is not int or reminder_seconds <= 0):
+            raise ValueError("expected a positive reminder interval")
         if not re.fullmatch(r"[a-z0-9:-]{1,100}", key):
             raise ValueError("invalid incident key")
         if not re.fullmatch(r"[A-Z][A-Z0-9_]{1,80}", category):
@@ -226,18 +241,17 @@ class AlertStore:
             changed = row.get("active") != (not healthy) or (not healthy and row.get("category") != category)
             if not changed:
                 presentation_changed = row.get("revision", 0) > 0 and row.get("title") != title
-                if presentation_changed:
-                    # Correct wording once on the same issue without inventing
-                    # a failure/recovery transition or discarding its history.
+                remind = not healthy and _reminder_due(row, reminder_seconds)
+                if presentation_changed or remind:
+                    # Publish once, preserving the incident and its last transition.
                     row.update(title=title, revision=row["revision"] + 1,
                                body_presentation_version=BODY_PRESENTATION_VERSION)
-                if not healthy and record_failure:
-                    # A repeated failure advances the chronology fence without
-                    # creating a new delivery revision or duplicate issue.
+                if not healthy and (record_failure or remind):
+                    # Recording an observation alone never queues a delivery.
                     row["last_failure_at"] = utc()
                     if obs_iso is not None:
                         row["last_observation_at"] = obs_iso
-                if presentation_changed or (not healthy and record_failure):
+                if presentation_changed or remind or (not healthy and record_failure):
                     self.write(state)
                 # Healthy re-observe: keep existing last_observation_at fence; no rewrite.
                 return
