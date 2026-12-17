@@ -280,10 +280,21 @@ def test_canary_dispatch_preserves_duration_and_trailing_optional_parameters():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pi-quality-canary.yml").read_text()
     assert 'default: "90"\n        options:\n          - "90"\n          - "150"' in workflow
     assert "inputs.mode == 'canary' && inputs.canary_minutes == '150' && 210 || 150" in workflow
-    launch = workflow.split("- name: Run guarded canary under shared-queue admission", 1)[1]
-    assert 'MINUTES: ${{ inputs.canary_minutes }}' in launch
-    assert launch.count('"$DISP_SHA" "$MINUTES" "$VCACHE" "$VCACHE_SHA"') == 2
-    assert launch.count('MINUTES="$7"; VCACHE="${8:-}"; VCACHE_SHA="${9:-}"') == 2
-    assert '90) QUEUE_SECONDS=6000 ;; 150) QUEUE_SECONDS=9600 ;; *) exit 1' in launch
-    assert '--max-runtime "$QUEUE_SECONDS" --wait-timeout 1800' in launch
+    from scripts import pi_quality_command as gateway
+
+    assert 'MINUTES: ${{ inputs.canary_minutes }}' in workflow
+    assert '"$MINUTES" =~ ^(90|150)$' in workflow
+    launch = (Path(__file__).resolve().parents[1] / "deploy/pi/quality-canary-worker.sh").read_text()
+    assert 'MINUTES="$6"; VCACHE="$7"; VCACHE_SHA="$8"' in launch
     assert '--pressure-profile "$PROFILE" --canary-minutes "$MINUTES"' in launch
+    for minutes, bound in (("90", "6000"), ("150", "9600")):
+        for cache, digest in (("-", "-"), ("gh-1-1", "c" * 64)):
+            request = gateway.Request("canary", "a" * 40, "b" * 64, "0123456789ab-20261217",
+                                      "gh-2-1", "legacy", minutes, cache, digest)
+            args = gateway.queue_args(request)
+            assert args[5:11] == ["--cpu-slots", "2", "--max-runtime", bound, "--wait-timeout", "1800"]
+            assert args[11:14] == ["--", str(gateway.LOGIN), "--queued"]
+            actual = gateway.parse(" ".join(args[14:]))
+            assert actual == request
+            expected_cache = "/srv/ar-local/quality-audit-cache-gh-1-1/manifest.json" if cache != "-" else ""
+            assert gateway.worker_args(actual)[-3:] == [minutes, expected_cache, digest if expected_cache else ""]

@@ -4,16 +4,22 @@ Read the latest `INGEST_RESILIENCE_REPAIR_20261113.md`, mandatory runbook and fu
 
 ## Existing retained-data qualification
 
-The hosted `pi-quality-canary.yml` requires `target_commit` equal the exact current main commit. Set TARGET and PY to independently verified values, not a moving branch or guessed interpreter. Current prepared interpreter was observed at `/srv/ar-local/quality-python-ede584cfef64-20261107/bin/python3`; preflight must verify it remains suitable.
+Use hosted `pi-quality-canary.yml` only after [quality commissioning](PI_QUALITY_ADMISSION.md).
+Set `TARGET` to the approved 40-character current main commit and `PY` to the
+approved prepared interpreter. The server must grant preflight for both.
 
 ```sh
 gh workflow run pi-quality-canary.yml --ref main -f mode=preflight -f target_commit="$TARGET" -f python="$PY"
 ```
 
-Only after preflight, current ownership/queue, completed natural ingest and the permanent 03:30–next 00:30 Hobart mutation window permit execution:
+After preflight, check ownership, queue availability, completed natural ingest
+and the permanent 03:30–next 00:30 Hobart mutation window. Reserve a fresh
+`gh-<number>-<attempt>` operation ID as `OP_ID` and obtain the exact server
+grant for this ID, commit, bundle, runtime, legacy profile and 90-minute
+request without cache. Reserve a new approved ID for every retry.
 
 ```sh
-gh workflow run pi-quality-canary.yml --ref main -f mode=canary -f target_commit="$TARGET" -f python="$PY" -f confirm=RUN_GUARDED_CANARY -f pressure_profile=legacy -f dispositions=docs/evidence/cdr-quality-20260912/historical-dispositions.json -f dispositions_sha256=2992159f9e656a37a05c40c14a52a8e9b745c9f9841ccf289ef4a1c7986d46e9
+gh workflow run pi-quality-canary.yml --ref main -f mode=canary -f operation_id="$OP_ID" -f target_commit="$TARGET" -f python="$PY" -f confirm=RUN_GUARDED_CANARY -f pressure_profile=legacy -f canary_minutes=90 -f dispositions=docs/evidence/cdr-quality-20260912/historical-dispositions.json -f dispositions_sha256=2992159f9e656a37a05c40c14a52a8e9b745c9f9841ccf289ef4a1c7986d46e9
 ```
 
 This runs producer tests and retained-source/payload reconciliation under existing resource supervision and `PrivateNetwork=true`. It does not capture live providers, publish, restore or deploy. A source, date, generation or bound-control change requires fresh qualification. Preserve failed receipts; do not rerun blindly or waive gates.
