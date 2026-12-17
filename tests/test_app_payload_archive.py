@@ -143,13 +143,25 @@ def test_archive_refuses_remote_manifest_collision(tmp_path):
         archive(tmp_path, store, state=tmp_path / "new-state")
 
 
-def test_builder_only_calls_dated_build_and_archive(tmp_path, monkeypatch):
+@pytest.mark.parametrize("version", [1, 2])
+def test_builder_only_calls_dated_build_and_archive(tmp_path, monkeypatch, version):
+    import gc
+    import weakref
+
+    from app_payload_core_budget import gzip_core
     import app_payload_archive as subject
 
     store = ArchiveStore()
     observed = {}
 
+    class SnapshotDetails(dict):
+        pass
+
     def retained_builder(data, output, **kwargs):
+        gc.collect()
+        assert observed["details"]() is None
+        assert data["details"].wire == observed["wire"]
+        assert data["details"].browse is (version == 2)
         observed.update(kwargs)
         manifest = prepared(output)
         manifest["source_observation"] = data["source_observation"]
@@ -157,7 +169,13 @@ def test_builder_only_calls_dated_build_and_archive(tmp_path, monkeypatch):
 
     def retained_compute(exports, **kwargs):
         observed.update(kwargs)
-        return {}
+        fixture = Path(__file__).parent / "fixtures" / "product_facts_real_2026-05-19.json"
+        items = json.loads(fixture.read_bytes())["products"]
+        details = SnapshotDetails(detail_schema_version=version, products={
+            f"{item['provider']}|{item['record']['productId']}": item["record"] for item in items
+        })
+        observed.update(details=weakref.ref(details), wire=gzip_core(details))
+        return {"details": details}
 
     monkeypatch.setattr(subject, "_compute_payload", retained_compute)
     monkeypatch.setattr(subject, "_package_payload", retained_builder)
@@ -171,6 +189,19 @@ def test_builder_only_calls_dated_build_and_archive(tmp_path, monkeypatch):
     assert observed["archive_snapshot"] is True and observed["include_history"] is False
     assert result.manifest["retention"]["mode"] == "archive_only"
     assert result.manifest["source_observation"] == source
+    assert not list((tmp_path / "state").glob("archive-build-*"))
+
+
+def test_archive_rejects_excess_decoded_details_before_upload(tmp_path, monkeypatch):
+    import app_payload_archive as subject
+
+    store = ArchiveStore()
+    monkeypatch.setattr(subject, "_compute_payload", lambda *_a, **_kw: {"details": {"products": {}}})
+    monkeypatch.setattr(subject, "MAX_DETAILS_DECODED", 2)
+    with pytest.raises(ValueError, match="Decoded mobile payload"):
+        build_and_archive_payload(tmp_path, state_dir=tmp_path / "state", contract_coverage={},
+                                  source_observation={}, promotion_reason="incomplete", repo=REPO, store=store)
+    assert not store.archived_paths
     assert not list((tmp_path / "state").glob("archive-build-*"))
 
 
