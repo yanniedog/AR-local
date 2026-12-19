@@ -38866,3 +38866,925 @@ Continue checking independent archive receipts, provider exceptions and
 rolling-release capacity. Use the guarded procedure for any new release.
 Stop on identity drift, missing evidence or occupied ownership. Do not
 recapture or delete historical assets to force a successful publication.
+
+## Entry `HANDOFF-20261218T082612+1100` — Reconcile the product disclosure rollout and parallel publication records
+
+Previous HANDOFF-20261217T085141+1100. 20261218T082612+11:00 Hobart, 2026-12-17T21:26:12Z UTC. Codex for jkoka.
+PASS for activation of 868b2e56075426c59add6ce45184605ae78d96bf,
+verification of the 18 December daily publication, Android readback and
+independent archive receipt. Provider coverage remains partial. BLOCKED
+for the separate b3790d16 publication repair. Keep the 17 December
+evening revision pending. No new activation authority in this record.
+
+The 38 dated checkpoints below trace the product work begun from
+HANDOFF-20261216T085852+1100 while a parallel publication record was
+being prepared. The prior main-branch record remains intact. Entries
+are ordered by their own observation times. Their digests describe the
+original local records before heading and attribution formatting.
+Resolve earlier pending instructions against the latest observation and
+the resumption section at the end. ARL-OPS-001 v1.5 applies throughout
+with the controlled digest and source identity recorded below.
+
+### Verify the first 17 December capture and release before testing
+
+Local record `HANDOFF-20261217T041018+1100`, 1464 bytes. SHA-256
+`e8a521bc37b869d373408cebd640f3fc47038ac27f15a8a51c5e1fe37aa6c95e`.
+Previous HANDOFF-20261216T085852+1100. 20261217T041018+11:00 Hobart, 2026-12-16T17:10:18Z UTC. Codex for jkoka.
+PASS for preflight. The operator requested deployment, governed by
+ARL-OPS-001 v1.5 in 9094a8e115958fcaf2cb36525736bd5e297e6b04,
+controlled a512b7424de16dabf7d0b71db00539b4b0b653d1239749bceda6b27e05bd7ada,
+Git file f83e32f11f409bdae401dd8d736d11d93e1f190d72f8f7631bec18ff263a7684.
+This record and subsequent entries use the same plan unless explicitly changed.
+The 17 December daily unit and archive succeeded independently. The
+selected observation obs-2026-12-17-cd68d13bb2d5e74c is partial with
+six provider gaps. Ledger 86beb62300030d8a933b9397960e35e9f633af40bf77d194f6bacb750d284d25,
+export d120498109c2f0e8aea5ea769edab6b6dcfd7f8363310748397b65409e9f745c.
+Public revision 1 manifest b9f45ac3ad8bfd6fb7bb107f817511853c708d9b13f4a317861e9d88f68571a1.
+The exact Drive receipt at 03:02:05 covers 326291366 bytes,
+SHA-256 887fdaaf8d394aa8caa8b3840194007ed58324838f2f85ac222f90fda83e2330.
+The 03:30:19 queue was empty, no publication pending, dashboard active
+on clean /srv/ar-local/AR-local at 6fac8197ed912aa34d3ef1e3f414a52af6246302.
+No repair capture. Keep this generation and the existing release.
+The next stage is the canonical isolated canary for merged PRs 1302 and
+1304 within the 03:30 to 00:30 window, subject to D-027 and D-029.
+
+### Rebuild disclosure evidence on the Pi
+
+Local record `HANDOFF-20261217T041027+1100`, 1223 bytes. SHA-256
+`4476d62b3067ef3a2cceee7863dc81bf440ccdeeee10150aa1d01587016d9e9b`.
+Previous HANDOFF-20261217T041018+1100. 20261217T041027+11:00 Hobart, 2026-12-16T17:10:27Z UTC. Codex for jkoka.
+RUNNING. The legacy 150-minute canary for clean
+/srv/ar-local/quality-candidate-519fc920c8c5 at 519fc920c8c535e8c894a63bd54d1dd954715492
+started via pi-shared-task at 03:30 under exclusive sequence 793,
+job 8dec41b42a4f4a4c8ddd7ed72db3db41. Production, observation and
+backup remain as recorded above. The exact Pi operation under
+/srv/ar-local/quality-operation-pub-519fc920c8c5-20261217025947 produced
+pytest-suite.json (1234666 bytes, SHA-256 0936c93002671ac46d4e4bf30547f4ef56934ab8df389bcc06e40df2254e5812)
+and pytest.xml (2765404 bytes, SHA-256 92eca77a5e9db5a19d4a2c19cf685ecfaa6451a641a6d8cbec2f538b0247753d).
+11729 tests, 64 skipped, zero errors or failures. No audit reuse.
+Read canary.json and the queue result once this operation exits.
+Do not interrupt its audit or start another writer. A successful exit,
+unchanged protected main, matching payload and shipping AR-app audit,
+sealed activation and dry run are still required. On failure retain
+the operation and existing production. No bypass or duplicate ingest.
+
+### Retain completed checks after the protected timeout
+
+Local record `HANDOFF-20261217T060234+1100`, 987 bytes. SHA-256
+`e4e2f81d6b58d52532bd212fa9c9ac940bff63336d262f2358b07ec64a0a097e`.
+Previous HANDOFF-20261217T041027+1100. 20261217T060234+11:00 Hobart, 2026-12-16T19:02:34Z UTC. Codex for jkoka.
+FAIL for pub-519fc920c8c5-20261217025947. At 06:00:28 the 150-minute workload
+timed out in the 26 November historical export, prior to building or
+activating a candidate. Its resources.json recorded group_clean=true
+(16612 bytes, SHA-256 28949d0cbccdafecda7284cc759e75a6d6db2d7e8244fd5dac219e7968c56748).
+The service log canary-service.txt is 101443 bytes, SHA-256
+79a1a7f8d8789424ea27e66836137fe91fd2cba45a2d7af99a5893a927e54674.
+The group disappeared, both unit PIDs were zero and the queue was
+empty. The candidate and live checkouts, dashboard, selected source,
+publication and Drive evidence are unchanged. During exclusive Pi work
+the scheduled retry deferred with status 75, with no pending pointer.
+Do not clear it by hand. Verify a later scheduled check after release.
+
+### Resume with the isolated source audit cache
+
+Local record `HANDOFF-20261217T060246+1100`, 1025 bytes. SHA-256
+`27e3526d2b2f464598ead1fa588c94f533277b7f90315dec6d9f238e5cfe69a8`.
+Previous HANDOFF-20261217T060234+1100. 20261217T060246+11:00 Hobart, 2026-12-16T19:02:46Z UTC. Codex for jkoka.
+RUNNING. The closed operation passed the provenance check using
+the original interpreter. The queued cdr_quality_cache.py seal
+bound 223 completed audits with zero rejections under
+/srv/ar-local/quality-audit-cache-pub-519fc920c8c5-20261217025947/manifest.json
+SHA-256 77672f2dcd4f8c53120c7280d572ca36863f9ac4ca13fed770bb192bdef5e1be.
+It keeps the original FAIL. At 06:01:32 the queue and clean checkout
+checks passed. New exclusive sequence 800, job
+ed6295dc6dbd469d9a98e99645195d42, launched with the same canonical
+150-minute legacy inputs and verified cache, at
+/srv/ar-local/quality-operation-pub-519fc920c8c5-20261217060109.
+The unchanged protected target, full suite, current-day audit,
+reconciliation, exact shipping app, activation and preservation
+requirements above all apply. A cache alone cannot pass any gate.
+
+### Second rehearsal stopped at the existing memory limit
+
+Local record `HANDOFF-20261217T083705+1100`, 1245 bytes. SHA-256
+`8ed184b2225647238abceff3d00ef5862ded2631114d556736f700b72fd22a47`.
+Previous HANDOFF-20261217T060246+1100. 20261217T083705+11:00 Hobart, 2026-12-16T21:37:05Z UTC. Codex for jkoka.
+FAILED. At 08:21:28 the exclusive job for pub-519fc920c8c5-20261217060109
+closed after the 213 history days. The suite ran 11,729 tests with 64
+skips and no errors or failures. The 2,685,796,352-byte aggregate RSS
+early stop fired in packaging. No canary.json or activation. Rechecked
+group_clean, absent worker and unchanged production process snapshot
+08:25. Closed resources.json SHA-256
+715cce388ac87bd63efbddfff73ed41fed95f31a0366e3399d625b63c2bae60e
+and service log 64964c26e6674c377e0aaae5a480ddc1ec733720a3975ae94125450ae941dbac.
+After closure the guarded cache seal job c2b71889896b4509afbdde84783a10c7
+bound 246 completed audits, zero rejected, at
+/srv/ar-local/quality-audit-cache-pub-519fc920c8c5-20261217060109/manifest.json
+SHA-256 ff3ab2802c6b5c7dccaa58e406616acb8594d65b6b01bf2e9ad522d3e403c7ad. The failure is retained.
+Replayed exact source bytes locally. A smaller working set yielded
+identical ready history bytes. PR #1316 is subject to all usual
+checks and a fresh rehearsal. No limits or quality gates changed.
+
+### Qualify the memory correction and catalogue reader
+
+Local record `HANDOFF-20261217T100408+1100`, 1480 bytes. SHA-256
+`e0a51bf3020e175107a5d382d2c69ea37048c140eb35df90438c6e2e2754398c`.
+Previous HANDOFF-20261217T083705+1100. 20261217T100408+11:00 Hobart, 2026-12-16T23:04:08Z UTC. Codex for jkoka.
+PASS for #1316. Protected squash ca99b9dd3101510394be2d0227c0f9af18be921b
+at 09:49:44 matches tested tree 2f88016ba60d4982dc9b56d9e70ada1e7b21bd6c.
+Kept the bounded compiler pipe on review. The local replay measured
+892 MiB against 1,417 MiB with a byte-identical 430,647-byte gzip
+98b46011cb02474544d45cad27156236005801bcea8ec8387e377830db2e3a33.
+Both findings were resolved. The post-merge audit passed. These are
+local and repository checks. The 10:03:28 Pi preflight still found
+6fac8197ed912aa34d3ef1e3f414a52af6246302 clean, original running
+dashboard, successful daily, archive and retry, idle queue and same
+observation. Original publication and independent backup stand.
+The 17 December public disclosure audit 49915980226 matched r1, with
+no missing detail records, nine inaccessible references and one
+NAB timing disagreement. The retained decision-facts.json has SHA-256
+91c15c0a67d9f28a47d2eba7cfb9fcb94e7a6798f5f540933fe98a94b4ae0607.
+The paired browse change #1313 matches the shipping consumer and
+reproduced all 3,258 eligibility and page decisions in each of the
+public and rehearsal samples. Next require exact protected integration,
+same 150-minute queue gate, complete consumer evidence and sealed
+activation per D-027. No expiry or resource waivers.
+
+### Rehearse the protected catalogue and packaging correction
+
+Local record `HANDOFF-20261217T101059+1100`, 1102 bytes. SHA-256
+`df092650bf8dd5b6dc43d50d93f3241d38f3f6db88b3e045051fdc33473f895b`.
+Previous HANDOFF-20261217T100408+1100. 20261217T101059+11:00 Hobart, 2026-12-16T23:10:59Z UTC. Codex for jkoka.
+RUNNING. The guarded merge of #1313 passed the post-merge audit.
+Protected 868b2e56075426c59add6ce45184605ae78d96bf has the exact
+f79334b0ebd5e8e094cf82113ea40284edec9354 tree of the qualified PR.
+Verified all 22 source audit dependencies and the 10:10:22 preflight.
+Under the unchanged plan above, repeated the canonical workflow remote
+script SHA-256 dc7044f28a171d14e6c7d447d2d5b85de9f68e076d2086abbf2334e07fcbbac3
+with legacy 150 minutes and the last sealed 246-entry cache.
+Pi exclusive job 0fd55a62f820496ca2c3a7a68a0cb54d, sequence 810,
+at /srv/ar-local/quality-operation-pub-868b2e560754-20261217101006
+started the source snapshot by 10:10:47. Same observation, old runtime
+and no queued publications. Preserve all receipts even on failure.
+Do not activate without full rehearsal, exact shipping reader, source
+and publication controls, worker and rollback evidence and dry run.
+
+### Verify the complete Pi test result on the paired candidate
+
+Local record `HANDOFF-20261217T104649+1100`, 722 bytes. SHA-256
+`505db760c36e1c086183a55721425eb203d3d4a8f57249089320391f5f1799f2`.
+Previous HANDOFF-20261217T101059+1100. 20261217T104649+11:00 Hobart, 2026-12-16T23:46:49Z UTC. Codex for jkoka.
+PASS for phase 02. At 10:46:38 Hobart the new operation
+pub-868b2e560754-20261217101006 had completed 11,740 tests with
+64 skips and no errors or failures. Its pytest-suite.json is
+1,236,304 bytes SHA-256 fcd17b4a53dc40acf7fd6d407971cec27167a750e3cfa96233c553dcc640fc62
+and pytest.xml is 2,767,401 bytes SHA-256
+df7aeee52b5942b6a76bad849e85bd31bcce9d276a6ea38d40b192a9df0b7f07.
+The source rehash and audit continue. No production activation.
+Keep the remaining gates and safeguards in the preceding entry.
+
+### Verify all candidate files with the released app reader
+
+Local record `HANDOFF-20261217T121736+1100`, 1685 bytes. SHA-256
+`6efeb5d03da94c7872c297011ed38cd8aa7cf0f8d040ae6fa046108608cfc689`.
+Previous HANDOFF-20261217T104649+1100. 20261217T121736+11:00 Hobart, 2026-12-17T01:17:36Z UTC. Codex for jkoka.
+PASS for the full rehearsal at 12:12:26. pub-868b2e560754-20261217101006
+closed with code 0 on the pinned observation and exact target. canary.json
+SHA-256 704888425094bd240c2a302041c92e0a86f036e115a590b35d2515c980ea9a9c.
+The 245 reused history audits and fully checked current day produced
+source-audit/reports/2026-12-17/75fcda4aa84a42858777771574ac8bb8.json
+8744d781a22d13e95d2687af97e75e073ac9e5d6d28e63c585cc45f702c7b9ca.
+The resources.json hash is 8b68ef6c272e08ca193f162fe0bf63c3ed0287717998ad15e644a59220f2539c.
+Candidate manifest 3edc2526b9ca7d0ee4f4546c325d773d0559aadbac68f5098bbc3b846c14874f
+and all nine files (15,974,437 bytes) matched private readback.
+Released AR-app 1.0.556 commit 22f28bf6273de2945bf9a23ece976d3c40480770 passed
+34 tests. The private audit returned WARN (15 pass, no failures).
+It cannot check public history selection or historical chart processing
+and keeps incomplete bank response observations unknown. None invalidates
+the verified 17 December offered-rate record. Private evidence at
+/srv/ar-local/quality-evidence-pub-868b2e560754-20261217101006
+has 12 exact files (1,041,636 bytes) from queue job
+990edd8763b0484baba58f076a5c6401. The timer returned 75 while the queue
+was occupied and no pending publication exists. Confirm natural retry.
+Retain existing units, running-state and import receipts. Wait for
+the idle checks, then seal and dry-run using this exact evidence.
+The old live commit and r1 are unchanged. No recapture.
+
+### Accept the unmodified seal and dry run
+
+Local record `HANDOFF-20261217T122238+1100`, 1338 bytes. SHA-256
+`aee3bdf0ae966c1a29834487dc1159bfdc741ed800a21565dd3b49d2dfc796a4`.
+Previous HANDOFF-20261217T121736+1100. 20261217T122238+11:00 Hobart, 2026-12-17T01:22:38Z UTC. Codex for jkoka.
+READY. Natural 12:20 retry success, no pending publication. The four
+aggregate source FAIL entries exactly match the reviewed immutable May
+and August dispositions. All 139 ledger events checked without findings,
+all source artifacts rehashed. No waiver or altered classifications.
+Peak aggregate Pi RSS 2,172,043,264 bytes, resource receipt PASS,
+group clean. Unit and import snapshot workers-before2.json 159,701 bytes
+f46d06324a12b88d8e1b5979bc16ca37159d20a02348c77f66f2d51114166771.
+Only two root-owned drive-backup.conf digests needed privileged sha256sum.
+The seal c19c3649a2bb427281814d7cf0c01921 for pub-868b2e560754-20261217101006
+returned activation.json (3,358,646 bytes) SHA-256
+f9e69c0f2eb58cda123718af764d8d763042753e24be99bb91ea1290bc8a9973, expires 18:21:14 AEDT.
+Dry-run 0029c18239cc45869dc1eb2d155e6ec6 reported READY, mutated false.
+Main 868b2e56075426c59add6ce45184605ae78d96bf and predecessor confirmed
+12:22:24, no queue claims. Next invoke the sealed activate command without
+--dry-run under exclusive ownership. Its checks and automatic rollback
+must finish under the existing policy. Preserve all immutable evidence.
+
+### First activation stopped before checkout
+
+Local record `HANDOFF-20261217T122307+1100`, 750 bytes. SHA-256
+`3064eb70808f2121e9223ec3cbc7cac764f0fa40bf3b99bf4a357011a4018a2d`.
+Previous HANDOFF-20261217T122238+1100. 20261217T122307+11:00 Hobart, 2026-12-17T01:23:07Z UTC. Codex for jkoka.
+BLOCKED. Job ad3eba3c8caf4f7dae4f0f7c698bb005 stopped before smoke or
+checkout because the watchdog was running. pub-868b2e560754-20261217101006/activation-333c566497e946ac90058beb89f75c6a/result.json
+722 bytes SHA-256 6adde5b92d120bc8f9c30aa172254b1a8218efa8b6f482dbb98b0cd602d0c156.
+The watchdog finished normally at 12:22:50. At 12:22:57 both
+coordination services were idle, both timers active, dashboard up, clean
+unchanged predecessor and queue empty. Retry with the same verified
+manifest under the same checks. No waiver or manual timer edits.
+
+### Activate the paired build and confirm the running deployment
+
+Local record `HANDOFF-20261217T123654+1100`, 2053 bytes. SHA-256
+`3c1ee31fb874c11d7679f4332f37b71bf6b80225b4628269a051a87187417866`.
+Previous HANDOFF-20261217T122307+1100. 20261217T123654+11:00 Hobart, 2026-12-17T01:36:54Z UTC. Codex for jkoka.
+PASS at 12:29:30 Hobart. The same seal under a new exclusive queue
+claim completed the live switch at /srv/ar-local/AR-local. Retained
+pub-868b2e560754-20261217101006/activation-139d1e28333e455a924932cfa5bc4565/result.json
+1,775 bytes SHA-256 2192a990398d0c65ec41a690a1cc10751be9c40af2fccd249bfc59aef3c25104.
+The dashboard and all four pre/post checks passed. Protected data was
+UNCHANGED. All 14 definitions stayed unchanged and the 28 source changes
+were confined to the checkout. All 385 old and 395 new import and entry
+files matched their respective trees or unchanged installed versions.
+Retained workers-after.json 162,991 bytes SHA-256
+ad674d6b9673cadba1763b5e68b713cbd6166e9b581d0889c0fbbc217e8aafa4.
+Live series verify:pi OK, receipt c99c5573e0f308a2061d31a5725ec265048b381c977b8c1790249851da92ef6a.
+Browser connection blocked by a local kernel asset error and denied
+alternate browser launch. Do not claim visual acceptance. Reader #844
+verified public HTTP r1 b9f45ac3ad8bfd6fb7bb107f817511853c708d9b13f4a317861e9d88f68571a1,
+with three disclosed coverage warnings. This remains the earlier format.
+Same independent 17 December backup, observation and ledger.
+
+Next per EVENING-01 and CDR_QUALITY_PIPELINE.md commission only the two
+absent 23:00 units using the reviewed installer on 868b2e56075426c59add6ce45184605ae78d96bf.
+The scheduled operating window applies. Preflight 12:36 verified the
+installed queue entry and stop hook, job arguments, unit absence, exact
+installer and templates, idle queue and unchanged daily timer. Retain the
+existing installed queue, including its independent native, policy,
+post-hook and store versions. Do not replace workers or run a manual claim.
+If installation fails, preserve the evidence, disable only the new timer
+while idle if needed. Verify first scheduled results separately.
+
+### Commission the standing 23:00 targeted gap check
+
+Local record `HANDOFF-20261217T124019+1100`, 1151 bytes. SHA-256
+`e75cce1f3b0552a706c97d41b95083e78cb80715591ab4bce9438186d8f4272e`.
+Previous HANDOFF-20261217T123654+1100. 20261217T124019+11:00 Hobart, 2026-12-17T01:40:19Z UTC. Codex for jkoka.
+PASS for installation only. The approved installer ran under
+exclusive pi-shared-task job 2c7871f167bb47d8b4cb5be30cc47e13
+at 12:37:08 on verified 868b2e56075426c59add6ce45184605ae78d96bf.
+Receipt evening-install-868b2e56.log 1,215 bytes
+476c02a0d8c0ecd6216df6b46cf11074039d2934389bb060e6cc11b6244b96fc.
+Under /etc/systemd/system the new ar-local-evening-ingest.timer
+c07cd3de77c0fdc015010c87894597c828e2e81ef981139d49025e041fc3a549
+is enabled and active, scheduled for 17 December at 23:00 AEDT.
+The paired ar-local-queue-task-evening-ingest.service
+48464c944fb154d21562532b49da01dc15eb10b4f5811a0902b09e3f835e324a
+is idle. Daily timer keeps its 18 December 01:00 AEDT start.
+No early invocation, no manual claim and no change to worker packages.
+Require the dated claim and actual probes, retained parent, natural
+terminal status, generation, backup and readback. Retain the preceding
+public receipt until a new immutable edition is selected.
+
+### Confirm the first scheduled disclosure inventory and Android reader
+
+Local record `HANDOFF-20261217T130444+1100`, 1475 bytes. SHA-256
+`04e1e650faae8966eff8dd8163f1bc1d2575b352f25d78c396d355938fadf4a6`.
+Previous HANDOFF-20261217T124019+1100. 20261217T130444+11:00 Hobart, 2026-12-17T02:04:44Z UTC. Codex for jkoka.
+PASS for the inventory, private replay and current HTTP publication check.
+Run 49953618191 is the scheduled run. Its retained decision-facts.json
+65b8d408bff3e3bfd565d66fbc4bb9caa9d12ac2fa9f5d4d83a35b95b23f377d
+matched the 17 December revision 1 manifest. The release predates the
+inventory. Of 50 watched references, 35 matched clause markers, six
+matched file hashes and nine were inaccessible. Independent workstation
+checks matched six of those nine. Do not count an unavailable or
+provider-wide reference as evidence of the missing terms.
+
+The private 17 December payload on the activated commit had 3,570
+consistent inventories, 420 guides, 188 measured bonus rows and one
+disagreement. The Android rehearsal read 84,379 facts, 12,407 references
+and ten conditional scenarios. All 22 separate tier contexts matched.
+An offline revision rehearsal admitted the prepared catalogue. No public
+files were created by that test. AR-app #845 confirmed 11 changes against
+22 original observations. Keep release gates and consumer readback open.
+No historical record was recaptured or re-labelled. Verify the evening
+claim after 23:00, the next daily at 01:00, publication and Drive receipts
+separately. The existing 00:30 to 03:30 quiet window applies.
+
+### Verify the public visual release and both Android packages
+
+Local record `HANDOFF-20261217T182200+1100`, 1227 bytes. SHA-256
+`e752f88952bb226ccb4b4ccea08ffba3b83b83ec320bf8b86e73777840cf5b51`.
+Previous HANDOFF-20261217T130444+1100. 20261217T182200+11:00 Hobart, 2026-12-17T07:22:00Z UTC. Codex for jkoka.
+PASS for application release and prior-edition compatibility.
+AR-app #845 shipped on 4f0582b7044d7a6147af5151de9a4ab8953be432
+in release 1.0.559, run 49952498564. The visual change #833 reached main
+at 17:46:02 Hobart, commit 01424f992a4bea2737fd03472f27fe23c1f565b3.
+Release 49994796000 completed successfully at 18:15:49, both Android
+targets 1.0.566 build 622. The universal app-preview.apk is
+90,153,529 bytes SHA-256 104fd423da939e4eb14fee0d7f4e216bd29236db99c5150a3dac0c869f226788.
+The ARM package is 48,428,485 bytes SHA-256
+dbac51a002a582ee4ef4b0b6d477dae80c8144cf5f732b9f24f4a950e1f7fa80.
+Low-memory upgrade receipt 17090646723 covers 16 to 17 December.
+The released reader verified the unchanged public 17 December r1, with
+the three disclosed coverage warnings. Private and r1 tests read all
+3,570 product details, 35,991 fee facts and 12,407 references. Physical
+device performance and public delivery of the new detail format remain
+separate. The existing 23:00 and 01:00 requirements still apply.
+
+### Verify the first automatic evening recovery
+
+Local record `HANDOFF-20261217T230308+1100`, 1534 bytes. SHA-256
+`523200170a3f3bbbb8931c72eb7a366def665de45fe5446780797152cc0024ff`.
+Previous HANDOFF-20261217T182200+1100. 20261217T230308+11:00 Hobart, 2026-12-17T12:03:09Z UTC. Codex for jkoka.
+PASS for execution. Upstream gaps remain.
+At 22:57:44 AEDT the shared queue was empty, the tree clean and the clock
+synchronised. Dashboard active on 868b2e56075426c59add6ce45184605ae78d96bf.
+Under EVENING-01 the natural 23:00 timer ran the paired unit exactly once.
+Main process exited 0 at 23:00:10. Queue sequence 844 cleared by 23:02:41.
+In /var/lib/ar-local-evening-ingest/2026-12-17 the SHA-256 receipts are
+
+- claim.json, 114 bytes, 133b2850b7ab904f87e50d77ccbaec725de52d8aac5821c290d1dbaeb481a3d3
+- result.json, 5745 bytes, 698cc86172a8ce2189c2ff9047bc00b5c33ae517853ac6c17743ac82e1676494
+- finished.json, 29 bytes, 72d08a224469b5b7121bddeb1c396fed59f4f60d83ec28f066d0952fcc84d835
+
+All six probe reservations covered the six outstanding requests. RACQ and
+Thriday returned DNS failures. Afterpay and Orange returned HTTP 404.
+Bank of Sydney detail returned 422. MoveBank returned HTTP 200 with an
+unconfirmed product index conflict. Zero positive responses, zero capture
+reservations used, no capture.json. The result is upstream_gaps_remain.
+The selected partial obs-2026-12-17-cd68d13bb2d5e74c and event digest
+86beb62300030d8a933b9397960e35e9f633af40bf77d194f6bacb750d284d25
+are unchanged. The retry marker exists. Check the scheduled publication
+retry and the next natural 01:00 ingest. No manual admission or recapture.
+
+### Retain the old compiler receipt and the failed retry
+
+Local record `HANDOFF-20261217T233455+1100`, 1714 bytes. SHA-256
+`e2143e35dc6049b1d9dc9c7973e4160deaf56c4d0ed4857c9068166b943bb279`.
+Previous HANDOFF-20261217T230308+1100. 20261217T233455+11:00 Hobart, 2026-12-17T12:34:55Z UTC. Codex for jkoka.
+FAIL for the Pi retry, PASS for independent diagnosis. The 23:20:00
+scheduled job reached the existing publisher. At 23:21:03 it returned 1
+on the reviewed ready-history compiler identity. The evening_revision
+pointer remained pending. Keep its exact observation and cooldown.
+The 17 December r1 public manifest was still
+b9f45ac3ad8bfd6fb7bb107f817511853c708d9b13f4a317861e9d88f68571a1.
+Re-read and hashed the 430,706 byte prepared history
+e55742e0e884b6bbc3d8ea32ecbfa314f42bc1aff8478e29cfd257d60b44898c.
+Its inner verified ar-history-ready-v1 compiler was
+ee91ff248a3afc6b6e99cbe45f588ee621a210a01efdea1f5c197a52e6233ab3.
+The active 868b2e56 pin is
+e93ea8cc988985a2edf3c1167d6b8034eb1c04a7b336daf0caeb23aceea1791e.
+The deployed retry path can reuse a selected archive before checking that
+identity. The alias publisher correctly refuses to reissue those bytes.
+
+PR #1322 landed separately at b3790d163d25a12a10d8a0e3ab287de6f34b9756.
+Two isolated regression tests passed. An additional workstation check used
+the actual immutable manifest and ready bytes with simulated selected
+head and export lookups. It requested a rebuild for the exact source,
+rejected a changed or missing source and left the file unchanged. That
+check grants no production authority. The 00:30 deadline rules out a fresh
+guarded canary before the next natural 01:00 ingest. Keep the original
+selection, historical archive and retry state. No retry marker was cleared,
+no older pin was substituted and no manual replay was run.
+
+### Check Saved visibility on the signed release
+
+Local record `HANDOFF-20261217T234314+1100`, 1491 bytes. SHA-256
+`71aebfd5259ff1ddb19ef4d3574df30025c21d885e8db5851b90edcb958b3418`.
+Previous HANDOFF-20261217T233455+1100. 20261217T234314+11:00 Hobart, 2026-12-17T12:43:14Z UTC. Codex for jkoka.
+PASS for the Saved fix. AR-app #851 merged at 23:16:05 Hobart,
+4aa17b56df6766851b32bf9340bef3353449f2a6. Run 50050664676 published
+1.0.575 build 631. Verified public packages against the release records.
+The universal SHA-256 for 90,153,817 bytes is
+d286087504049e735b5868bf6423a33b42c393f7f7e431f1f0d5cc5dcba95164.
+The ARM SHA-256 for 48,428,773 bytes is
+3dee87c42ba258b288268f4611c922053443b2d461dd4de214eef3639c765374.
+App CI passed 7,011 tests and the copy gate. The Savings census covered
+740 products and 2,199 tier labels. In the separate candidate check 36
+quotes and six movements matched. Independent bank data still showed 27
+payment conflicts, 414 unverified payments and three unavailable responses.
+Do not treat those findings as resolved by passing the product tests.
+
+The hosted 128 MiB cache upgrade passed. Separately upgraded the public
+1.0.566 package to 1.0.575 in an isolated 360 dp Android emulator.
+The selected tier, partial status, observation date and exact dated move
+were visible with Save and Alerts in their own column. The emulator was
+slow and Android reported launch timeouts before rendering the content.
+Keep physical performance and production acceptance separate. Next check
+the retry, then the scheduled 18 December capture and independent receipts.
+
+### Verify the first scheduled publication of the new disclosures
+
+Local record `HANDOFF-20261218T020750+1100`, 2453 bytes. SHA-256
+`088ead29293cd818a4cc922b3b425f6e2cc22619d7e33872ff603daae8a2ee0b`.
+Previous HANDOFF-20261217T234314+1100. 20261218T020750+11:00 Hobart, 2026-12-17T15:07:50Z UTC. Codex for jkoka.
+PASS for ingest, revision and consumer readback. Partial provider coverage.
+The shared queue was empty and the clock synchronised at 00:24:49 and
+00:57:39 AEDT. The daily timer started the 18 December unit at 01:00:01.
+Main exit 0 at 02:00:51. The whole unit finished at 02:03:01. Dashboard
+active at 02:07:19, running the same 868b2e56 release. The next natural
+start is 19 December 01:00. Read-only supervision throughout the quiet period.
+
+Selected obs-2026-12-18-67829a45535f5279, partial. Event digest
+ae7da464d6ac6f7d5392123108a5ecf9a0a911241959c10c80bdc9d6d3aef901,
+contract 228f906905b2aa4ec32c3c25c20d124af1caaa577ceeda7fe6e17644cfc88b51.
+The 18 December v1 dated and rolling releases each received nine assets.
+The daily journal also recorded v2 success. The older 17 December
+evening_revision pointer remains pending and the queue contains no new
+pointer. Keep its 03:50 retry separate. Do not clear an older failed item
+or alter any immutable historical files.
+
+Verified the selected public r1 manifest
+f0a95b3ea0b444dcc65dbff940be4569e592b3afc395f9031786037edf88fc7b
+and both content hashes. Rechecked selection after the inventory audit.
+Of 305 providers, 254 complete, four partial, three failed and 44 outside
+attempted coverage. Aussie Select returned HTTP 422 at the index. The
+other six exceptions were the same providers as the 17 December probes.
+There were 24,817 mortgage, 2,199 savings and 6,376 term deposit rows.
+All 3,558 inventory records and 420 guides matched independent recomputation.
+There were 923 missing terms fields, 467 missing fees fields and 793
+missing pricing fields. One NAB timing disagreement remained visible.
+
+The clean release reader 4aa17b56 verified public delivery with warnings
+on catalogue identity, bank response coverage and historical selection.
+The same mobile tree read 83,907 facts and 12,363 references. It matched
+246 bonus rows, 22 separate tier contexts and ten conditional plan options.
+The installed signed 1.0.575 on the emulator refreshed from 17 December,
+kept the saved tier and displayed the new date and missing evidence.
+Physical performance remains unverified. Verify the separate Drive receipt
+and check for an active owner before any maintenance after 03:30.
+
+### Verify the live Pi through connected Chrome
+
+Local record `HANDOFF-20261218T021131+1100`, 718 bytes. SHA-256
+`7dcd8761a66e42affed9c9fa97eac11ffc7cecb65f7125c0abca605055af9f58`.
+Previous HANDOFF-20261218T020750+1100. 20261218T021131+11:00 Hobart, 2026-12-17T15:11:31Z UTC. Codex for jkoka.
+PASS for browser readback. At 02:10 AEDT the connected external Chrome
+session worked again. Opened the live Pi dashboard. Confirmed 18 December
+on Mortgage, Savings and Term Deposits and waited for populated results.
+The three default views rendered 18,064, 1,286 and 4,414 rows respectively.
+These are dashboard populations, distinct from the unfiltered app payload.
+This closes the earlier browser inspection gap for the 868b2e56 activation.
+Keep the pending 17 December retry and the separate Drive receipt open.
+
+### Check missing aliases and establish the separate maintenance owner
+
+Local record `HANDOFF-20261218T025004+1100`, 1454 bytes. SHA-256
+`88409344b3f388933b6fa0d8516a6dc02ac3bd9f66a5d5b03d090237af0a7353`.
+Previous HANDOFF-20261218T021131+1100. 20261218T025004+11:00 Hobart, 2026-12-17T15:50:04Z UTC. Codex for jkoka.
+PASS for readback. At 02:36 AEDT two independent inventory reads agreed
+on all 847 assets of release 335727786. Of these, zero matched the nine
+15 December v1 data names. On the compatible service each of those nine
+names returned the matching selected immutable bytes and no-store.
+15 December manifest 47c75139680ec064402014fce4a9daa40f7090aa8d662976473e3c08a78859e1,
+15,336,291 bytes in nine verified files. All nine 18 December files
+also matched (15,875,654 bytes). All 214 selected heads and the complete
+inventory stayed unchanged. Local comparison digest
+613c01519a7a3868797d1e271a63f5b3ac1ce3366fe8cab15082fa6e36c466b0.
+This verifies missing-file recovery and retained copies only. Confirm
+the v2 dated routes after an actual publication on the new producer.
+
+The existing publication repair owner confirmed the intended protected
+b3790d163d25a12a10d8a0e3ab287de6f34b9756 canary after the archive receipt
+and 03:30 opening. The previous 5e605e9f audit was resource-blocked.
+Respect the exclusive owner, keep main stable and do not submit a second job.
+Do not alter the 17 December pending pointer or clock. This work remains
+read-only on the Pi. Check the archive, reserved operation and selected
+editions independently.
+
+### Verify the 18 December independent raw archive receipt
+
+Local record `HANDOFF-20261218T030438+1100`, 1265 bytes. SHA-256
+`ed1a959fe845d8d0a409cb72dcdb2fb5470e593f9831f52e6d9bc1a0c821dca4`.
+Previous HANDOFF-20261218T025004+1100. 20261218T030438+11:00 Hobart, 2026-12-17T16:04:38Z UTC. Codex for jkoka.
+PASS for the scheduled archive. At 03:04:09 AEDT the 02:30:01
+ar-local-day-archive.service execution was terminal with status 0
+and no main or control PID. End 03:02:22. The exact 03:02:03
+record in /var/lib/ar-local-day-archives/meta/raw-progress.jsonl
+for obs-2026-12-18-67829a45535f5279 was 572 bytes including LF,
+SHA-256 1d589cb4e020cf359307cdc2c3a77a57d870b5efaa82777c0ef4b6e8ef2fcbae.
+It records wire_raw, captured journal, raw bank files present and
+318,865,413 bytes, SHA-256
+ff3935719ae686e75ce6421ddbbdf005b2c5cf37b7c4b22da7005ad3a4ba333e.
+Source fingerprint
+2053dc35f38c68ddb4a03b70a62db8de386860301ec1068c93ce7bed9106bf60.
+Archive evidence is separate from restore and physical boot acceptance.
+
+At 03:04:12 the dashboard was active on clean 868b2e56, time synchronised,
+queue idle, the partial observation unchanged. The old failed retry and
+17 December pending work remain. Next automatic evening and daily timer
+times were 23:00 on 18 December and 01:00 on 19 December. Keep the existing
+maintenance owner and natural ingest protection.
+
+### Observe the independent b3790d16 rehearsal
+
+Local record `HANDOFF-20261218T033312+1100`, 852 bytes. SHA-256
+`8a630b1e191756ef3ae4095c1f0a9e2a95a5d62f565ef4977fc9455f8ce268c6`.
+Previous HANDOFF-20261218T030438+1100. 20261218T033312+11:00 Hobart, 2026-12-17T16:33:12Z UTC. Codex for jkoka.
+RUNNING under the existing publication repair owner. At 03:32:49
+exclusive sequence 848 had one running job
+f55d686fee2242a7a17a184420aad1cc. At 03:33:02 verified
+/srv/ar-local/quality-operation-pub-b3790d163d25-20261218033032/canary-unit.json,
+operation and candidate b3790d163d25a12a10d8a0e3ab287de6f34b9756
+and ar-local-quality-canary-180220c4f7ef.service in the pytest phase.
+The live checkout was still 868b2e56075426c59add6ce45184605ae78d96bf.
+Preserve the exclusive owner, the exact remote head and all earlier
+receipts. The 03:50 publication timer can defer under this lease.
+No new writer. Only its owner may proceed under the existing gates.
+
+### Confirm retry deferral at the queue
+
+Local record `HANDOFF-20261218T035226+1100`, 776 bytes. SHA-256
+`993fbb429a38ccb708ad05ef548e05b4b213b211d322a2f7423e85fde6520543`.
+Previous HANDOFF-20261218T033312+1100. 20261218T035226+11:00 Hobart, 2026-12-17T16:52:26Z UTC. Codex for jkoka.
+BLOCKED at admission. 03:50:00 AEDT automatic retry job
+b555ff5d5f5d48dca96527698fff75e9 encountered running-conflict and
+wait-timeout. Exit 75 at 03:50:01. The exclusive rehearsal was still
+running at 03:51:58. No publisher invocation. Retained the 421-byte
+app-payload-publication-pending.json,
+SHA-256 85c66b8b5303232c477bea1f7d70ca865729f31af6f23f5b7ea3d790480f4551,
+and the unchanged failed-attempt receipt with its original cooldown.
+The next automatic firing at 04:20 may also defer. Wait for release
+and recheck the actual admitted recovery separately. No reset or takeover.
+
+### Verify compact dates on the narrow-screen signed release
+
+Local record `HANDOFF-20261218T041221+1100`, 1129 bytes. SHA-256
+`aaa63f24313a0dda39f82ab44662d4481dcae5cf604349911f70cbc953766b8f`.
+Previous HANDOFF-20261218T035226+1100. 20261218T041221+11:00 Hobart, 2026-12-17T17:12:21Z UTC. Codex for jkoka.
+PASS for the public consumer. AR-app #853 merged as 8137daaf271a2e1d3e363b736f061cce9ed5338b.
+Android workflow 50102410712 completed successfully. Release 1.0.578
+build 634 universal 90153905 bytes SHA-256 26ad45b0b1a7b2773bdfa13961cc2682d1e8c0417654840a31f28eec52b947dd
+and ARM 48428861 bytes SHA-256 9b8f36911e779246c7324535597be18e9349ae0e6acf24a305b04450932db4d8
+matched delivery checks. The 128 MiB upgrade passed. A separate
+360 dp emulator upgraded in place from 1.0.575 with the public universal
+download and retained a saved Bank First account. The rate card now
+fits its date and balance range. Further work on #855 reserves the
+distribution chart's space while the catalogue finishes verification.
+No physical device claims. At 04:12:09 Pi HEAD was still 868b2e56,
+the dashboard was active and independent queue job 848 was running
+at source audit. No deployment, retry, archive or publication mutation.
+
+### Match actual rate rows separately from the full detail inventory
+
+Local record `HANDOFF-20261218T042605+1100`, 1413 bytes. SHA-256
+`4f0b3b0dcf34fc208cdc810d76a5c3b268741a3d00586f4cde75a29f217a2e19`.
+Previous HANDOFF-20261218T041221+1100. 20261218T042605+11:00 Hobart, 2026-12-17T17:26:05Z UTC. Codex for jkoka.
+PASS for public corpus reconciliation. The draft Android #855 code at
+07bb84adc0d7ffe7f0fde5f9ca5ffd4b08c81e18 matched the isolated mobile tree
+across 928 tracked source and configuration files. Replaying the 18
+December r1 immutable core and details matched all 246 bonus rows.
+There were 210 sets of measurements including 22 restricted to the parent
+rate, four further rate rows with deposit amounts only and 32 with
+separate product rules. Seventy-eight rows had at least one ambiguous
+source fragment and one row had incompatible cutoffs. Ten conditional
+templates met the source checks. Holder confirmation is still required.
+
+The 33,392 rows join 3,246 distinct product keys. A further 312 detail
+records have no core rate. All seven coverage axes were populated on
+987 products. Field presence alone cannot establish complete terms.
+The product category and rate screen differ on 25 savings or term deposit
+products. Keep both classifications. The 04:20 retry deferred with exit
+75 and the same pending digest. At 04:24:23 the independent rehearsal
+had completed pytest with 12,284 cases, 64 skipped, no errors or failures.
+Source audit was running. No Pi mutation by this observer.
+
+### Verify visual tier changes and the initial filter wait
+
+Local record `HANDOFF-20261218T052115+1100`, 1571 bytes. SHA-256
+`d4be8d9cf9bef6b3afe86c61d7811652210deda6002c19036caaec240be7bfe2`.
+Previous HANDOFF-20261218T042605+1100. 20261218T052115+11:00 Hobart, 2026-12-17T18:21:15Z UTC. Codex for jkoka.
+PASS for AR-app #855 CI, both savings catalogue checks and guarded
+reconciliation. Squash 9e30e0e93c1c013293e43a7fb92badb9e488e6ab landed
+05:00:02 AEDT. Android run 50120542749 is still in progress. Advisory
+candidate bank evidence for 18 December recorded 39 matched visible
+observations, one ambiguous identity and six matching movements, with
+26 upstream payment conflicts and nine retail scope differences. Keep
+these out of a verified identity or payment claim.
+
+The prior signed app had a long first wait for the mortgage rate type.
+1.0.578 on the isolated 360 dp emulator took 102.391 seconds from tap
+until the first observation of Fixed, with 4.047 seconds on reopening.
+The measurement includes the emulator and accessibility polling.
+AR-app #857 at 9b6203a0716d94edf203c58cd7b9a6842094d34f separates these
+inputs from slower disclosure work. All three final option arrays matched
+the pre-change replay of the 33,392 public rows. The local tests passed,
+including cancellation with a changed mandatory eligibility gate.
+
+The scheduled publication retry at both 04:50 and 05:20 returned 75
+with the same 421-byte pending digest. The canary began 03:31:05 with
+a 2 hour 30 minute ceiling. At 05:20 source audit was checking
+17 October. Keep operation ownership and the exact protected head.
+The 18 December publication remains independently verified.
+
+### Verify signed Android balance bands and saved state
+
+Local record `HANDOFF-20261218T053634+1100`, 1143 bytes. SHA-256
+`c9ea20ecd040f2091afbc30f48c1042e9b1cf97d7b4b3b163eeadd65fd773305`.
+Previous HANDOFF-20261218T052115+1100. 20261218T053634+11:00 Hobart, 2026-12-17T18:36:34Z UTC. Codex for jkoka.
+PASS at 05:35 for run 50120542749, release 1.0.580 build 636 and
+public download checks. The universal APK is 90,162,069 bytes,
+SHA-256 6de531d4d33067ac7df03238cc0ca934295c2a0aff5ed5bd66b8dc221a603824.
+ARM is 48,437,025 bytes,
+SHA-256 df6458e7170ea58996ee0c2368550f66b91477fb02579c4522fc91d25c93d81f.
+Upgrading 1.0.578 to the signed universal build kept the saved account.
+The Android emulator showed the 18 December public data, the result
+remained in place during chart calculation and all three positions were
+reachable. Bank First Strong Start Saver showed the published 5.90% and
+4.75% rows separately from the unpriced $50,000 to $249,999.99 interval.
+No interpolation and no assertion that the bank has no middle bands.
+The signed rate range had 355 ongoing rows. Physical device untested.
+At 05:36:11 the other operator's canary was still auditing sources.
+The running checkout remained 868b2e56 and the dashboard was active.
+
+### Reconcile Android savings calculations against independent examples
+
+Local record `HANDOFF-20261218T055354+1100`, 1553 bytes. SHA-256
+`771ab3fed2a458e674000ab63b37af9dbbd4820c3539774bb98861086d64f1b1`.
+Previous HANDOFF-20261218T053634+1100. 20261218T055354+11:00 Hobart, 2026-12-17T18:53:54Z UTC. Codex for jkoka.
+PASS on 1.0.580 with synthetic balances and rates. A $50,000 move
+from 4% to 5% with two days out, $10, $20, $30 and $40 in lifecycle
+charges, $30 forfeited and $2 in extra monthly fees returned $332.30
+in year one. Month four returned $15.43. The required annual rate was
+4.332%. All 4,096 placements of missed bonus months at a 0.5% fallback
+give a loss of $25.23 to $49.89 for two misses, matching the screen.
+Two example savings accounts with a $200 reserve and two days per leg
+produced $59.45 less $2.00 fees and $0.18 lost interest. The display
+showed $57.27 with both bonuses and minus $2.18 with neither. Synthetic
+permissions only. No user accounts, transfers or actual yields verified.
+
+The first press on a month while editing an amount dismissed focus
+without selecting it. A repeat press selected it. The MyState and
+Geelong balance fields moved by 104 pixels on entry. The follow-up
+Android change gives handled presses to controls, dismisses on drag,
+and shows the cap remainder or excess after the required deposit below
+the inputs. The full amount of each shared trip remains a separate test.
+The 05:50:00 scheduled retry still deferred with status 75 and unchanged
+pending digest. At 05:52 the other owner's canary was checking records
+for 19 November. No change to Pi, selection or archive by this observer.
+
+### Settle the mortgage filters and record the signed tap reproduction
+
+Local record `HANDOFF-20261218T055911+1100`, 1258 bytes. SHA-256
+`f4e842db012ad6354967bc2e4cbc2b9ef1d73dbec51cf000845dbb3ae38a9902`.
+Previous HANDOFF-20261218T055354+1100. 20261218T055911+11:00 Hobart, 2026-12-17T18:59:11Z UTC. Codex for jkoka.
+PASS for AR-app #857 at 9b6203a0716d94edf203c58cd7b9a6842094d34f.
+The full visible Savings comparison, unpriced rows, notice savers and
+Android journey passed. The advisory bank check matched 45 observations
+and six changes. One identity remained ambiguous, 26 source payment
+conflicts and 465 unverified payment rows remained. No gates or source
+evidence changed. Zero review threads. The protected squash landed at
+05:58:19, f8e8508a36f331b5e3d6e51737e0ac2362113067. Release 50132386247
+started. Signed device timing remains to be measured.
+
+The repeated 360 dp Android check on 1.0.580 kept month twelve selected
+after the first press with the closing bonus field focused and selected
+month four after the second press at the same point. AR-app #859 at
+a7999597dac056c59dfa1eb886244aa0bab0a8b8 includes the press and tier
+space changes. Local 164 tests passed in eight suites, open-handle
+detection enabled, zero copy violations. CI in progress. At 05:57:45
+the canary retained sole ownership on sequence 848. No Pi actions taken.
+
+### Record the other canary timeout separately from live activation
+
+Local record `HANDOFF-20261218T060311+1100`, 1062 bytes. SHA-256
+`ea56ecebeb0540b66217ff3791e3b34543bfbe03f7479c841e1e1d87481e4fab`.
+Previous HANDOFF-20261218T055911+1100. 20261218T060311+11:00 Hobart, 2026-12-17T19:03:11Z UTC. Codex for jkoka.
+FAIL for pub-b3790d163d25-20261218033032. At 06:00:50 the workload
+timed out checking the 25 November historical export. Its resources.json
+is 16,620 bytes with SHA-256
+9e681f7456d9a448e61e528c7cc5f0ee399d501e417b06f41608b8a6a4a51a00.
+The job reported group_clean=true. At 06:01:46 the queue was empty.
+At 06:01:52 the dashboard remained active on clean 868b2e56 with
+obs-2026-12-18-67829a45535f5279 selected. The pending pointer remained.
+The existing owner is sealing reusable historical work for a new rehearsal.
+Do not claim deployment of b3790d16 or clear the pending status from this
+record. No Pi mutation by this observer.
+
+Two hosted Android checks for #859 failed installing the Android NDK
+before application compilation. At 06:02 only those two jobs were retried
+at the original a7999597 head. No change to the pinned toolchain.
+
+### Match the hosted daily disclosure job and an independent document check
+
+Local record `HANDOFF-20261218T061326+1100`, 1634 bytes. SHA-256
+`4e7d54908a9be7d2d911eb2913572d28185db6f4c99633b4701b9f029d709878`.
+Previous HANDOFF-20261218T060311+1100. 20261218T061326+11:00 Hobart, 2026-12-17T19:13:26Z UTC. Codex for jkoka.
+PASS for the daily inventory job 50134273525 on b3790d16. Artifact
+17151294388 verified against GitHub's digest. The 2,182,632-byte report
+SHA-256 6f4d181fa99eda275ee3461d15b7b7a85220bfded8cbc4254c57895e0ff6cb7d
+matched the independent readback of f0a95b3ea0b444dcc65dbff940be4569e592b3afc395f9031786037edf88fc7b
+for inventory, guides, unparsed scopes, measurement disagreements and
+provider failures. The digest remained selected after the bank checks.
+The manual dispatch exercised the same read-only workflow as the daily
+schedule. It performed no additional capture or publication.
+
+At 06:08:11 AEDT the runner found the expected markers on 35 pages
+and matching bytes on six PDFs. Nine requests returned 403. The same
+watcher on the workstation at 06:10:31 produced 15,388 bytes,
+SHA-256 af94c55d5256831a6bf11b2f578b1cb42b97bee7f96aebe35502cfd3b79f4802.
+This independent check is separate from scheduled coverage.
+38 references passed both checks, nine passed one and three returned 403
+on both networks. The two BOQ savers and Darling Downs Bank home loan
+directory were separately readable on public bank pages. Do not count
+that as automated evidence, an exact document match or a rule override.
+No changed clause marker or mismatched PDF was reported on a readable
+response. The Pi operation pub-b3790d163d25-20261218060239 was running
+under sequence 855. Respect the other operator's ownership.
+
+### Measure the signed loan filters at 360 dp
+
+Local record `HANDOFF-20261218T064014+1100`, 1223 bytes. SHA-256
+`5154c5bbdcb53f9ce3a2d7d3bc21312c8cbbf084a0f1e7a03d95d274f837bc3b`.
+Previous HANDOFF-20261218T061326+1100. 20261218T064014+11:00 Hobart, 2026-12-17T19:40:14Z UTC. Codex for jkoka.
+PASS for AR-app 1.0.581 delivery on f8e8508a36f331b5e3d6e51737e0ac2362113067,
+release workflow 50132386247 including the constrained Android upgrade.
+Both APK downloads matched GitHub assets by bytes and SHA-256.
+Universal 90162701 dd35540440e99270592231dca3be6cf83661207ecd9dbd679b3f0a9f1fa16685.
+ARM 48437657 8d530cc27e1afefae063ca133d76dc33f5cb96e76d1fa647f832260789d3cf9d.
+At the early tap on Home loans, Fixed was observed at 84.187 seconds,
+then at 3.781 seconds on reopening, at the same bounds. The draft kept
+Fixed selected, showing 2,642 matches. Cancel restored the broader 4,050
+scope. This includes Android automation overhead, once per build. The
+earlier observation of 102.391 seconds included an update prompt. No
+speedup claim or handset acceptance follows. First entry remains slow.
+The Pi was still serving 868b2e56 at 06:39:10 AEDT. The separate operation
+on sequence 855 had passed the test phase with 12,284 tests, 64 skipped,
+zero errors or failures. Source fingerprinting continued. No intervention.
+
+### Reconcile term durations, currency observations and chart populations
+
+Local record `HANDOFF-20261218T071326+1100`, 1799 bytes. SHA-256
+`2390248bd9a6e292f97da13c72975ce15da3a06f593b16eb18aa1d3ec5accb3a`.
+Previous HANDOFF-20261218T064014+1100. 20261218T071326+11:00 Hobart, 2026-12-17T20:13:26Z UTC. Codex for jkoka.
+PASS in the isolated consumer replay of f0a95b3e. At 07:12:40 AEDT
+AR-app #860 was updated to 9aec9d5ab5a2a48ae1f471705cc370bbfd3ca433
+after main's SDK preparation change. The 929 tracked mobile inputs
+matched the tested sources. The loan stage passed 360 tests in 23
+suites. The chart stage passed 169 tests in 16 suites including one
+disposable public edition replay. Type checks and copy guard passed.
+CI and signed verification of these changes are pending.
+
+A separate statistics implementation verified the savings quartiles,
+both sets of bank and offer medians, and all 134 term groups. The
+default savings comparison had 355 rates from 65 providers, with
+2.35% by quote and 2.05% by bank. Of 3,024 default term deposit rows,
+47 contained foreign currency indicators without a core currency field
+(31 USD, six CNY, four HKD, four GBP, two NZD). Keep them browsable
+and exclude them from the distribution and comparisons. There were
+2,977 comparable rates. 2,481 had calendar terms, 464 day terms and
+22 day ranges. Ten had only a duration in the product name and were
+left ungrouped. The direct terms included six zero-padded periods.
+Do not infer a maturity from a title, derive a balance match from prose,
+turn ranges into individual days or extend these counts to all holders.
+
+At 07:07:23 the deployed release was still 868b2e56, dashboard active.
+The independent rehearsal was checking 27 October. The 06:50 retry
+deferred with code 75, pointer SHA-256
+85c66b8b5303232c477bea1f7d70ca865729f31af6f23f5b7ea3d790480f4551.
+No operational changes by this observer.
+
+### Verify the signed planner controls at the cent boundary
+
+Local record `HANDOFF-20261218T071541+1100`, 1452 bytes. SHA-256
+`eeca06678be7f71f16d9d18bf0b71263d09448f3d9fb0ef39d8aa7e64cf13bc3`.
+Previous HANDOFF-20261218T071326+1100. 20261218T071541+11:00 Hobart, 2026-12-17T20:15:41Z UTC. Codex for jkoka.
+PASS at 07:15 AEDT. #859 was merged by guarded reconciliation at
+06:44:07 AEDT to 4aa50318f00416bf76abf332a4927a8bc5a3b226 with all
+required checks successful and zero threads. The Android Savings display
+and unpriced-product journeys passed. Rate evidence still had upstream
+source, payment and identity warnings. The 1.0.582 release workflow
+50141610871 and 128 MiB upgrade passed. Verified public downloads
+against GitHub bytes and digests. Universal 90,163,305 bytes
+067312547e1d7eaa76471d444c0fce0ec6eb6490aa94f5484a5a095968a8dabb.
+ARM 48,438,261 bytes
+3de6ecdfff4f3814aa3e0766add0f6c9c9c7a76590c841fac17f1f70f7b7d737.
+
+The 360 dp emulator upgraded from 1.0.581 with its saved item. With
+field focus the first press selected month four and $15.43. With the
+fallback focused the first decrement selected one missed month and
+$141.21 to $159.70. The session-only MyState scenario held the input
+centre at 759 px from unknown through $499,980 to $499,980.01. With
+a $20 deposit and $500,000 cap the remainder was zero then an excess
+of one cent. No bank action or holder approval was assumed. No physical
+device test. The 07:13 consumer branch still awaited financial checks.
+The independent historical audit was processing 12 November.
+
+### Require verified details before showing an unpriced count
+
+Local record `HANDOFF-20261218T074602+1100`, 1252 bytes. SHA-256
+`ffae38f5fb542c20f11b1313bd5f771589f8b4dbeb335a58bde40db5e67ca465`.
+Previous HANDOFF-20261218T071541+1100. 20261218T074602+11:00 Hobart, 2026-12-17T20:46:02Z UTC. Codex for jkoka.
+FAIL for the first #860 prequalification run 50147243684 on
+9aec9d5ab5a2a48ae1f471705cc370bbfd3ca433. Its screen showed zero
+products while the range was updating. The signed sibling run
+50147243636 displayed 135. The same public f0a95b3e core and details
+independently yield 135 unpriced savings products from 49 banks.
+A missing or wrong-edition catalogue could produce an empty array as
+a settled count. Root cause of the missing data on the first device
+is unconfirmed. No exclusion or weakened assertion.
+
+PASS locally on 9119a0ab72e3d43004a13d765f8fa7b29c0d175f. The count
+now waits for the correct details, query and mandatory eligibility.
+A still-needed remote catalogue gets one coalesced retry after a load
+ends without it. A verified empty filter still counts as zero. The
+44-suite targeted run passed all 670 tests, typechecking passed, four
+existing lint warnings remained, and the UI copy guard found zero
+violations. Waiting for the new Android checks. The separate canary
+had reached the 5 December export at 07:44 AEDT.
+
+### Check product identities and compare term quotes within banks
+
+Local record `HANDOFF-20261218T080122+1100`, 1423 bytes. SHA-256
+`df574b086e47531d67674f561df27a5fc6cbb53f38a4b9f29b476ea8fd3b8e31`.
+Previous HANDOFF-20261218T074602+1100. 20261218T080122+11:00 Hobart, 2026-12-17T21:01:22Z UTC. Codex for jkoka.
+PASS for Android job 154662686105 on 9119a0ab. The 297,889 byte
+artifact 17164290220 verified against SHA-256
+111859995de573a1fa3e34b6a24b9803d96741b85ae516880bef6710178e51ff.
+Show 135 products and Show All 49 Lenders. Decoded the native
+identifiers on seven pages and compared with the published unpriced
+savings product set. All 135 matched once each.
+
+PASS for the matched-term calculation in a disposable app replay of
+the selected 18 December release. A separate decimal calculation
+reproduced higher, equal, lower and median differences for 2,594
+ordered pairs, 12,236 matched provider observations. The 12-month
+median annual rate exceeded the 24-month rate at 41 of 47 providers
+offering both. Median within-bank difference 40 basis points.
+Separate terms, same provider. This does not control for balance,
+conditions, payment frequencies or future reinvestment rates.
+On 7132518d22c0644b150461dcc041907c319fb859 the exact 929 tracked
+mobile inputs matched the disposable tree and all 671 focused tests
+passed. Type and copy guards passed. Existing uiCopy lint warning.
+Signed verification pending. The separate canary was auditing the
+16 December export. The 07:50 retry returned 75 while busy.
+
+### Preserve the blocked follow-up and the distinct live edition
+
+Local record `HANDOFF-20261218T082526+1100`, 1930 bytes. SHA-256
+`5f25389d4ff6ed76c5351fefdf94c6cecb4f8f83331f6f48ab9a9d6f75d23843`.
+Previous HANDOFF-20261218T080122+1100. 20261218T082526+11:00 Hobart, 2026-12-17T21:25:26Z UTC. Codex for jkoka.
+FAIL for the independent candidate b3790d163d25a12a10d8a0e3ab287de6f34b9756.
+The 06:03:04 rehearsal pub-b3790d163d25-20261218060239 finished at
+08:09:54 AEDT with workload status 2 and a clean group. No activation.
+Resource receipt 10,900 bytes SHA-256
+c953a7860e12f45566f086a366bfffbb1ee7c1c64fbac3c1e4147ec0c68b5012.
+Its source audit of 32,155,847 bytes SHA-256
+118b84e1ccfa0391e20137e8e1213b3da8ea47705c70d5ac6681e5fbf111e70a
+covered 227 exports with 212 rechecked reusable entries. Twenty of
+24 findings were unresolved retained deposit payment mappings on
+15 November through 3 December, including an additional 2 December
+failed attempt. The strict historical disposition check denied activation.
+Do not add a waiver or modify the archives.
+
+At 08:21:01 the separate 08:20 retry returned 1 on the exact reviewed
+compiler condition. Same 421 byte pending marker SHA-256
+85c66b8b5303232c477bea1f7d70ca865729f31af6f23f5b7ea3d790480f4551.
+Retain the 17 December evening pointer and its own cooldown.
+
+Bounded read-only 3 December diagnostic. The same retained payment
+mapper compared the 6,370 TD rate rows against 601 TD products from
+the same immutable SQLite export. Reporting every exception on the
+workstation isolated 39 duration mismatches and one additional row
+with both a duration and amount mismatch. A 12-month stored value
+versus an 18-month reclassification is not a payment-only change.
+Diagnostic observations only. Separate retained term repair under way.
+No change to deployment, publications or eligibility. At 08:25 AEDT
+the Pi queue was empty and dashboard active, clean 868b2e56, same
+18 December partial observation and ledger. The 23:00 evening and
+01:00 daily timers remained enabled.
+
+### Resume from the deployed disclosure build
+
+At 08:25:53 AEDT the Pi was clean on 868b2e56, dashboard active, shared
+queue empty, daily observation obs-2026-12-18-67829a45535f5279 partial.
+The selected public 18 December edition and its own Drive archive were
+verified independently. Neither closes the failed 17 December evening
+retry. The dashboard inspection through connected Chrome supersedes
+the initial browser blocker for this deployment. Physical Android
+performance and subsequent client changes require separate evidence.
+
+Preserve the current publication and archive workers. The separate
+publication repair owner retains the b3790d16 investigation. Before
+another rehearsal, verify the retained TD term and price mappings and
+the full source audit. Retain the exact compiler and source checks,
+the four earlier historical findings, the new diagnostic receipts and
+the existing retry pointer. Do not waive the failures, replace retained
+observations, recapture history or launch a competing operation.
+Recheck ownership, latest ledger, protected main, dashboard, receipt
+identity, live queue and timer states before any action. Preserve the
+23:00 selective evening run, 00:30–03:30 quiet period, 01:00 natural
+capture and 02:30 archive. No new production operation from this entry.
