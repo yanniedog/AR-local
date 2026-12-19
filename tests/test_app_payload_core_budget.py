@@ -163,9 +163,10 @@ def test_package_refuses_oversized_moves_before_writing_manifest(
 
 def test_forced_move_omit_is_explicit_never_silent() -> None:
     core = _pressure_core(brands=12, moves=300)
+    core["exact_rate_move_encoding"] = "decimal-fraction-v1"
     mono = _monogram_core(core)
     mono_with_moves = len(gzip_core(mono))
-    mono_without = {k: v for k, v in mono.items() if k != "exact_rate_moves"}
+    mono_without = {k: v for k, v in mono.items() if k not in ("exact_rate_moves", "exact_rate_move_encoding")}
     mono_without_bytes = len(gzip_core(mono_without))
     # Cap fits monograms alone but not monograms+moves.
     budget = (mono_without_bytes + mono_with_moves) // 2
@@ -175,6 +176,7 @@ def test_forced_move_omit_is_explicit_never_silent() -> None:
         core, available_bytes=budget, require_exact_rate_moves=False
     )
     assert "exact_rate_moves" not in fitted
+    assert "exact_rate_move_encoding" not in fitted
     assert report["exact_rate_moves_omitted"] is True
     assert report["exact_rate_moves_retained"] is False
     assert report["artwork_demoted"] > 0
