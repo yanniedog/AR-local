@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Seque
 
 from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
-from cdr_rate_normalize import normalized_rate_value, rate_divisor
+from cdr_rate_normalize import normalized_rate_value, rate_divisor, unverified_lending_comparison
 
 SCHEMA_VERSION = 1
 NORMALIZATION_VERSION = "cdr-product-facts-2"
@@ -331,7 +331,9 @@ def _leaf_facts(record: Mapping[str, Any], product_key: str) -> Iterator[Dict[st
         parent = ancestors[-1][1] if ancestors else {}
         kind, canonical = _path_context(path)
         if ((path.startswith("depositRates[") and is_withdrawal_penalty_disclosure(record, parent))
-                or (path.startswith("lendingRates[") and is_lending_loading(parent))):
+                or (path.startswith("lendingRates[") and is_lending_loading(parent))
+                or (path.startswith("lendingRates[") and path.endswith(".comparisonRate")
+                    and unverified_lending_comparison(value, rate_divisors["lending"]))):
             # Keep the observed source fields discoverable without assigning the
             # placeholder a comparable numeric rate or rate-type parameter.
             kind = "condition"
@@ -623,7 +625,14 @@ def compact_facts(record: Mapping[str, Any], product_key: str) -> List[Dict[str,
             rate_type = str(rate.get(type_key) or "OTHER")
             applies = [str(rate[field]) for field in ("loanPurpose", "repaymentType") if rate.get(field)]
             entity = {field: rate.get(field) for field in (type_key, "loanPurpose", "repaymentType", "applicationType", "additionalValue") if rate.get(field) not in (None, "")}
-            rate_group = add("rate", f"rate.{family}.{_slug(rate_type)}", rate_type.replace("_", " ").title(), entity, value=_rate_fraction(rate.get("rate"), divisor, family), comparison_value=_rate_fraction(rate.get("comparisonRate"), divisor, family) if rate.get("comparisonRate") not in (None, "") else None, unit="fraction", source_type=rate_type, cadence=rate.get("applicationFrequency"), applies_to=applies or None, condition=condition(rate))
+            comparison = rate.get("comparisonRate")
+            if family == "lending" and unverified_lending_comparison(comparison, divisor):
+                comparison = None
+            rate_group = add("rate", f"rate.{family}.{_slug(rate_type)}", rate_type.replace("_", " ").title(), entity,
+                             value=_rate_fraction(rate.get("rate"), divisor, family),
+                             comparison_value=_rate_fraction(comparison, divisor, family) if comparison not in (None, "") else None,
+                             unit="fraction", source_type=rate_type, cadence=rate.get("applicationFrequency"),
+                             applies_to=applies or None, condition=condition(rate))
             tiers = rate.get("tiers") or []
             for tier in tiers if isinstance(tiers, list) else []:
                 if not isinstance(tier, Mapping): continue

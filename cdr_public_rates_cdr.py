@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from urllib.parse import urlparse
 
 from cdr_lending_disclosures import is_lending_loading
+from cdr_rate_normalize import unverified_lending_comparison
 from cdr_deposit_bounds import balance_text, decode_product_detail
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
 from cdr_domain.identity import product_uid, provider_uid, rate_semantics
@@ -289,8 +290,10 @@ def _rate_group(record, capture, product, section, rates, indices, semantics, ch
             if endpoint in endpoint_formulas:
                 programme["reasonCodes"].append("conflicting_source_rates")
             endpoint_formulas[endpoint] = formula
-            if rate.get("comparisonRate") not in (None, ""):
-                comparison = _component({**rate, "rate": rate["comparisonRate"]}, "comparison", offer_id,
+            comparison_raw = rate.get("comparisonRate")
+            if (comparison_raw not in (None, "")
+                    and not (family == "lending" and unverified_lending_comparison(comparison_raw, 1))):
+                comparison = _component({**rate, "rate": comparison_raw}, "comparison", offer_id,
                                         pointer + "/comparisonRate", eid, endpoint)
                 programme["components"].append(comparison)
         except (ValueError, TypeError):
