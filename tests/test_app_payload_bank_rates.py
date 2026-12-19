@@ -1,7 +1,7 @@
 from copy import deepcopy
 import json
 from app_payload_bank_rates import embed_bank_rate_history
-from app_payload_bank_rates import attach_history, latest_tier_move, movement_fraction, rate_percent
+from app_payload_bank_rates import attach_history, latest_tier_move, movement_fraction, rate_fraction, rate_percent
 
 
 def row(rate, **extra):
@@ -34,6 +34,33 @@ def test_decimal_move_endpoints_preserve_suncorp_maturity_prices():
     assert movement_fraction(0.0) == 0
     assert movement_fraction(0.45) == 0.0045
     assert movement_fraction(6.890000000000001) == 0.06890000000000001
+
+
+def test_high_precision_source_rate_survives_writer_movement_generation():
+    days = ['2026-12-16', '2026-12-17', '2026-12-18']
+    key = 'Suncorp|td|24m'
+    high = '0.052000000000000005'
+    assert rate_percent(high) == 5.2
+    assert rate_fraction(high) == 0.052000000000000005
+    assert rate_fraction('5.2000000000000005') == 0.052000000000000005
+
+    def td_row(rate):
+        return {**row(rate), 'provider': 'Suncorp', 'product_key': key, 'product_name': 'TD', 'rate_index': 1}
+
+    target = core([])
+    target['sections']['TD']['rates'] = [td_row(high)]
+    observations = [
+        (days[0], {'TD': [td_row('0.055')]}),
+        (days[1], {'TD': [td_row(high)]}),
+        (days[2], {'TD': [td_row(high)]}),
+    ]
+    attach_history(target, observations, days)
+    assert target['exact_rate_moves']['TD'][key][1] == [days[0], 0.055, days[1], 0.052000000000000005]
+
+    drifted = deepcopy(target)
+    drifted['sections']['TD']['rates'] = [td_row('0.052')]
+    attach_history(drifted, observations[:2] + [(days[2], {'TD': [td_row('0.052')]})], days)
+    assert drifted['exact_rate_moves']['TD'] == {}
 
 
 def test_history_percentage_scales_source_decimals_without_rounding_rates():

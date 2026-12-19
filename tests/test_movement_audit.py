@@ -82,6 +82,33 @@ def test_decimal_contract_rejects_legacy_division_even_one_step_away(tmp_path, h
     assert _check(tmp_path, history)["findings"][0]["reason"] == "different_price"
 
 
+@pytest.mark.parametrize("raw_before,raw_after,expected_before,expected_after", [
+    ("0.055", "0.052000000000000005", 0.055, 0.052000000000000005),
+    ("0.052000000000000005", "0.055", 0.052000000000000005, 0.055),
+    ("0.055", "5.2000000000000005", 0.055, 0.052000000000000005),
+])
+def test_high_precision_source_rate_matches_writer_and_audit(
+    tmp_path, history, raw_before, raw_after, expected_before, expected_after
+):
+    from app_payload_bank_rates import attach_history
+
+    _rows(history, FIRST)[0]["rate"] = raw_before
+    _rows(history, SECOND)[0]["rate"] = raw_after
+    _rows(history, LATEST)[0]["rate"] = raw_after
+    latest = history[LATEST]
+    product = _rows(history, LATEST)[0]["product_key"]
+    days = [FIRST, SECOND, LATEST]
+    attach_history(latest, [(day, {"TD": _rows(history, day)}) for day in days], days)
+    assert latest["exact_rate_moves"]["TD"][product][61] == [FIRST, expected_before, SECOND, expected_after]
+    result = _check(tmp_path, history)
+    assert result["status"] == "matched" and not result["findings"]
+
+    # Truncating the high-precision endpoint to 0.052 must still fail audit.
+    if raw_after in ("0.052000000000000005", "5.2000000000000005"):
+        latest["exact_rate_moves"]["TD"][product][61] = [FIRST, expected_before, SECOND, 0.052]
+        assert _check(tmp_path / "truncated", history)["findings"][0]["reason"] == "different_price"
+
+
 @pytest.mark.parametrize("encoding", [None, "", "decimal-fraction-v2"])
 def test_unknown_encoding_never_falls_back_to_legacy(tmp_path, history, encoding):
     history[LATEST]["exact_rate_move_encoding"] = encoding

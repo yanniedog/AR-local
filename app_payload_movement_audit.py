@@ -123,7 +123,10 @@ def _observed_fraction(raw, decimal_fractions):
     # Verify against the observation itself, independently of the writer's
     # conversion from its compact percentage spans.
     number = Decimal(str(raw))
-    return float(number if number <= 1 else number / 100)
+    if number > 1:
+        sign, digits, exponent = number.as_tuple()
+        number = Decimal((sign, digits, exponent - 2))
+    return float(number)
 
 
 def _mismatch(values, expected):
