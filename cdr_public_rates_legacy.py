@@ -51,10 +51,9 @@ def annotate_legacy_rates(products, rates):
         family = str(row.get("rate_family") or "")
         key = "lendingRates" if family == "lending" else "depositRates"
         original = [item for item in sources.get(row.get("product_key"), {}).get(key, []) if isinstance(item, dict)]
-        try:
-            index = int(row.get("rate_index")) - 1
-        except (ValueError, TypeError):
-            index = -1
+        from cdr_deposit_band_expand import source_rate_position
+        position = source_rate_position(row)
+        index = position - 1 if position else -1
         if 0 <= index < len(original):
             row["public_rate_disposition"] = legacy_disposition(original[index], family, row.get("rate"))
 

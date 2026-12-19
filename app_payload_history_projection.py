@@ -478,7 +478,8 @@ def project_standard_history_rows(banks, run_date):
             rates[-1] = {**row, "account_class": "non_standard"}
             changes.append({**note, "action": "exclude_winner_rate", "from_class": "standard",
                 "to_class": "non_standard", "row_sha256": digest(row), "details_sha256": digest(details),
-                "source_rates": [{"index": candidate["rate_index"],
-                                  "sha256": digest(details["depositRates"][candidate["rate_index"] - 1])}
+                "source_rates": [{"index": candidate.get("source_rate_index", candidate["rate_index"]),
+                                  "sha256": digest(details["depositRates"][
+                                      candidate.get("source_rate_index", candidate["rate_index"]) - 1])}
                                  for candidate in matches]})
     return rates, {"changes": changes, "unknown": unknown, "restricted_products": restricted_products}
