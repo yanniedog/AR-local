@@ -10,10 +10,11 @@ def test_tier_identity_v1():
     from app_payload_tier_identity import TIER_RATE_FIELDS
     assert set(spec["descriptorFields"]) <= set(TIER_RATE_FIELDS)
     assert spec["version"] == 1
-    assert sorted(spec["observationFields"]) == sorted(OBSERVATION_FIELDS)
+    assert sorted(spec["observationFields"]) == sorted(set(OBSERVATION_FIELDS) - {"source_rate_index"})
+    assert "source_rate_index" in OBSERVATION_FIELDS
     descriptor = dict(product_key="p", lvr_tier="60-70", currency="GBP", interest_payment="P6M",
                       balance_min=10, balance_max=20, term_months=12, future_dimension="x")
-    metadata = {"rate": .04, "rate_index": 1, "broadly_available": True, "last_updated": "2026-12-16"}
+    metadata = {"rate": .04, "rate_index": 1, "source_rate_index": 1, "broadly_available": True, "last_updated": "2026-12-16"}
     assert tier_signature({**descriptor, **metadata}) == tier_signature(descriptor)
     for key in descriptor:
         assert tier_signature({**descriptor, key: None}) != tier_signature(descriptor)
