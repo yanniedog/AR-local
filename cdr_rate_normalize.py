@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal, InvalidOperation
 from typing import Any, List, Mapping, Optional
 
 
@@ -43,3 +44,22 @@ def normalized_rate_value(value: Any, divisor: float, family: str) -> Optional[f
     elif number > 1:
         number /= 100
     return number
+
+
+def unverified_lending_comparison(value: Any, divisor: float) -> bool:
+    """A comparison outside the fraction range cannot select a unit of its own.
+
+    The retained disclosure may use percentage points, contain a data error or
+    genuinely exceed 100%. None of these can be inferred from magnitude alone.
+    Keep product-wide legacy conventions separate from this mixed-unit case.
+    """
+    if divisor != 1 or value in (None, ""):
+        return False
+    raw = str(value).strip()
+    if not raw or len(raw) > 96:
+        return True
+    try:
+        number = Decimal(raw)
+    except InvalidOperation:
+        return True
+    return not number.is_finite() or number.copy_abs() > 1
