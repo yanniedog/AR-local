@@ -9,11 +9,12 @@ _DOLLAR_UNITS = {"DOLLAR", "AMOUNT"}
 def source_rate_position(row):
     """CDR array position for a published row, including an expanded sibling band."""
     raw = row.get("source_rate_index", row.get("rate_index"))
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return value if value >= 1 else None
+    if type(raw) is int:
+        return raw if raw > 0 else None
+    if (isinstance(raw, str) and 0 < len(raw) <= 7 and raw[0] != "0"
+            and raw.isascii() and raw.isdecimal()):
+        return int(raw)
+    return None
 
 
 def _amount(value):
@@ -32,11 +33,9 @@ _MAX_EXPANDED_TIER_COPIES = 256
 
 def _band_bounds(tier):
     low = _amount(tier.get("minimumValue"))
-    raw_high = tier.get("maximumValue") if "maximumValue" in tier else None
-    if raw_high in (None, ""):
-        high = None
-    else:
-        high = _amount(raw_high)
+    high = None
+    if "maximumValue" in tier:
+        high = _amount(tier["maximumValue"])
         if high is None:
             return None
     if low is None or low < 0 or (high is not None and (high <= 0 or high < low)):
@@ -44,9 +43,9 @@ def _band_bounds(tier):
     return low, high
 
 
-def expandable_band_variants(cleaned):
+def expandable_band_variants(item, *, clean=None):
     """Return one cleaned rate per valid disjoint dollar band, or None to keep one row."""
-    tiers = cleaned.get("tiers") if isinstance(cleaned, dict) else None
+    tiers = item.get("tiers") if isinstance(item, dict) else None
     if not isinstance(tiers, list) or len(tiers) < 2:
         return None
     dollar, other = [], []
@@ -60,7 +59,7 @@ def expandable_band_variants(cleaned):
         return None
     bounds = []
     for tier in dollar:
-        method = str(tier.get("rateApplicationMethod") or "WHOLE_BALANCE").upper()
+        method = str(tier.get("rateApplicationMethod") or "").upper()
         bound = _band_bounds(tier)
         if method != "WHOLE_BALANCE" or bound is None:
             return None
@@ -69,17 +68,25 @@ def expandable_band_variants(cleaned):
     for left, right in zip(ordered, ordered[1:]):
         if left[1] is None or left[1] >= right[0]:
             return None
-    return [{**cleaned, "tiers": [tier, *other]} for tier in dollar]
+    # Clean shared fields only once. A large nested condition must not be
+    # copied into memory once per sibling.
+    common = {k: v for k, v in item.items() if k != "tiers"}
+    if clean is not None:
+        common = clean(common)
+        other = clean(other)
+        dollar = clean(dollar)
+    return [{**common, "tiers": [tier, *other]} for tier in dollar]
 
 
 def published_rate_slots(items, family, clean):
     """Yield published occurrence, CDR position, original item and cleaned band variant."""
     first, extras = [], []
     for source_index, item in enumerate(items, 1):
-        cleaned = clean(item)
-        variants = expandable_band_variants(cleaned) if family == "deposit" else None
+        # A blank or null upper bound must not become an omitted bound during
+        # cleanup. Validate the original tiers before dropping any empty fields.
+        variants = expandable_band_variants(item, clean=clean) if family == "deposit" else None
         if not variants:
-            first.append((source_index, source_index, item, cleaned))
+            first.append((source_index, source_index, item, clean(item)))
             continue
         first.append((source_index, source_index, item, variants[0]))
         extras.extend((source_index, item, variant) for variant in variants[1:])
