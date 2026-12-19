@@ -25,7 +25,8 @@ from pi_cdr_quality_read_io import dropbehind_required
 # v7 binds raw CDR captures and the references used by previous-day attribution.
 # v8 excludes evidenced interest-only loadings from historical published prices.
 # v9 binds the reviewed TD cadence in the projected taxonomy.
-AUDIT_VERSION = 9
+# v10 replays exact legacy deposit terms and TCU penalty evidence.
+AUDIT_VERSION = 10
 
 
 def hash_file(path: Path, *, budget=None) -> str:

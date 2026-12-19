@@ -16,7 +16,7 @@ from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION, is_withdrawa
 from cdr_ribbon_normalize import extract_product_lvr_constraints, ribbon_columns_for_bank_rate_row
 from cdr_product_facts import clean_fact_rows
 from cdr_replay_rows import ReplayRows
-from cdr_rate_normalize import normalized_rate_value, rate_divisor
+from cdr_rate_normalize import normalized_rate_value, rate_divisor, unverified_lending_comparison
 from cdr_product_classification import has_notice_saver_evidence, has_savings_term_deposit_evidence
 from cdr_terms.discovery import discover_references
 from cdr_rate_conditions import encoded as encode_rate_conditions, extract_rate_conditions
@@ -379,7 +379,9 @@ def append_bank_details(
                 "rate_index": idx,
                 "source_rate_index": source_index,
                 "rate": normalized_rate_text(item.get("rate"), divisor, family),
-                "comparison_rate": normalized_rate_text(item.get("comparisonRate"), divisor, family),
+                "comparison_rate": ("" if family == "lending" and
+                                    unverified_lending_comparison(item.get("comparisonRate"), divisor)
+                                    else normalized_rate_text(item.get("comparisonRate"), divisor, family)),
                 "rate_type": text(item.get("depositRateType") or item.get("lendingRateType")),
                 "application_type": text(item.get("applicationType")),
                 "application_frequency": text(item.get("applicationFrequency")),

@@ -9,6 +9,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from cdr_lending_disclosures import is_lending_loading
 from cdr_deposit_disclosures import is_withdrawal_penalty_disclosure
+from cdr_rate_normalize import unverified_lending_comparison
 
 from .classification import classify_product
 from .evidence import product_evidence
@@ -199,7 +200,12 @@ def _rates(
         for (source_index, raw), identity_data in zip(indexed_rows, identities):
             uid, status, raw_semantics = identity_data
             semantics = freeze_semantics(raw_semantics)
-            advertised, comparison = rate_from_record(raw, family, evidence_id)
+            rate_input = (
+                {k: v for k, v in raw.items() if k != "comparisonRate"}
+                if family == "lending" and unverified_lending_comparison(raw.get("comparisonRate"), 1)
+                else raw
+            )
+            advertised, comparison = rate_from_record(rate_input, family, evidence_id)
             identity = CanonicalIdentity(
                 provider_uid=provider,
                 provider_identity_status=(
