@@ -12,7 +12,7 @@ import json
 import re
 
 from cdr_clean_export import append_bank_details, bank_product_key, clean_value, text
-from cdr_deposit_band_expand import source_rate_position
+from cdr_deposit_band_expand import published_rate_slots, source_rate_position
 from cdr_taxonomy import classify_bank_rate_row
 from cdr_savings_conditions import winner_rate_evidence
 from cdr_lending_disclosures import is_lending_loading
@@ -88,8 +88,12 @@ def _product_sources(products):
                         for product, details in zip(group, details_by_product)}) != 1):
             continue
         product, details = group[0], details_by_product[0]
-        restricted = {index for index, item in enumerate(details["depositRates"], 1)
-                      if winner_rate_evidence(item)}
+        restricted = {
+            published_index
+            for published_index, _source_index, _item, cleaned
+            in published_rate_slots(details["depositRates"], "deposit", clean_value)
+            if winner_rate_evidence(cleaned)
+        }
         dataset = {field: [] for field in ("rates", "fees", "features", "eligibility", "constraints")}
         append_bank_details(dataset, product, details)
         result[key] = (product, details, restricted, dataset["rates"])
@@ -481,7 +485,7 @@ def project_standard_history_rows(banks, run_date):
         if row.get("account_class") != "standard":
             continue  # Existing exclusions are never upgraded to ordinary.
         matches = _matching_candidates(row, candidates)
-        flags = {source_rate_position(candidate) in restricted for candidate in matches}
+        flags = {candidate["rate_index"] in restricted for candidate in matches}
         if not matches or len(flags) != 1:
             _unknown(unknown, product_identity, note, row, "retained_rate_mapping_unresolved", details)
             continue
