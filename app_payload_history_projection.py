@@ -14,6 +14,7 @@ import re
 from cdr_clean_export import append_bank_details, bank_product_key, clean_value, text
 from cdr_taxonomy import classify_bank_rate_row
 from app_payload_retained_term import legacy_months_match, payment_change, penalty_source
+from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
 from cdr_savings_conditions import winner_rate_evidence
 from cdr_lending_disclosures import is_lending_loading
 
@@ -401,21 +402,32 @@ class RetainedPayments:
             raise ValueError("Duplicate retained deposit position")
         seen.add(int(ordinal))
         target = candidates[int(ordinal) - 1]
-        if (row.get("interest_payment") == target["interest_payment"]
-                and row.get("term_months") == target.get("term_months")
-                and (target["rate"] or row.get("rate") == target["rate"])):
-            return row
         item = detail["depositRates"][int(ordinal) - 1]
-        penalty = penalty_source(row, target, detail, int(ordinal) - 1)
+        unchanged = (row.get("interest_payment") == target["interest_payment"]
+                     and row.get("term_months") == target.get("term_months")
+                     and row.get("rate") == target["rate"])
+        already_excluded = (
+            unchanged
+            and target.get("public_rate_disposition") == WITHDRAWAL_PENALTY_DISPOSITION
+            and row.get("public_rate_disposition") == WITHDRAWAL_PENALTY_DISPOSITION
+        )
+        penalty = False if unchanged else penalty_source(row, target, detail, int(ordinal) - 1)
         original = {**target, "rate": "0"} if penalty else target
+        taxonomy_ok = (row.get("taxonomy_path") == target["taxonomy_path"]
+                       if already_excluded
+                       else (bool(row.get("interest_payment"))
+                             and row.get("taxonomy_path") == classify_bank_rate_row("TD", row, row)))
         if (identity(row) != identity(product) or row.get("product_name") != product["product_name"]
                 or len({v for v in (day, product["run_date"], row.get("run_date")) if v}) > 1
                 or not _matches(row, original)
+                or ("account_class" in row
+                    and str(row.get("account_class") or "") != str(target.get("account_class") or ""))
                 or (row.get("term_months") != target.get("term_months") and not legacy_months_match(row, item))
                 or (row.get("currency") and row["currency"] != item.get("currency"))
-                or not row.get("interest_payment")
-                or row.get("taxonomy_path") != classify_bank_rate_row("TD", row, row)):
+                or not taxonomy_ok):
             raise ValueError("Unresolved retained deposit payment mapping")
+        if unchanged:
+            return row
         fields = ("interest_payment", "term_months", "taxonomy_path")
         if penalty:
             fields += ("rate", "public_rate_disposition", "ribbon_normalized", "ribbon_rate_structure",
@@ -500,5 +512,5 @@ def project_standard_history_rows(banks, run_date):
                 payments.consume(product)
         corrected = []
         rates = payments.apply(rates, changes=corrected, day=run_date)
-        changes.extend(c for c in corrected if c["action"] == "exclude_withdrawal_penalty")
+        changes.extend(corrected)
     return rates, {"changes": changes, "unknown": unknown, "restricted_products": restricted_products}

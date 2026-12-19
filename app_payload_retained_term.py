@@ -13,8 +13,8 @@ def _old_months(value):
     if iso:
         n = int(iso[1])
         return {"D": round(n / 30), "M": n, "Y": n * 12, "W": round(n * 7 / 30)}[iso[2]]
-    for pattern, scale in ((r"(\d+)\s*(?:MONTH|MTH|MO)", 1),
-                           (r"(\d+)\s*DAY", 0), (r"(\d+)\s*YEAR", 12)):
+    for pattern, scale in ((r"(?<!\d)(\d+)\s*(?:MONTH|MTH|MO)", 1),
+                           (r"(?<!\d)(\d+)\s*DAY", 0), (r"(?<!\d)(\d+)\s*YEAR", 12)):
         match = re.search(pattern, text)
         if match:
             if len(match[1]) > 8:
