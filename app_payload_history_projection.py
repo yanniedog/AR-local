@@ -98,19 +98,16 @@ def _product_sources(products):
 
 def _matching_candidates(row, candidates):
     index = row.get("rate_index")
-    source = source_rate_position(row)
     if index not in (None, ""):
         # A retained published position is usable only with matching exported fields.
+        # Falling back to source_rate_index would hide a corrupted published ordinal.
         try:
             if isinstance(index, bool) or str(int(index)) != str(index):
                 return []
-            published = [item for item in candidates if item["rate_index"] == int(index)]
+            candidates = [item for item in candidates if item["rate_index"] == int(index)]
         except (ValueError, TypeError, OverflowError):
             return []
-        matched = [item for item in published if _matches(row, item)]
-        if matched:
-            return matched
-    if source is not None:
+    elif (source := source_rate_position(row)) is not None:
         candidates = [item for item in candidates if source_rate_position(item) == source]
     return [item for item in candidates if _matches(row, item)]
 
