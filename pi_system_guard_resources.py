@@ -122,6 +122,7 @@ def supervise(host, packet, owner):
         if not observer.first.wait(1):
             raise RuntimeError("initial native image lease proof timed out")
         observer.check()
+        host.drive_guard(packet)
         child = fork_worker(host, packet, descriptor)
         try:
             child_ticks = host.process_identity(child)["ticks"]
@@ -136,6 +137,7 @@ def supervise(host, packet, owner):
                 os.close(handle)
         while True:
             observer.check()
+            host.drive_guard(packet)
             members, rss, swapped = host._members(owner["cgroup"]), 0, 0
             if not set(excluded) <= set(members):
                 raise RuntimeError("trusted image controller left cgroup")
@@ -172,6 +174,7 @@ def supervise(host, packet, owner):
                 observer.check()
                 if status or set(host._members(owner["cgroup"])) - set(excluded):
                     raise RuntimeError("image phase exit or descendant cleanup failed")
+                host.drive_guard(packet)
                 result.update(result="PASS", group_clean=True, workload_exit_code=0)
                 break
             previous, previous_time = current, now

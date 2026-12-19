@@ -2,10 +2,40 @@
 
 This is source, not an installation or backup acceptance. It creates no timer,
 starts no scheduled task and changes no Pi parameter by itself. Preserve the
-existing encrypted fallback and global Restic hold. The packet explicitly grants
+existing encrypted fallback and any global Restic hold. The packet explicitly grants
 only the new manual plaintext archive scope. A completed new backup is not a
 prerequisite for making that backup; the canary/deployment still requires verified
 offsite raw and filesystem-image recovery copies.
+
+## Pin the current Drive policy
+
+Use the independently reviewed installation plan's `global_hold_sha256` in
+both control bundles. The installer never selects a policy by inspecting the
+host. The same digest must bind the native probe and subsequent operation.
+
+* An existing manual exception under the legacy hold still requires the
+  exact reviewed marker file digest. A missing marker invalidates that plan.
+* For a site running approved daily backups, the operator may instead bind
+  the SHA-256 of the exact ASCII bytes
+  `ar-local-drive-state-v1:global-marker-and-intent-absent` followed by one LF.
+  Independently verify the absence of both global entries in
+  [the hold procedure](DRIVE_WRITE_HOLD.md) before approving the plan.
+  Never create, remove or edit a marker to make an installation pass.
+
+The daily setting requires a readable root-controlled directory chain.
+Either marker entry, even a dangling link, stops admission. Both resource
+monitors check again before launch, on each sample and at successful exit.
+If policy changes, retain the failed attempt and reconcile any partial
+transfer. Keep the lease through cleanup. A check cannot undo a write
+already in flight. Coordinate a hold with the current owner.
+
+The policy digest alone grants no operation. Preserve private destination
+verification, independent plan review, queue admission, native probe,
+one-shot authority and full readback. No timer or daily backup path changes.
+The create-only installer refuses an existing installation receipt before
+writing queue or broker files. An incumbent requires a reviewed transition
+of its protected controls, queue hooks, manifests and rollback copies.
+Retain the old receipt and never run the clean installer over that host.
 
 ## Boundary and fixed installation mapping
 
@@ -93,7 +123,7 @@ The fixed root broker holds the actual admitted queue/native lease and monitors
 outside the worker namespaces. It durably journals PREPARED before60-to0, then
 ACTIVE. Admission requires native unit commands, real MainPID/start ticks,
 invocation/boot/cgroup, actual manual native lease and inherited parent FD3,
-qualified source/runtime bytes, the unchanged legacy hold, and active existing
+qualified source/runtime bytes, the pinned Drive policy, and active existing
 reconciliation. It refuses an incumbent reclaim owner or an unowned parameter.
 
 The root-created bwrap uses private PID, IPC and mount namespaces, private proc

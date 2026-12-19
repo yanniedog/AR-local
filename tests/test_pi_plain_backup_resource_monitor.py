@@ -19,6 +19,7 @@ def monitor(monkeypatch,violation=None):
         def _controller(self,p):return ({'pid':112,'ticks':2},[])
         def process_identity(self,pid):return {'pid':pid,'ticks':ticks[pid],'cgroup':owner['cgroup']}
         def _job(self,p):return None
+        def drive_guard(self,p):return None
         def _lease(self,job):return SimpleNamespace(st_dev=4,st_ino=5)
         def _members(self,group):return [111,112,root,444] if not state['ended'] else [111,112,root]
         def trusted_namespace_process(self,*args):return False
@@ -44,6 +45,24 @@ def monitor(monkeypatch,violation=None):
         return 444,0
     monkeypatch.setattr(r.os,'waitpid',wait)
     return H(),p,owner,state
+
+
+@pytest.mark.parametrize("changed", [1, 2, 3])
+def test_drive_state_changes_before_during_or_at_completion(monkeypatch, changed):
+    h, p, owner, state = monitor(monkeypatch)
+    calls = []
+    def guard(packet):
+        calls.append(packet["global_hold_sha256"])
+        if len(calls) == changed:
+            raise RuntimeError("hold changed")
+    h.drive_guard = guard
+    result = r.supervise(h, p, owner)
+    assert result["result"] == "FAIL" and "hold changed" in result["reason"]
+    assert calls == [p["global_hold_sha256"]] * changed
+    if changed == 2:
+        assert state["kills"][0][0] == 444 and result["group_clean"]
+    else:
+        assert not state["kills"]
 
 
 def test_actual_monitor_normal_completion_requires_zero_exit_and_clean_cgroup(monkeypatch):

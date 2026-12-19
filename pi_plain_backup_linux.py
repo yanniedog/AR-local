@@ -36,6 +36,25 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+DRIVE_CONTROL = Path("/etc/ar-local")
+DAILY_DRIVE_STATE = hashlib.sha256(b"ar-local-drive-state-v1:global-marker-and-intent-absent\n").hexdigest()
+
+
+def check_drive_state(expected):
+    """Never infer authority from an absent, inaccessible or broken hold file."""
+    if expected == DAILY_DRIVE_STATE:
+        for parent in (DRIVE_CONTROL, *DRIVE_CONTROL.parents):
+            info = parent.lstat()
+            if info.st_uid != 0 or not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022:
+                raise Blocked("untrusted Drive control directory")
+        # Directory entries include dangling links. Never stat the marker targets.
+        for entry in DRIVE_CONTROL.iterdir():
+            if entry.name in {"drive-write-hold.json", ".drive-write-hold-activation.lock"}:
+                raise Blocked("Drive hold pending or active")
+    elif digest(DRIVE_CONTROL / "drive-write-hold.json") != expected:
+        raise Blocked("global legacy hold changed; no bypass permitted")
+
+
 def identity(pid):
     if type(pid) is not int or not 0 < pid <= 4194304:
         raise Blocked("invalid kernel PID identity")
@@ -209,6 +228,10 @@ class Host:
             return info
         finally: os.close(fd)
 
+    @staticmethod
+    def drive_guard(packet):
+        check_drive_state(packet["global_hold_sha256"])
+
     def _controls(self, packet):
         self.stage="controls_authority"
         if packet.get("root_control_manifest_sha256")!=digest(ROOT/"root-control-manifest.json"):
@@ -250,8 +273,7 @@ class Host:
             if right.split()[0]=="proc" and left.split()[4]!="/proc":
                 raise Blocked("host proc alias would escape the private PID view")
         self.stage="controls_hold"
-        if digest(Path("/etc/ar-local/drive-write-hold.json"))!=packet["global_hold_sha256"]:
-            raise Blocked("global legacy hold changed; no bypass permitted")
+        self.drive_guard(packet)
         if Path("/var/lib/ar-local-drive-reclaim/current.json").exists():
             raise Blocked("another root reclaim owner exists")
         self.stage="controls_reconciler"
