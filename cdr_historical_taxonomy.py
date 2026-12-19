@@ -15,6 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 import cdr_historical_taxonomy_rules as rules
+from cdr_deposit_band_expand import source_rate_position
 
 OBSERVATION_DATE = '2026-05-13'
 SOURCE_SHA = '5da7f5ebc1ee11591a062b086757a737d4da92c9fbc95e44e0214e38823b73d6'
@@ -106,7 +107,9 @@ def _source_records(source, details):
             raise ValueError('invalid source rate identity')
         record = decoded[key][2]
         array = record.get('lendingRates' if family == 'lending' else 'depositRates')
-        if not isinstance(array, list) or index > len(array) or not isinstance(array[index - 1], dict):
+        position = source_rate_position(rates[(key, family, index)][1])
+        if (not isinstance(array, list) or position is None or position > len(array)
+                or not isinstance(array[position - 1], dict)):
             raise ValueError('embedded rate array membership differs')
     return decoded, rates
 
@@ -158,7 +161,10 @@ def transform(source, core, details):
                    for field, value in row.items() if field != 'taxonomy_path'):
                 raise ValueError('published row conflicts with retained source')
             product_index, product, raw = products[row['product_key']]
-            result = rules.classify(raw, family, row['rate_index'] - 1)
+            source_position = source_rate_position(row)
+            if source_position is None:
+                raise ValueError('public rate membership missing or ambiguous')
+            result = rules.classify(raw, family, source_position - 1)
             proposed = result.pop('taxonomy_path')
             status = 'UNRESOLVED'
             if 'taxonomy_path' in row:
@@ -166,8 +172,8 @@ def transform(source, core, details):
             elif proposed is not None:
                 candidate['sections'][section]['rates'][index]['taxonomy_path'] = proposed
                 status = 'ADDED'
-            raw_pointer = f"/{'lendingRates' if family == 'lending' else 'depositRates'}/{row['rate_index'] - 1}"
-            raw_rate = raw[raw_pointer.split('/')[1]][row['rate_index'] - 1]
+            raw_pointer = f"/{'lendingRates' if family == 'lending' else 'depositRates'}/{source_position - 1}"
+            raw_rate = raw[raw_pointer.split('/')[1]][source_position - 1]
             dispositions.append({
                 'status': status, 'product_key': row['product_key'], 'section': section,
                 'public_row_pointer': f'/sections/{section}/rates/{index}',

@@ -26,10 +26,19 @@ def _amount(value):
         return None
 
 
+_MAX_DOLLAR_BANDS = 32
+_MAX_EXPANDED_TIER_COPIES = 256
+
+
 def _band_bounds(tier):
     low = _amount(tier.get("minimumValue"))
-    high = None if "maximumValue" not in tier or tier.get("maximumValue") in (None, "") else _amount(
-        tier.get("maximumValue"))
+    raw_high = tier.get("maximumValue") if "maximumValue" in tier else None
+    if raw_high in (None, ""):
+        high = None
+    else:
+        high = _amount(raw_high)
+        if high is None:
+            return None
     if low is None or low < 0 or (high is not None and (high <= 0 or high < low)):
         return None
     return low, high
@@ -46,7 +55,8 @@ def expandable_band_variants(cleaned):
             return None
         unit = str(tier.get("unitOfMeasure") or "").upper()
         (dollar if unit in _DOLLAR_UNITS else other).append(tier)
-    if len(dollar) < 2:
+    if (len(dollar) < 2 or len(dollar) > _MAX_DOLLAR_BANDS
+            or len(dollar) * (len(other) + 1) > _MAX_EXPANDED_TIER_COPIES):
         return None
     bounds = []
     for tier in dollar:

@@ -12,6 +12,7 @@ import json
 import re
 
 from cdr_clean_export import append_bank_details, bank_product_key, clean_value, text
+from cdr_deposit_band_expand import source_rate_position
 from cdr_taxonomy import classify_bank_rate_row
 from cdr_savings_conditions import winner_rate_evidence
 from cdr_lending_disclosures import is_lending_loading
@@ -97,14 +98,20 @@ def _product_sources(products):
 
 def _matching_candidates(row, candidates):
     index = row.get("rate_index")
+    source = source_rate_position(row)
     if index not in (None, ""):
-        # A retained array position is usable only with matching exported fields.
+        # A retained published position is usable only with matching exported fields.
         try:
             if isinstance(index, bool) or str(int(index)) != str(index):
                 return []
-            candidates = [item for item in candidates if item["rate_index"] == int(index)]
+            published = [item for item in candidates if item["rate_index"] == int(index)]
         except (ValueError, TypeError, OverflowError):
             return []
+        matched = [item for item in published if _matches(row, item)]
+        if matched:
+            return matched
+    if source is not None:
+        candidates = [item for item in candidates if source_rate_position(item) == source]
     return [item for item in candidates if _matches(row, item)]
 
 
@@ -389,7 +396,7 @@ class RetainedPayments:
                 if changes is not None:
                     changes.append({"action": "reconcile_deposit_payment", "date": day,
                                     "product_key": key, "source_sha256": sha, "row_sha256": digest(row),
-                                    "source_pointer": f"/data/depositRates/{int(row['rate_index']) - 1}",
+                                    "source_pointer": f"/data/depositRates/{source_rate_position(row) - 1}",
                                     "from_payment": row["interest_payment"],
                                     "to_payment": updated["interest_payment"]})
         return result
@@ -397,19 +404,26 @@ class RetainedPayments:
     @staticmethod
     def _project(row, product, candidates, detail, seen, day):
         ordinal = row["rate_index"]
-        if (isinstance(ordinal, bool) or not re.fullmatch("[1-9][0-9]{0,6}", str(ordinal))
-                or int(ordinal) > len(candidates)):
+        if isinstance(ordinal, bool) or not re.fullmatch("[1-9][0-9]{0,6}", str(ordinal)):
             raise ValueError("Invalid retained deposit position")
         if int(ordinal) in seen:
             raise ValueError("Duplicate retained deposit position")
         seen.add(int(ordinal))
-        target = candidates[int(ordinal) - 1]
+        matches = _matching_candidates(row, candidates)
+        target = matches[0] if len(matches) == 1 else None
+        if target is None:
+            published = [item for item in candidates if item.get("rate_index") == int(ordinal)]
+            target = published[0] if len(published) == 1 else None
+        if target is None:
+            raise ValueError("Invalid retained deposit position")
         if row.get("interest_payment") == target["interest_payment"]:
             return row
+        source_ordinal = source_rate_position(row)
         if (identity(row) != identity(product) or row.get("product_name") != product["product_name"]
                 or len({v for v in (day, product["run_date"], row.get("run_date")) if v}) > 1
                 or not _matches(row, target) or row.get("term_months") != target.get("term_months")
-                or (row.get("currency") and row["currency"] != detail["depositRates"][int(ordinal) - 1].get("currency"))
+                or source_ordinal is None or source_ordinal > len(detail["depositRates"])
+                or (row.get("currency") and row["currency"] != detail["depositRates"][source_ordinal - 1].get("currency"))
                 or not row.get("interest_payment")
                 or row.get("taxonomy_path") != classify_bank_rate_row("TD", row, row)):
             raise ValueError("Unresolved retained deposit payment mapping")
@@ -470,7 +484,7 @@ def project_standard_history_rows(banks, run_date):
         if row.get("account_class") != "standard":
             continue  # Existing exclusions are never upgraded to ordinary.
         matches = _matching_candidates(row, candidates)
-        flags = {candidate["rate_index"] in restricted for candidate in matches}
+        flags = {source_rate_position(candidate) in restricted for candidate in matches}
         if not matches or len(flags) != 1:
             _unknown(unknown, product_identity, note, row, "retained_rate_mapping_unresolved", details)
             continue

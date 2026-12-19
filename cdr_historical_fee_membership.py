@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
+from cdr_deposit_band_expand import source_rate_position
 from cdr_historical_fee_exact import canonical_sha, decode, exact, pointer_escape, sha
 
 IDENTITY_FIELDS = ('sector', 'dataset', 'provider', 'brand', 'product_id',
@@ -116,9 +117,11 @@ def account(source, core, details, *, checkpoint=None):
             if key in admitted and valid_index:
                 family_field = 'lendingRates' if identity[1] == 'lending' else 'depositRates'
                 array = admitted[key][2].get(family_field)
-                if isinstance(array, list) and identity[2] <= len(array) and isinstance(array[identity[2] - 1], dict):
-                    raw_rate = array[identity[2] - 1]
-                    evidence = {'embedded_rate_pointer': f'/{family_field}/{identity[2] - 1}',
+                position = source_rate_position(retained or row)
+                if (isinstance(array, list) and position is not None and position <= len(array)
+                        and isinstance(array[position - 1], dict)):
+                    raw_rate = array[position - 1]
+                    evidence = {'embedded_rate_pointer': f'/{family_field}/{position - 1}',
                                 'embedded_rate_present': 'rate' in raw_rate, 'embedded_rate_value': raw_rate.get('rate'),
                                 'retained_public_rate_value': row.get('rate'),
                                 'preexisting_embedded_rate_variant': not exact(row.get('rate'), raw_rate.get('rate')),
@@ -135,7 +138,10 @@ def account(source, core, details, *, checkpoint=None):
             reason = 'source_rate_identity_invalid_or_ambiguous'
         elif key in admitted:
             array = admitted[key][2].get('lendingRates' if family == 'lending' else 'depositRates')
-            if not isinstance(array, list) or index > len(array) or not isinstance(array[index - 1], dict):
+            retained = variants[0][1]
+            position = source_rate_position(retained)
+            if (not isinstance(array, list) or position is None or position > len(array)
+                    or not isinstance(array[position - 1], dict)):
                 reason = 'embedded_rate_index_unproved'
         else:
             reason = 'source_rate_product_unproved'
