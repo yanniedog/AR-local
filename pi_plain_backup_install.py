@@ -207,19 +207,26 @@ def check_drive_state(expected):
         raise RuntimeError('global legacy Drive hold changed')
 
 
-def require_new_installation():
+def require_new_installation(current_bundle=None):
     # The final receipt is create-only. Refuse before replacing any queue or
-    # broker files if that publication is already known to be impossible.
+    # broker files if a receipt, broker tree, or prior install journal exists.
+    for path in (STATE/'installation.json', ROOT):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise RuntimeError('existing plaintext installation requires a reviewed migration')
     try:
-        (STATE/'installation.json').lstat()
+        info=HISTORY.lstat()
     except FileNotFoundError:
         return
-    raise RuntimeError('existing plaintext installation requires a reviewed migration')
+    if not stat.S_ISDIR(info.st_mode) or any(entry.name!=current_bundle for entry in HISTORY.iterdir()):
+        raise RuntimeError('existing plaintext installation requires a reviewed migration')
 
 
-def preflight(plan):
+def preflight(plan,*,current_bundle=None):
     owner=admitted_owner()
-    require_new_installation()
+    require_new_installation(current_bundle=current_bundle)
     if Path('/proc/sys/vm/swappiness').read_text().strip()!='60' or Path('/var/lib/ar-local-drive-reclaim/current.json').exists():
         raise RuntimeError('unowned reclaim policy or active legacy journal')
     check_drive_state(plan['global_hold_sha256'])
@@ -228,7 +235,9 @@ def preflight(plan):
     for name,expected in plan['expected_existing_queue'].items():
         path=QUEUE/name
         if expected is None:
-            if path.exists():raise RuntimeError('unexpected incumbent queue file')
+            try:path.lstat()
+            except FileNotFoundError:continue
+            raise RuntimeError('unexpected incumbent queue file')
         elif sha(protected(path))!=expected:raise RuntimeError('incumbent queue source changed')
     result=subprocess.run(['/usr/bin/systemctl','show','ar-local-drive-backup.service','ar-local-drive-reclaim.service',
         '--property=Id,ActiveState,MainPID,ControlPID','--no-pager'],capture_output=True,text=True,timeout=10,check=True,env=ENV)
@@ -383,7 +392,7 @@ def apply(bundle_id):
             GUARD.check()
     wrapper=protected(bundle/'wrapper.py')
     if sha(wrapper)!=plan['wrapper_sha256']:raise RuntimeError('reviewed wrapper differs')
-    if preflight(plan)!=owner:raise RuntimeError("installation admission changed during qualification")
+    if preflight(plan,current_bundle=bundle_id)!=owner:raise RuntimeError("installation admission changed during qualification")
     for name,expected in plan['expected_existing_queue'].items():
         if expected is not None:publish(history/'original-queue'/name,protected(QUEUE/name),0o600,exclusive=True)
     original=protected(RECLAIM)

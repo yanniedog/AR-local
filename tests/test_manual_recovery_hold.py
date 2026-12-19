@@ -101,11 +101,34 @@ def test_probe_cannot_cross_drive_policy():
 
 
 def test_clean_install_must_not_partly_overwrite_incumbent(monkeypatch, tmp_path):
-    monkeypatch.setattr(plain, "STATE", tmp_path)
+    state, root, history = tmp_path / "state", tmp_path / "root", tmp_path / "history"
+    state.mkdir()
+    monkeypatch.setattr(plain, "STATE", state)
+    monkeypatch.setattr(plain, "ROOT", root)
+    monkeypatch.setattr(plain, "HISTORY", history)
     plain.require_new_installation()
-    (tmp_path / "installation.json").write_bytes(b"")
+    (state / "installation.json").write_bytes(b"")
     with pytest.raises(RuntimeError, match="reviewed migration"):
         plain.require_new_installation()
+    (state / "installation.json").unlink()
+    root.mkdir()
+    with pytest.raises(RuntimeError, match="reviewed migration"):
+        plain.require_new_installation()
+    root.rmdir()
+    history.mkdir()
+    plain.require_new_installation()
+    (history / ("a" * 64)).mkdir()
+    with pytest.raises(RuntimeError, match="reviewed migration"):
+        plain.require_new_installation()
+    plain.require_new_installation(current_bundle="a" * 64)
+    (history / ("b" * 64)).mkdir()
+    with pytest.raises(RuntimeError, match="reviewed migration"):
+        plain.require_new_installation(current_bundle="a" * 64)
+
+
+def test_image_host_inherits_drive_guard():
+    import pi_system_guard_host as image_host
+    assert image_host.ImageHost.drive_guard is broker.Host.drive_guard
 
 
 def test_image_plan_must_match_qualified_plain_installation(monkeypatch):
