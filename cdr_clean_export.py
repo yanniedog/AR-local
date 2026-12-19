@@ -371,12 +371,13 @@ def append_bank_details(
             continue
         items = as_items(rec.get(key))
         divisor = rate_divisor(items, family)
-        for idx, item in enumerate(items, 1):
-            cleaned = clean_value(item)
+        from cdr_deposit_band_expand import published_rate_slots
+        for idx, source_index, item, cleaned in published_rate_slots(items, family, clean_value):
             rate_row = {
                 **base,
                 "rate_family": family,
                 "rate_index": idx,
+                "source_rate_index": source_index,
                 "rate": normalized_rate_text(item.get("rate"), divisor, family),
                 "comparison_rate": ("" if family == "lending" and
                                     unverified_lending_comparison(item.get("comparisonRate"), divisor)

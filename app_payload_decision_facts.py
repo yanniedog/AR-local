@@ -177,11 +177,12 @@ def scoped_measurements(sources):
 def _bonus(row, detail, duplicate, *, original=False):
     # Even an apparently identical tier must not borrow a sibling's clause.
     index = row.get("rate_index")
-    scoped = type(index) is int and index > 0 and not duplicate
+    source_index = row.get("source_rate_index", index)
+    scoped = type(index) is int and index > 0 and type(source_index) is int and source_index > 0 and not duplicate
     entries = (detail.get("rateConditions") or {}).get("entries") or []
     related = [(n, e) for n, e in enumerate(entries)
                if scoped and e.get("rateFamily") == "deposit" and (original or type(e.get("rateIndex")) is int)
-               and e.get("rateIndex") == index]
+               and e.get("rateIndex") == source_index]
     unresolved = not scoped or any(e.get("tierSourcePointer") for _, e in related)
     sources = [("term", _text(row.get("term")))]
     sources.extend((n, _text(e.get("text"))) for n, e in related if not e.get("tierSourcePointer"))

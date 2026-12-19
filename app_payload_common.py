@@ -60,6 +60,7 @@ CORE_RATE_FIELDS = (
     "feature_set",
     "account_class",
     "rate_index",
+    "source_rate_index",
     "last_updated",
     "taxonomy_path",  # dot-delimited hierarchy that drives the app's drill-down tree
 )

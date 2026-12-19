@@ -66,6 +66,13 @@ OFFER_EVIDENCE_PROJECTION_SOURCES = {
     **PRODUCT_CRITERIA_PROJECTION_SOURCES,
     'app_payload_details.py': 'e32c3176274ab666fe66d5e46d5696377685e46e6f2bcdf912ef754c081bec1c',
 }
+# Additive reviewed identity: published core rows retain the CDR source rate
+# position so expanded deposit bands keep their original array index. Fee
+# helpers remain source-identical; retain every historical pair.
+DEPOSIT_BAND_PROJECTION_SOURCES = {
+    **OFFER_EVIDENCE_PROJECTION_SOURCES,
+    'app_payload_common.py': '6fc4b1a4c8bfdc5347d93dce100bf03b74c9bb534bbcb6a21e869ee75757b6e1',
+}
 DIRECT_FIELDS = frozenset(('amount', 'currency', 'additionalValue', 'balanceRate', 'transactionRate',
                           'accruedRate', 'accrualFrequency', 'feeCap', 'feeCapPeriod', 'feeMethodUType',
                           'fixedAmount', 'variable', 'rateBased', 'discounts'))
@@ -78,7 +85,8 @@ def verify_projection():
                 for name in PROJECTION_SOURCES}
     reviewed = (PROJECTION_SOURCES, CURRENT_PROJECTION_SOURCES, SOURCE_LABEL_PROJECTION_SOURCES,
                 FEATURE_EVIDENCE_PROJECTION_SOURCES, PUBLIC_PRICING_PROJECTION_SOURCES,
-                PRODUCT_CRITERIA_PROJECTION_SOURCES, OFFER_EVIDENCE_PROJECTION_SOURCES)
+                PRODUCT_CRITERIA_PROJECTION_SOURCES, OFFER_EVIDENCE_PROJECTION_SOURCES,
+                DEPOSIT_BAND_PROJECTION_SOURCES)
     if not any(observed == identity for identity in reviewed):
         raise ValueError('fee_projection_changed_requires_review')
     return observed

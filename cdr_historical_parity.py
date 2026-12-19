@@ -310,7 +310,8 @@ def raw_semantic_collisions(
         if not isinstance(raw_rates, list):
             raise HistoricalContractError(f"{identity!r} {source_name} is not an array")
         try:
-            raw_index = int(row.get("rate_index"))
+            from cdr_deposit_band_expand import source_rate_position
+            raw_index = source_rate_position(row)
             raw = raw_rates[raw_index - 1]
         except (TypeError, ValueError, IndexError) as error:
             raise HistoricalContractError(

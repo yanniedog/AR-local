@@ -22,15 +22,17 @@ def test_original_balance_reaches_export_and_core(key):
     data = defaultdict(list)
     append_bank_details(data, dict(dataset=section, provider=item["provider"], product_id=item["productId"]),
                         {"depositRates": [source]})
-    row, = data["rates"]
-    core = project_core_rate(row, section)
-    for wire, raw in [("balance_min", "minimumValue"), ("balance_max", "maximumValue")]:
-        if raw in tier:
-            assert Decimal(str(tier[raw])) == Decimal(row[wire]) == Decimal(core[wire])
-        else:
-            assert row[wire] == "" and wire not in core
-    if tier.get("maximumValue") == "999999999999.99":
-        assert tier_signature(core) != tier_signature({**core, "balance_max": "1000000000000"})
+    expected = source["tiers"] if key == "multiple" else [tier]
+    assert len(data["rates"]) == len(expected)
+    for row, band in zip(data["rates"], expected):
+        core = project_core_rate(row, section)
+        for wire, raw in [("balance_min", "minimumValue"), ("balance_max", "maximumValue")]:
+            if raw in band:
+                assert Decimal(str(band[raw])) == Decimal(row[wire]) == Decimal(core[wire])
+            else:
+                assert row[wire] == "" and wire not in core
+        if band.get("maximumValue") == "999999999999.99":
+            assert tier_signature(core) != tier_signature({**core, "balance_max": "1000000000000"})
 
 
 def test_json_numeric_precision_does_not_depend_on_float_decoding():

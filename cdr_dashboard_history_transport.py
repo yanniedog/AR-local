@@ -176,8 +176,9 @@ def validate_current(payload: dict, current: dict, section: str, run_date: str) 
         raise ValueError("Invalid current section for history reconciliation")
     def token(row):
         return json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    # Current-only rate_index is absent from the legacy history projection.
-    expected = Counter(token({k: v for k, v in row.items() if k != "rate_index"}) for row in rows)
+    # Current-only published positions are absent from the legacy history projection.
+    expected = Counter(token({k: v for k, v in row.items()
+                              if k not in ("rate_index", "source_rate_index")}) for row in rows)
     actual = Counter()
     columns, values, templates = payload["columns"], payload["values"], payload["templates"]
     for template_id, day_id, carried_id in _observations(payload):

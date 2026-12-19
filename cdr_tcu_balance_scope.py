@@ -483,7 +483,9 @@ def annotate_rates(rows, base, record, source, source_url, day, capture):
         and source_url == CDR_BASE + base["product_id"]
     )
     for row in rows:
-        pos = row["rate_index"] - 1
+        from cdr_deposit_band_expand import source_rate_position
+        position = source_rate_position(row)
+        pos = position - 1 if position else -1
         if pos < 0 or pos >= len(entries) or row.get("rate_family") != "deposit":
             continue
         raw_pos, entry = entries[pos]
