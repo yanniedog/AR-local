@@ -16,7 +16,7 @@ import pytest
 
 from app_payload_build import build_payload
 from app_payload_history_projection import payable_rows, project_standard_history_rows
-from app_payload_tier_identity import tier_signature
+from app_payload_tier_identity import project_history_rate, tier_signature
 from cdr_clean_export import parse_banks_run
 from cdr_deposit_band_expand import _band_bounds, expandable_band_variants, source_rate_position
 from cdr_outputs import rebuild_run_db, write_dashboard_cache
@@ -95,6 +95,10 @@ def _check_delivery(run, section, banks, expected, monkeypatch):
     rows = core["sections"][section]["rates"]
     assert sorted(map(_identity, rows)) == expected
     assert len({tier_signature(row) for row in rows}) == len(expected)
+    for row in rows:
+        historical = project_history_rate(row, section)
+        assert "source_rate_index" not in historical
+        assert tier_signature(row) == tier_signature(historical)
     assert all(("source_rate_index" in row) == (row["rate_index"] != source_rate_position(row))
                for row in rows)
     evidence = details["products"][rows[0]["product_key"]]["offerEvidence"]

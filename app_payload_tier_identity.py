@@ -9,9 +9,7 @@ _PATH = Path(__file__).resolve().parent / "contracts/rate-tier-identity-v1.json"
 _SPEC = json.loads(_PATH.read_text(encoding="utf-8"))
 if _SPEC["version"] != 1:
     raise ValueError("Unsupported rate-tier identity version")
-# source_rate_index is a current-core matching receipt. The frozen v1 history
-# compiler admits only the reviewed observation vocabulary, so strip it here.
-OBSERVATIONS = frozenset((*_SPEC["observationFields"], "source_rate_index"))
+OBSERVATIONS = frozenset(_SPEC["observationFields"])
 # Extend the frozen v1 projection without changing the reviewed fee source.
 TIER_RATE_FIELDS = tuple(dict.fromkeys((*CORE_RATE_FIELDS, *_SPEC["descriptorFields"])))
 _SAVINGS_FIELDS = (*TIER_RATE_FIELDS, "balance_scope_evidence")
@@ -28,6 +26,8 @@ def project_core_rate(row, section):
 def project_history_rate(row, section):
     """Mirror the current-core evidence gate on retained and provider observations."""
     projected = project_core_rate(row, section)
+    # Only current offers reference an original CDR array position. Keep the
+    # reviewed historical descriptor and prepared compiler wire unchanged.
     projected.pop("source_rate_index", None)
     if section == "Savings":
         from cdr_tcu_balance_scope import mark_missing_evidence

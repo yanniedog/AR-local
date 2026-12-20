@@ -23,6 +23,7 @@
     "ongoing_rate",
     "last_updated",
     "rate_index",
+    "source_rate_index",
     "exact_alert_eligible",
     "bank_rate_tier",
     "balance_scope_evidence",
