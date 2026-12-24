@@ -1,0 +1,121 @@
+"""Report v2 release-name evidence independently of the encrypted v1 receipt.
+
+No payload keys, Pi access, publication mutations or incident decisions. A name
+can prove presence in a complete inventory, never the selector's decrypted
+date, hash binding, consumer correctness or producer runtime.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import date, datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+REPO = "yanniedog/AR-local"
+ROLLING = "app-payload-latest"
+SELECTOR = "manifest-v2.json"
+SCOPE = "release_names_only"
+GRACE = timedelta(minutes=90)
+
+
+def history_present(names, day):
+    if names is None:
+        return None
+    if date.fromisoformat(day).isoformat() != day:
+        raise ValueError("invalid expected day")
+    pattern = re.compile(r"v2-product-history-" + re.escape(day) + r"-[0-9a-f]{12}\.json\.gz")
+    return any(pattern.fullmatch(name) for name in names)
+
+
+def assess(selector, rolling_history, dated_history):
+    """Tri-state evidence. An unavailable listing is not an empty listing."""
+    if selector is False:
+        return "MISSING_SELECTOR"
+    if rolling_history is False and dated_history is False:
+        return "MISSING_CURRENT_HISTORY"
+    if selector is True and (rolling_history is True or dated_history is True):
+        return "PRESENT_UNVERIFIED_BINDING"
+    return "UNKNOWN"
+
+
+def report(day, rolling, dated):
+    selector = SELECTOR in rolling if rolling is not None else None
+    rolling_history = history_present(rolling, day)
+    dated_history = history_present(dated, day)
+    return {
+        "schema_version": 1, "expected_run_date": day,
+        "verification_scope": SCOPE,
+        "status": assess(selector, rolling_history, dated_history),
+        "rolling_inventory_complete": rolling is not None,
+        "dated_inventory_complete": dated is not None,
+        "selector_present": selector,
+        "rolling_current_history_name_present": rolling_history,
+        "dated_current_history_name_present": dated_history,
+    }
+
+
+def collect(day):
+    from app_payload_publication_listing import list_asset_names
+    from app_payload_revisions_state import RevisionError
+
+    deadline = time.monotonic() + 100
+
+    def bounded_runner(args, **kwargs):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(args, 100)
+        kwargs["timeout"] = min(25, remaining)
+        return subprocess.run(args, **kwargs)
+
+    names = []
+    # Both layouts exist in retained publications; never assume the Pi already
+    # runs main's dated-sidecar routing.
+    for tag in (ROLLING, "app-payload-" + day):
+        try:
+            names.append(list_asset_names("gh", REPO, tag, runner=bounded_runner))
+        except (RevisionError, OSError, subprocess.SubprocessError):
+            names.append(None)
+    return report(day, *names)
+
+
+def main(argv=None):
+    from ar_local_ingest_schedule import expected_run_date_for_due, latest_daily_due_utc
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=Path("v2-check.json"))
+    args = parser.parse_args(argv)
+    now = datetime.now(timezone.utc)
+    due = latest_daily_due_utc(now)
+    day = expected_run_date_for_due(due)
+    if now < due + GRACE:
+        value = report(day, None, None)
+        value["status"] = "GRACE"
+    else:
+        value = collect(day)
+    value["observed_at"] = now.isoformat()
+    raw = json.dumps(value, sort_keys=True) + "\n"
+    args.output.write_text(raw, encoding="utf-8")
+    print(raw, end="")
+    status = value["status"]
+    if status in {"MISSING_SELECTOR", "MISSING_CURRENT_HISTORY", "UNKNOWN"}:
+        print("::warning::V2 release names require attention; see v2-check.json. V1 receipt status is independent.")
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
+            stream.write(
+                f"\nV2 release-name check: **{status}** for {day}. "
+                "Separate from V1. Name presence is not decrypted selector binding, consumer or runtime verification.\n"
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

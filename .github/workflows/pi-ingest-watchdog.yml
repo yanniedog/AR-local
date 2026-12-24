@@ -46,11 +46,34 @@ jobs:
             python scripts/pi_ingest_cloud_incident.py --output check.json --checker-unavailable
           fi
 
+      - name: Check v2 release names independently
+        if: always()
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKER_AVAILABLE: ${{ steps.checkout.outcome == 'success' && steps.python.outcome == 'success' && steps.dependencies.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' '{"schema_version":1,"status":"UNKNOWN","verification_scope":"release_names_only"}' > v2-check.json
+          if [ "$CHECKER_AVAILABLE" = "true" ]; then
+            python scripts/pi_v2_release_metadata_check.py --output v2-check.json
+          else
+            echo "::warning::V2 release-name check infrastructure unavailable."
+          fi
+
       - name: Retain publication check evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pi-ingest-check-${{ github.run_id }}-${{ github.run_attempt }}
           path: check.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Retain separate v2 release-name evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-v2-check-${{ github.run_id }}-${{ github.run_attempt }}
+          path: v2-check.json
           if-no-files-found: error
           retention-days: 30

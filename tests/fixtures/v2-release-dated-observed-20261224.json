@@ -1,0 +1,134 @@
+{
+  "source_url": "https://api.github.com/repos/yanniedog/AR-local/releases/tags/app-payload-2026-12-24",
+  "page_url": "https://api.github.com/repos/yanniedog/AR-local/releases/494756619/assets?per_page=100&page=1",
+  "observation": "Exact projections of public GitHub REST tag and independently paginated asset responses; both inventories agree, rolling inspection timed out.",
+  "tag_name": "app-payload-2026-12-24",
+  "id": 494756619,
+  "assets": [
+    {
+      "name": "bank-history-2026-12-24-857403deed17.json.gz",
+      "id": 928643262,
+      "size": 36898,
+      "updated_at": "2026-12-23T14:57:06Z",
+      "digest": "sha256:7493f211977ce473955328105746c02ffa0cdf8ca847b9aded279387a1be2cf0"
+    },
+    {
+      "name": "bank-rate-history-catalogue-2026-12-24-eb1e54693dab.json.gz",
+      "id": 928643411,
+      "size": 4116612,
+      "updated_at": "2026-12-23T14:57:10Z",
+      "digest": "sha256:0bb233d19d4788f1eb2316f43357242003b98603ffacddc4a48869abb61e29a8"
+    },
+    {
+      "name": "bank-rate-history-ready-2026-12-24-68e0cf3fac3c.json.gz",
+      "id": 928643455,
+      "size": 433659,
+      "updated_at": "2026-12-23T14:57:10Z",
+      "digest": "sha256:340d1c3cd663388d93e2e72dc6a408743baedc5bbf40bc5ed34caadf09b4469c"
+    },
+    {
+      "name": "bank-spread-history-2026-12-24-50530faa5adb.json.gz",
+      "id": 928643256,
+      "size": 32705,
+      "updated_at": "2026-12-23T14:57:06Z",
+      "digest": "sha256:5e66677b6c57d413f0ad2f31fb7659053f8c80838bae41550e5888af521fc046"
+    },
+    {
+      "name": "core-2026-12-24-970b271a8184.json.gz",
+      "id": 928643263,
+      "size": 836666,
+      "updated_at": "2026-12-23T14:57:07Z",
+      "digest": "sha256:454e317b19bce4b9d69ca709d07e5a85f984b515df75649f4ed2808d281cb91f"
+    },
+    {
+      "name": "details-2026-12-24-629952c9ec60.json.gz",
+      "id": 928643264,
+      "size": 9490202,
+      "updated_at": "2026-12-23T14:57:10Z",
+      "digest": "sha256:9f4b507142a7e61bb091ad5816b00b16c1f1c9b8beb1b9a6fd8bd5759d6cf1e7"
+    },
+    {
+      "name": "history-banks-2026-12-24-36fd4c30ca55.json.gz",
+      "id": 928643265,
+      "size": 10608,
+      "updated_at": "2026-12-23T14:57:06Z",
+      "digest": "sha256:cb9b48bdfe413b165c7794c2950cbf12f5bc6d73e44d131bf14d101dca928378"
+    },
+    {
+      "name": "manifest.json",
+      "id": 928645009,
+      "size": 5881,
+      "updated_at": "2026-12-23T14:57:30Z",
+      "digest": "sha256:6dcfdc8c9a120e56934d7d60255765c792d9eeb6f567764b2abe7368d20e3062"
+    },
+    {
+      "name": "rba-calendar-2026-12-24-ebb8449eed55.json.gz",
+      "id": 928643392,
+      "size": 400,
+      "updated_at": "2026-12-23T14:57:08Z",
+      "digest": "sha256:206ef4c401a6100d9cc4685c1d3b9616f113ffef163bfffb2b211d765b5b515a"
+    },
+    {
+      "name": "search-index-2026-12-24-f6db57b082f4.json.gz",
+      "id": 928643387,
+      "size": 881488,
+      "updated_at": "2026-12-23T14:57:08Z",
+      "digest": "sha256:aaf9f46437057a5c4e8cac93307d084ecc654707186a5559152ca871e7efbb52"
+    }
+  ],
+  "pagination": {
+    "link": null,
+    "assets": [
+      {
+        "id": 928643262,
+        "name": "bank-history-2026-12-24-857403deed17.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643411,
+        "name": "bank-rate-history-catalogue-2026-12-24-eb1e54693dab.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643455,
+        "name": "bank-rate-history-ready-2026-12-24-68e0cf3fac3c.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643256,
+        "name": "bank-spread-history-2026-12-24-50530faa5adb.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643263,
+        "name": "core-2026-12-24-970b271a8184.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643264,
+        "name": "details-2026-12-24-629952c9ec60.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643265,
+        "name": "history-banks-2026-12-24-36fd4c30ca55.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928645009,
+        "name": "manifest.json",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643392,
+        "name": "rba-calendar-2026-12-24-ebb8449eed55.json.gz",
+        "state": "uploaded"
+      },
+      {
+        "id": 928643387,
+        "name": "search-index-2026-12-24-f6db57b082f4.json.gz",
+        "state": "uploaded"
+      }
+    ]
+  }
+}
