@@ -103,7 +103,9 @@ def main(argv=None):
         value = collect(day)
     value["observed_at"] = now.isoformat()
     raw = json.dumps(value, sort_keys=True) + "\n"
-    args.output.write_text(raw, encoding="utf-8")
+    temporary = args.output.with_name(args.output.name + ".tmp")
+    temporary.write_text(raw, encoding="utf-8")
+    temporary.replace(args.output)
     print(raw, end="")
     status = value["status"]
     if status in {"MISSING_SELECTOR", "MISSING_CURRENT_HISTORY", "UNKNOWN"}:

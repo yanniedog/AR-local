@@ -38,11 +38,29 @@ def test_watchdog_is_notification_only_and_cannot_touch_the_pi() -> None:
 
 def test_failed_setup_and_checker_still_retain_unknown_evidence() -> None:
     text = _workflow_text()
-    assert text.count("if: always()") == 2
-    assert '"status":"UNKNOWN"' in text
-    assert '"reason":"CHECK_INFRASTRUCTURE_FAILED"' in text
-    assert "--checker-unavailable" in text
-    assert "actions/upload-artifact@v4" in text
-    assert "path: check.json" in text
-    assert "if-no-files-found: error" in text
+    v1, separator, v2 = text.partition("      - name: Check v2 release names independently")
+    assert separator
+    assert v1.count("if: always()") == 2
+    assert '"status":"UNKNOWN"' in v1
+    assert '"reason":"CHECK_INFRASTRUCTURE_FAILED"' in v1
+    assert "--checker-unavailable" in v1
+    assert "actions/upload-artifact@v4" in v1
+    assert "path: check.json" in v1
+    assert "if-no-files-found: error" in v1
+    assert "pi-ingest-check-" in v1
     assert "|| true" not in text
+
+
+def test_v2_evidence_cannot_delay_original_artifact_and_is_separately_scoped() -> None:
+    text = _workflow_text()
+    v1, separator, v2 = text.partition("      - name: Check v2 release names independently")
+    assert separator and "      - name: Retain publication check evidence" in v1
+    assert "path: check.json" in v1
+    assert v2.count("if: always()") == 2
+    assert '"status":"UNKNOWN","verification_scope":"release_names_only"' in v2
+    assert "scripts/pi_v2_release_metadata_check.py" in v2
+    assert "timeout-minutes: 3" in v2
+    assert "pi-v2-check-" in v2 and "path: v2-check.json" in v2
+    assert "if-no-files-found: error" in v2
+    assert "pi-ingest-check-" not in v2 and "path: check.json" not in v2
+    assert "scripts/pi_ingest_cloud_incident.py" not in v2

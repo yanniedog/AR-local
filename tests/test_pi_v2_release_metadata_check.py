@@ -37,7 +37,22 @@ def test_prior_real_rolling_asset_presence_never_claims_selector_binding():
     assert assess("manifest-v2.json" in names, True, None) == "PRESENT_UNVERIFIED_BINDING"
 
 
-def test_actual_daily_audit_missing_v2_coverage_is_not_a_v1_pass():
-    # AR-local issue #1337, 24 Dec 2026, section 3 records old selector
-    # presence and no 24 Dec product-history name in either observed inventory.
+def test_current_missing_in_both_real_complete_release_inventories():
+    fixture_root = ROOT / "tests/fixtures"
+    rolling = json.loads((fixture_root / "v2-release-rolling-observed-20261224.json").read_bytes())
+    dated = json.loads((fixture_root / "v2-release-dated-observed-20261224.json").read_bytes())
+    assert rolling["exact_pair_set_match"] is True
+    assert [len(page) for page in rolling["pages"]] == [100] * 9 + [15]
+    pairs = [pair for page in rolling["pages"] for pair in page]
+    assert len({pair[0] for pair in pairs}) == rolling["tag_count"] == 915
+    rolling_names = {pair[1] for pair in pairs}
+    assert len(rolling_names) == 915
+    dated_names = {asset["name"] for asset in dated["assets"]}
+    actual = report("2026-12-24", rolling_names, dated_names)
+    assert actual["status"] == "MISSING_CURRENT_HISTORY"
+    assert actual["selector_present"] is True
+    assert actual["rolling_current_history_name_present"] is False
+    assert actual["dated_current_history_name_present"] is False
+    assert history_present(rolling_names, "2026-12-23") is True
+    # Morning audit #1337 independently recorded the same absent names.
     assert assess(True, False, False) == "MISSING_CURRENT_HISTORY"
