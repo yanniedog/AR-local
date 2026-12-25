@@ -26,6 +26,9 @@ def project_core_rate(row, section):
 def project_history_rate(row, section):
     """Mirror the current-core evidence gate on retained and provider observations."""
     projected = project_core_rate(row, section)
+    # Only current offers reference an original CDR array position. Keep the
+    # reviewed historical descriptor and prepared compiler wire unchanged.
+    projected.pop("source_rate_index", None)
     if section == "Savings":
         from cdr_tcu_balance_scope import mark_missing_evidence
         mark_missing_evidence(projected)

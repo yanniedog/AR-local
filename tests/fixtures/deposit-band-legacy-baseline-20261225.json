@@ -1,0 +1,44 @@
+{
+  "baseline_commit": "da0abe198639a9f45f3c3d191330b54948fa1a86",
+  "baseline_observation_sha256": "c72e28bd823e62fce12f30e0d3cc491ec76b84f6aa06e87069967c3fa8e9edb1",
+  "observations": {
+    "eur_fccy_account": {
+      "assets": {
+        "core": "67001b5ba5c14e635d8c477237882796e7f1ab8a76280b5eafea5a8a992b2183",
+        "details": "2435fbfa47ed388aaaaddf8790c13238b3335fbfe1f15a9fc56054309703b420",
+        "rba_calendar": "354b64849d2288513cbc6f7d3d7122e7cb6f0d094fc1f933d21b54fac7ef181d",
+        "search_index": "11fcbf445f2fa049f64c13f934c92461d39d3201fa13706fe319566a5eb39c0f"
+      },
+      "product_history_sha256": "f50b79163ff734636da5d835461cef858c40f4184723a3dcecfcc7db7eb0e9cc",
+      "rows": 1,
+      "source_sha256": "69f35fe0903ac383085a9444897e5d1546c4594749bf674d41d4da078c86f56c",
+      "sqlite_row_sha256": "7b4f56a2b2c3be99b029a11c990c78e5f8c6677fd2f9faff6c409525e288b49c"
+    },
+    "eur_term_deposit": {
+      "assets": {
+        "bank_history": "dc0240743419db6866289b1a48c1e5235a77cecf3df478f698f05dc136d7e179",
+        "core": "2ce9bc6d2886a6b243cacd9f9590bf522af15c0244ee9e894ddd19310d647bee",
+        "details": "36524c8c261e042fec8d9fd85a8945e9ffde719d4f31ae7b88bfbb9b32efb991",
+        "history_banks": "19aceb7f9ddba095a4fc63d02af7eddd224b59e962610095c0d10ebb7a7b35f5",
+        "rba_calendar": "354b64849d2288513cbc6f7d3d7122e7cb6f0d094fc1f933d21b54fac7ef181d",
+        "search_index": "200b6b15231cc338796ec1e076a6ed784b01b4a2ee8c866c36507d0ba89aa0d9"
+      },
+      "product_history_sha256": "14409a5ff4bcfe4ddc248f9587cd0788ffac79bad67ecce2acdf080ce549e74e",
+      "rows": 2,
+      "source_sha256": "7a70bf3f128b63a9dcac316de091dd8542b742b865af87c3ff15ec01d089d8b8",
+      "sqlite_row_sha256": "0a2181c5dfc250c5957917adf302635e726a23b4c4defbabe0f90d559e3b5361"
+    },
+    "gbp_fccy_account": {
+      "assets": {
+        "core": "c7ab752f1ff4ac03db10af39609af6cfcfde9f7bc0dcd2e23b54c4dfec619308",
+        "details": "de0ce629f9189efb9afde6ef206c1beeba95e6babb53dda263bd6d3a9b42963f",
+        "rba_calendar": "354b64849d2288513cbc6f7d3d7122e7cb6f0d094fc1f933d21b54fac7ef181d",
+        "search_index": "8e5280e3308e0e3a1565e6771d78bd8b49159d2727115f40aac23808fa4ab192"
+      },
+      "product_history_sha256": "f50b79163ff734636da5d835461cef858c40f4184723a3dcecfcc7db7eb0e9cc",
+      "rows": 1,
+      "source_sha256": "b313e5a0b92961fdee55821095e43d4ca60ddaede74af7cb6059c53f5f364fa4",
+      "sqlite_row_sha256": "eabd2c1a057be38577c9ca46c9c9382d044aea8ff7a7e2fb872b94071e087a77"
+    }
+  }
+}

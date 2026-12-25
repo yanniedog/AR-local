@@ -12,6 +12,7 @@ import json
 import re
 
 from cdr_clean_export import append_bank_details, bank_product_key, clean_value, normalized_rate_text, text
+from cdr_deposit_band_expand import published_rate_slots, source_rate_position
 from cdr_taxonomy import classify_bank_rate_row
 from app_payload_retained_term import legacy_months_match, payment_change, penalty_source
 from cdr_deposit_disclosures import WITHDRAWAL_PENALTY_DISPOSITION
@@ -90,8 +91,12 @@ def _product_sources(products):
                         for product, details in zip(group, details_by_product)}) != 1):
             continue
         product, details = group[0], details_by_product[0]
-        restricted = {index for index, item in enumerate(details["depositRates"], 1)
-                      if winner_rate_evidence(item)}
+        restricted = {
+            published_index
+            for published_index, _source_index, _item, cleaned
+            in published_rate_slots(details["depositRates"], "deposit", clean_value)
+            if winner_rate_evidence(cleaned)
+        }
         dataset = {field: [] for field in ("rates", "fees", "features", "eligibility", "constraints")}
         append_bank_details(dataset, product, details)
         result[key] = (product, details, restricted, dataset["rates"])
@@ -101,13 +106,16 @@ def _product_sources(products):
 def _matching_candidates(row, candidates):
     index = row.get("rate_index")
     if index not in (None, ""):
-        # A retained array position is usable only with matching exported fields.
+        # A retained published position is usable only with matching exported fields.
+        # Falling back to source_rate_index would hide a corrupted published ordinal.
         try:
             if isinstance(index, bool) or str(int(index)) != str(index):
                 return []
             candidates = [item for item in candidates if item["rate_index"] == int(index)]
         except (ValueError, TypeError, OverflowError):
             return []
+    elif (source := source_rate_position(row)) is not None:
+        candidates = [item for item in candidates if source_rate_position(item) == source]
     return [item for item in candidates if _matches(row, item)]
 
 
@@ -410,6 +418,7 @@ class RetainedPayments:
             base = {k: v for k, v in product.items() if k not in ("details_json", "public_pricing_source_json")}
             base["description"] = product["description"] or detail.get("description") or ""
             append_bank_details(candidates, base, detail)
+            by_index = {item["rate_index"]: item for item in candidates["rates"]}
             seen = set()
             for place in positions:
                 row = rows[place]
@@ -418,20 +427,32 @@ class RetainedPayments:
                     continue
                 result[place] = updated
                 if changes is not None:
-                    changes.append(payment_change(row, updated, day, sha, digest(row)))
+                    source_ordinal = source_rate_position(by_index[int(row["rate_index"])])
+                    changes.append({**payment_change(row, updated, day, sha, digest(row)),
+                                    "source_pointer": f"/data/depositRates/{source_ordinal - 1}"})
         return result
 
     @staticmethod
     def _project(row, product, candidates, detail, seen, day):
         ordinal = row["rate_index"]
-        if (isinstance(ordinal, bool) or not re.fullmatch("[1-9][0-9]{0,6}", str(ordinal))
-                or int(ordinal) > len(candidates)):
+        if isinstance(ordinal, bool) or not re.fullmatch("[1-9][0-9]{0,6}", str(ordinal)):
             raise ValueError("Invalid retained deposit position")
         if int(ordinal) in seen:
             raise ValueError("Duplicate retained deposit position")
         seen.add(int(ordinal))
-        target = candidates[int(ordinal) - 1]
-        item = detail["depositRates"][int(ordinal) - 1]
+        published = [item for item in candidates if item.get("rate_index") == int(ordinal)]
+        if len(published) != 1:
+            raise ValueError("Invalid retained deposit position")
+        target = published[0]
+        source_ordinal = source_rate_position(target)
+        if source_ordinal is None or source_ordinal > len(detail["depositRates"]):
+            raise ValueError("Invalid retained deposit position")
+        raw_source = row.get("source_rate_index")
+        if (raw_source not in (None, "")
+                and (isinstance(raw_source, bool) or source_rate_position(row) != source_ordinal
+                     or str(source_ordinal) != str(raw_source))):
+            raise ValueError("Unresolved retained deposit payment mapping")
+        item = detail["depositRates"][source_ordinal - 1]
         unchanged = (row.get("interest_payment") == target["interest_payment"]
                      and row.get("term_months") == target.get("term_months")
                      and row.get("rate") == target["rate"])
@@ -440,7 +461,7 @@ class RetainedPayments:
             and target.get("public_rate_disposition") == WITHDRAWAL_PENALTY_DISPOSITION
             and row.get("public_rate_disposition") == WITHDRAWAL_PENALTY_DISPOSITION
         )
-        penalty = False if unchanged else penalty_source(row, target, detail, int(ordinal) - 1)
+        penalty = False if unchanged else penalty_source(row, target, detail, source_ordinal - 1)
         original = {**target, "rate": "0"} if penalty else target
         taxonomy_ok = (row.get("taxonomy_path") == target["taxonomy_path"]
                        if already_excluded
@@ -526,8 +547,9 @@ def project_standard_history_rows(banks, run_date):
             rates[-1] = {**row, "account_class": "non_standard"}
             changes.append({**note, "action": "exclude_winner_rate", "from_class": "standard",
                 "to_class": "non_standard", "row_sha256": digest(row), "details_sha256": digest(details),
-                "source_rates": [{"index": candidate["rate_index"],
-                                  "sha256": digest(details["depositRates"][candidate["rate_index"] - 1])}
+                "source_rates": [{"index": candidate.get("source_rate_index", candidate["rate_index"]),
+                                  "sha256": digest(details["depositRates"][
+                                      candidate.get("source_rate_index", candidate["rate_index"]) - 1])}
                                  for candidate in matches]})
     # V2 selects a best rate per product, so cadence and term labels have
     # no bearing on it. Check the original disclosures for standalone zeros

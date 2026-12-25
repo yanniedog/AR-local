@@ -371,8 +371,8 @@ def append_bank_details(
             continue
         items = as_items(rec.get(key))
         divisor = rate_divisor(items, family)
-        for idx, item in enumerate(items, 1):
-            cleaned = clean_value(item)
+        from cdr_deposit_band_expand import published_rate_slots
+        for idx, source_index, item, cleaned in published_rate_slots(items, family, clean_value):
             rate_row = {
                 **base,
                 "rate_family": family,
@@ -390,6 +390,10 @@ def append_bank_details(
                 "term": text(item.get("additionalValue")),
                 "details_json": "{}",
             }
+            # Keep existing core rows byte-compatible. Only appended siblings need
+            # a second ordinal to identify the bank's original rate.
+            if source_index != idx:
+                rate_row["source_rate_index"] = source_index
             from cdr_public_rates_legacy import legacy_disposition
             if family == "lending" and is_lending_loading(item):
                 # Keep the original ordinal and source facts for audits. A blank

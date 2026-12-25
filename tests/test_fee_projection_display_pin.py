@@ -9,9 +9,10 @@ import cdr_historical_fee_embedded as projection
 
 def test_current_observed_identity_and_historical_pin_remain_distinct():
     observed=projection.verify_projection()
-    assert observed==projection.OFFER_EVIDENCE_PROJECTION_SOURCES
+    assert observed==projection.DEPOSIT_BAND_PROJECTION_SOURCES
     assert projection.PUBLIC_PRICING_PROJECTION_SOURCES['app_payload_details.py']==projection.FEATURE_EVIDENCE_PROJECTION_SOURCES['app_payload_details.py']
-    assert observed['app_payload_common.py']=='9913ae8b1a0324ad5037e542bbc7486412fa4cb273e1f82015bf4b16abae4671'
+    assert observed['app_payload_common.py']=='6fc4b1a4c8bfdc5347d93dce100bf03b74c9bb534bbcb6a21e869ee75757b6e1'
+    assert projection.OFFER_EVIDENCE_PROJECTION_SOURCES['app_payload_common.py']=='9913ae8b1a0324ad5037e542bbc7486412fa4cb273e1f82015bf4b16abae4671'
     assert projection.SOURCE_LABEL_PROJECTION_SOURCES['app_payload_details.py']=='1840dca75863f9e094f488966bbc1261f5f5dc0dbd4959c68cc7e163e1f1d7c1'
     assert projection.PROJECTION_SOURCES['app_payload_details.py']=='6963791b2d12805d74b963124a264c4bb33075dc78a4f283f01c0a27c1650126'
     assert observed['app_payload_details.py']!=projection.PROJECTION_SOURCES['app_payload_details.py']
@@ -36,7 +37,9 @@ def test_opt_in_filter_is_the_only_change_to_the_frozen_default_common_source():
     opt_in = (b'    from cdr_public_rates_legacy import legacy_row_is_absolute\n'
               b'    if require_absolute and not legacy_row_is_absolute(row):\n        return False\n')
     assert source.count(signature) == 1 and source.count(opt_in) == 1
-    restored = source.replace(signature, previous).replace(opt_in, b'')
+    source_index = b'    "source_rate_index",\n'
+    assert source.count(source_index) == 1
+    restored = source.replace(signature, previous).replace(opt_in, b'').replace(source_index, b'')
     assert hashlib.sha256(restored).hexdigest() == projection.PROJECTION_SOURCES['app_payload_common.py']
     node = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == 'section_filter')
     assert [argument.arg for argument in node.args.kwonlyargs] == ['require_absolute']
@@ -46,7 +49,8 @@ def test_opt_in_filter_is_the_only_change_to_the_frozen_default_common_source():
 
 @pytest.mark.parametrize('identity', ['PROJECTION_SOURCES', 'CURRENT_PROJECTION_SOURCES',
                                      'SOURCE_LABEL_PROJECTION_SOURCES', 'FEATURE_EVIDENCE_PROJECTION_SOURCES',
-                                     'PUBLIC_PRICING_PROJECTION_SOURCES', 'PRODUCT_CRITERIA_PROJECTION_SOURCES'])
+                                     'PUBLIC_PRICING_PROJECTION_SOURCES', 'PRODUCT_CRITERIA_PROJECTION_SOURCES',
+                                     'OFFER_EVIDENCE_PROJECTION_SOURCES'])
 def test_previously_reviewed_complete_pairs_remain_accepted(monkeypatch, identity):
     expected = getattr(projection, identity)
     values = iter(expected[name] for name in projection.PROJECTION_SOURCES)
