@@ -92,19 +92,57 @@ def available(now, seconds):
             and (maintenance_closes_at(local) - local).total_seconds() >= seconds + CLEANUP_SECONDS)
 
 
+class PublicationCheckBlocked(ValueError):
+    """A fail-closed public observation classification, never a raw error."""
+
+    REASONS = frozenset({
+        'invalid_result', 'observer_unknown', 'ciphertext_receipt',
+        'manifest_and_index', 'manifest', 'index', 'incomplete',
+        'invalid_public_date', 'invalid_gap_date',
+    })
+
+    def __init__(self, reason):
+        if reason not in self.REASONS:
+            raise ValueError('invalid publication block classification')
+        self.status = 'blocked_publication_unverified_' + reason
+        super().__init__('unverified publication: ' + reason)
+
+
+def verified_public_day(day, today, reason):
+    if not isinstance(day, str) or not day:
+        raise PublicationCheckBlocked(reason)
+    try:
+        canonical = date.fromisoformat(day).isoformat()
+    except ValueError:
+        raise PublicationCheckBlocked(reason) from None
+    if canonical != day or day > today:
+        raise PublicationCheckBlocked(reason)
+
+
 def missing_day(check, today, *, slot=0):
     """Unknown, malformed or future controls never authorise a write."""
+    if not isinstance(check, dict):
+        raise PublicationCheckBlocked('invalid_result')
+    # Classify the observer's evidence before parsing nullable/blank dates.
+    # TransportError is not necessarily connectivity; the read/decode may fail.
+    # Fixed status codes do not expose any provider error text.
+    if check.get('status') == 'UNKNOWN':
+        raise PublicationCheckBlocked('observer_unknown')
+    if check.get('verification_scope') == 'public_ciphertext_receipt':
+        raise PublicationCheckBlocked('ciphertext_receipt')
+    if check.get('manifest_error') and check.get('dates_index_error'):
+        raise PublicationCheckBlocked('manifest_and_index')
+    if check.get('manifest_error'):
+        raise PublicationCheckBlocked('manifest')
+    if check.get('dates_index_error'):
+        raise PublicationCheckBlocked('index')
+    if type(check.get('publication_current')) is not bool or not isinstance(check.get('missing_dates'), list):
+        raise PublicationCheckBlocked('incomplete')
     for key in ('manifest_run_date', 'dates_index_latest_date'):
-        day = check.get(key)
-        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day or day > today:
-            raise ValueError('invalid or future public date')
-    if (check.get('status') == 'UNKNOWN' or check.get('verification_scope') == 'public_ciphertext_receipt'
-            or check.get('manifest_error') or check.get('dates_index_error')
-            or type(check.get('publication_current')) is not bool or not isinstance(check.get('missing_dates'), list)):
-        raise ValueError('unverified publication')
+        verified_public_day(check.get(key), today, 'invalid_public_date')
     gaps = check['missing_dates']
-    if any(not isinstance(d, str) or date.fromisoformat(d).isoformat() != d or d > today for d in gaps):
-        raise ValueError('invalid gap date')
+    for day in gaps:
+        verified_public_day(day, today, 'invalid_gap_date')
     if min(check['manifest_run_date'], check['dates_index_latest_date']) < today:
         if check['publication_current']:
             raise ValueError('contradictory publication')
@@ -220,6 +258,8 @@ def run():
 if __name__ == '__main__':
     try:
         status = run()
+    except PublicationCheckBlocked as error:
+        status = error.status
     except (KeyError, TypeError, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         status = 'blocked_' + type(error).__name__
     print(json.dumps({'publication_retry': status}, sort_keys=True))
