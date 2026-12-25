@@ -1,7 +1,7 @@
 """Bounded, read-only Pi coverage diagnostics; no URLs or response bodies emitted."""
 import collections
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 import hashlib
 import json
 import os
@@ -226,6 +226,9 @@ def public_population_label(value):
             or any(ch in value for ch in ("/", "\\", ":", "@"))
             or any(unicodedata.category(ch).startswith("C") for ch in value)
             or re.search(r"(?i)\b(?:https?|www\.|localhost\b)", value)
+            # Conservatively withhold dotted tokens, including bare DNS names.
+            # A legitimate dotted brand label can be withheld rather than leaked.
+            or re.search(r"[\w-]+[.\u3002\uff0e\uff61][\w-]+", value)
             or re.search(r"(?:\d{1,3}\.){3}\d{1,3}", value)):
         return None
     return value
@@ -315,6 +318,55 @@ def population_display(findings):
                     **projected}
 
 
+def project_participation_cessations(rows, day, *, population_validated):
+    """Separate source assertions; this reader never re-verifies lifecycle evidence."""
+    evidence_state = ("SOURCE_RECORDED_DISPOSITIONS_NOT_REVERIFIED" if population_validated
+                      else "UNVALIDATED_SOURCE_LIST")
+    if not isinstance(rows, list):
+        return {"evidence_state": evidence_state, "reported_cessations": None,
+                "shown_cessations": 0, "omitted_cessations": None,
+                "malformed_sampled_cessations": None, "label_withheld_cessations": None,
+                "capped": None, "enumeration_complete": False, "cessations": []}
+    result = []
+    malformed = withheld = 0
+    for row in rows[:MAX_PROVIDERS]:
+        if not isinstance(row, dict):
+            malformed += 1
+            continue
+        label = public_population_label(row.get("provider"))
+        if label is None:
+            withheld += 1
+        observed = row.get("observed_at")
+        # Only an actual timestamp with timezone can be emitted, never copied
+        # arbitrary evidence text. Keep the exact timestamp string if valid.
+        try:
+            valid_timestamp = (isinstance(observed, str) and bool(re.fullmatch(
+                r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)", observed))
+                and datetime.fromisoformat(observed.replace("Z", "+00:00")).tzinfo is not None)
+        except ValueError:
+            valid_timestamp = False
+        recorded = (valid_timestamp and row.get("applicable_observation_date") == day
+                    and valid_day(day) and row.get("disposition") == "CDR_PARTICIPATION_CEASED"
+                    and row.get("current_register_membership") == "absent"
+                    and row.get("product_withdrawal_confirmed") is False)
+        if not recorded:
+            malformed += 1
+        result.append({"provider": label if label is not None else "<withheld>",
+                       "recorded_disposition": "CDR_PARTICIPATION_CEASED" if recorded else None,
+                       "observed_at": observed if valid_timestamp else None,
+                       "applicable_observation_date": day if recorded else None,
+                       "current_register_membership_as_recorded": "absent" if recorded else None,
+                       "product_withdrawal_confirmed": False if recorded else None,
+                       **({"label_withheld": True} if label is None else {})})
+    return {"evidence_state": evidence_state, "reported_cessations": len(rows),
+            "shown_cessations": len(result), "omitted_cessations": len(rows) - len(result),
+            "malformed_sampled_cessations": malformed, "label_withheld_cessations": withheld,
+            "capped": len(rows) > MAX_PROVIDERS,
+            "enumeration_complete": len(rows) == len(result) and not malformed and not withheld,
+            "cessations": result,
+            "scope": "separate source assertions; never evidence of product withdrawal"}
+
+
 def population_not_checked(value, day):
     block = value.get("provider_population") if isinstance(value, dict) and value.get("run_date") == day else None
     findings = block.get("findings") if isinstance(block, dict) else None
@@ -322,6 +374,14 @@ def population_not_checked(value, day):
     return {"status": "NOT_CHECKED", "reported_findings": reported,
             "capped": reported > MAX_PROVIDERS if reported is not None else None,
             "enumeration_complete": False,
+            # A correct-day but invalid/oversized block remains NOT_CHECKED;
+            # keep only its bounded projection, never upgrade its evidence.
+            "unvalidated_findings": ({"evidence_state": "UNVALIDATED_SOURCE_LIST",
+                                      **project_population_findings(findings)}
+                                     if isinstance(findings, list) else None),
+            "participation_cessations": (project_participation_cessations(
+                block.get("participation_cessations"), day, population_validated=False)
+                if isinstance(block, dict) and "participation_cessations" in block else None),
             "scope": "source population schema/date/provenance or bound unverified"}
 
 
@@ -338,8 +398,12 @@ def population_report(value, day):
     if status == "UNKNOWN" and "unresolved_prior" in block:
         inherited = {"evidence_state": "UNVALIDATED_PRIOR_LIST",
                      **project_population_findings(block.get("unresolved_prior"))}
+    cessations = (project_participation_cessations(block.get("participation_cessations"), day,
+                                                   population_validated=status in ("PASS", "WARN"))
+                  if "participation_cessations" in block else None)
     return [(status, legacy)], {"status": status, "findings": projected,
                                "unresolved_prior": inherited,
+                               "participation_cessations": cessations,
                                "scope": "validated report-list enumeration; not coverage completeness or withdrawal"}
 
 

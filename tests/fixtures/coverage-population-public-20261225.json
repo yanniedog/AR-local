@@ -153,5 +153,16 @@
         "rates": 81
       }
     }
+  ],
+  "participationCessationsSource": "coverage.provider_participation_ceased; field-only source projection, not raw selected report",
+  "participation_cessations": [
+    {
+      "provider": "Wise",
+      "disposition": "CDR_PARTICIPATION_CEASED",
+      "observed_at": "2026-11-13T10:58:43.179412+00:00",
+      "applicable_observation_date": "2026-12-25",
+      "current_register_membership": "absent",
+      "product_withdrawal_confirmed": false
+    }
   ]
 }
