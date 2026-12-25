@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 import json
+import sys
 
 import pytest
 
@@ -22,10 +23,30 @@ def test_observed_transport_failures_classified_before_blank_dates():
     with pytest.raises(retry.PublicationCheckBlocked, match='unverified publication') as blocked:
         retry.missing_day(OBSERVED, '2026-12-25')
     assert blocked.value.status == 'blocked_publication_unverified_manifest_and_index'
-    # Direct, non-mocked select_day must fail before pending queue access.
+    # Observe the actual Python call boundary; abort before the queue reader
+    # can execute if this captured negative observation reaches it.
     now = datetime.fromisoformat('2026-12-25T07:42:36+11:00')
-    with pytest.raises(retry.PublicationCheckBlocked) as selected:
-        retry.select_day(OBSERVED, '2026-12-25', now)
+    queue_calls = 0
+    selection_calls = 0
+    previous_profile = sys.getprofile()
+
+    def profile(frame, event, arg):
+        nonlocal queue_calls, selection_calls
+        if event == 'call':
+            if frame.f_code is retry.select_day.__code__:
+                selection_calls += 1
+            if frame.f_code is retry.pending_pointers.__code__:
+                queue_calls += 1
+                raise AssertionError('Unverified observation reached pending_pointers')
+
+    try:
+        sys.setprofile(profile)
+        with pytest.raises(retry.PublicationCheckBlocked) as selected:
+            retry.select_day(OBSERVED, '2026-12-25', now)
+    finally:
+        sys.setprofile(previous_profile)
+    assert selection_calls == 1  # Confirm the real call was profiled.
+    assert queue_calls == 0
     assert selected.value.status == blocked.value.status
 
 
