@@ -78,13 +78,13 @@ def expandable_band_variants(item, *, clean=None):
     return [{**common, "tiers": [tier, *other]} for tier in dollar]
 
 
-def published_rate_slots(items, family, clean):
+def published_rate_slots(items, family, clean, *, expand=False):
     """Yield published occurrence, CDR position, original item and cleaned band variant."""
     first, extras = [], []
     for source_index, item in enumerate(items, 1):
         # A blank or null upper bound must not become an omitted bound during
         # cleanup. Validate the original tiers before dropping any empty fields.
-        variants = expandable_band_variants(item, clean=clean) if family == "deposit" else None
+        variants = expandable_band_variants(item, clean=clean) if expand and family == "deposit" else None
         if not variants:
             first.append((source_index, source_index, item, clean(item)))
             continue
