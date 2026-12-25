@@ -36,25 +36,38 @@ def history_present(names, day):
     return any(pattern.fullmatch(name) for name in names)
 
 
-def assess(selector, rolling_history, dated_history):
+def assess(selector, rolling_history, dated_history, *, negative_confirmed=False):
     """Tri-state evidence. An unavailable listing is not an empty listing."""
     if selector is False:
-        return "MISSING_SELECTOR"
+        return "MISSING_SELECTOR" if negative_confirmed else "UNKNOWN"
     if rolling_history is False and dated_history is False:
-        return "MISSING_CURRENT_HISTORY"
+        return "MISSING_CURRENT_HISTORY" if negative_confirmed else "UNKNOWN"
     if selector is True and (rolling_history is True or dated_history is True):
         return "PRESENT_UNVERIFIED_BINDING"
     return "UNKNOWN"
 
 
-def report(day, rolling, dated):
+def report(day, rolling, dated, *, recheck=None):
     selector = SELECTOR in rolling if rolling is not None else None
     rolling_history = history_present(rolling, day)
     dated_history = history_present(dated, day)
+    # Negative evidence requires both complete layouts to agree across a second
+    # observation. This is still a bounded name snapshot, not a publication lock.
+    if recheck is None:
+        consistency = "NOT_RECHECKED"
+    elif rolling is None or dated is None or any(names is None for names in recheck):
+        consistency = "UNAVAILABLE"
+    elif (rolling, dated) == recheck:
+        consistency = "STABLE"
+    else:
+        consistency = "CHANGED"
     return {
         "schema_version": 1, "expected_run_date": day,
         "verification_scope": SCOPE,
-        "status": assess(selector, rolling_history, dated_history),
+        "status": ("UNKNOWN" if consistency in {"CHANGED", "UNAVAILABLE"} else
+                   assess(selector, rolling_history, dated_history,
+                          negative_confirmed=consistency == "STABLE")),
+        "negative_inventory_recheck": consistency,
         "rolling_inventory_complete": rolling is not None,
         "dated_inventory_complete": dated is not None,
         "selector_present": selector,
@@ -70,21 +83,46 @@ def collect(day):
     deadline = time.monotonic() + 100
 
     def bounded_runner(args, **kwargs):
+        # The shared listing helper emits exactly one tag request or one
+        # paginated asset-ID request. Do not pass arbitrary flags to gh.
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise subprocess.TimeoutExpired(args, 100)
-        kwargs["timeout"] = min(25, remaining)
-        return subprocess.run(args, **kwargs)
+            raise RevisionError("release inventory deadline exceeded")
+        timeout = min(25, remaining)
+        tag_args = ["gh", "api", "--jq", "{id,tag_name,assets:(.assets|map({id,name}))}"]
+        page_args = ["gh", "api", "--paginate", "--jq", "map({id,name})"]
+        if (args[:-1] == tag_args and args[-1] in {
+                f"repos/{REPO}/releases/tags/{ROLLING}",
+                f"repos/{REPO}/releases/tags/app-payload-{day}"}):
+            return subprocess.run(["gh", "api", "--jq", tag_args[-1], args[-1]],
+                                  shell=False, capture_output=True, text=True, timeout=timeout)
+        if (args[:-1] == page_args and re.fullmatch(
+                rf"repos/{re.escape(REPO)}/releases/[1-9][0-9]*/assets\?per_page=100", args[-1])):
+            return subprocess.run(["gh", "api", "--paginate", "--jq", page_args[-1], args[-1]],
+                                  shell=False, capture_output=True, text=True, timeout=timeout)
+        raise RevisionError("unexpected release listing command")
 
-    names = []
-    # Both layouts exist in retained publications; never assume the Pi already
-    # runs main's dated-sidecar routing.
-    for tag in (ROLLING, "app-payload-" + day):
-        try:
-            names.append(list_asset_names("gh", REPO, tag, runner=bounded_runner))
-        except (RevisionError, OSError, subprocess.SubprocessError):
-            names.append(None)
-    return report(day, *names)
+
+    def snapshot():
+        names = []
+        # Both layouts exist in retained publications; never assume the Pi
+        # already runs main's dated-sidecar routing.
+        for tag in (ROLLING, "app-payload-" + day):
+            try:
+                names.append(list_asset_names("gh", REPO, tag, runner=bounded_runner))
+            except (RevisionError, OSError, subprocess.SubprocessError):
+                names.append(None)
+        return tuple(names)
+
+    if date.fromisoformat(day).isoformat() != day:
+        raise ValueError("invalid expected day")
+    rolling, dated = snapshot()
+    value = report(day, rolling, dated)
+    # Only attempt confirmation of a negative finding when both initial
+    # inventories completed. Any drift, failure or deadline becomes UNKNOWN.
+    if rolling is not None and dated is not None and value["status"] == "UNKNOWN":
+        value = report(day, rolling, dated, recheck=snapshot())
+    return value
 
 
 def main(argv=None):
