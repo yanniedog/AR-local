@@ -1,0 +1,168 @@
+{
+  "source": "25 Dec 2026 verified public V1 dated core, coverage.provider_population_unverified, field-only projection in original order",
+  "sourceCoreSha256": "8557c3076e476d72f92e18d968425ddc3111c3f58723cae8f2a312fcf1407956",
+  "run_date": "2026-12-25",
+  "findings": [
+    {
+      "provider": "Bank of us",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 20,
+        "rates": 286
+      }
+    },
+    {
+      "provider": "Bendigo Bank",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 27,
+        "rates": 377
+      }
+    },
+    {
+      "provider": "Central Murray Bank",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 55,
+        "rates": 180
+      }
+    },
+    {
+      "provider": "Greater Bank",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 66,
+        "rates": 164
+      }
+    },
+    {
+      "provider": "Horizon Bank",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 42,
+        "rates": 86
+      }
+    },
+    {
+      "provider": "Laboratories Credit Union",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 19,
+        "rates": 66
+      }
+    },
+    {
+      "provider": "Newcastle Permanent",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 28,
+        "rates": 174
+      }
+    },
+    {
+      "provider": "TMCU",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 31,
+        "rates": 57
+      }
+    },
+    {
+      "provider": "The Mac",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-24",
+        "products": 44,
+        "rates": 54
+      }
+    },
+    {
+      "provider": "QBANK",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-23",
+        "products": 24,
+        "rates": 114
+      }
+    },
+    {
+      "provider": "Central West CUL",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-19",
+        "products": 31,
+        "rates": 100
+      }
+    },
+    {
+      "provider": "Aussie Select",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-17",
+        "products": 12,
+        "rates": 128
+      }
+    },
+    {
+      "provider": "ORANGE CREDIT UNION LTD",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-12",
+        "products": 29,
+        "rates": 101
+      }
+    },
+    {
+      "provider": "LJ Hooker Home Loans_prd_pm_productdata_au",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-12-03",
+        "products": 8,
+        "rates": 61
+      }
+    },
+    {
+      "provider": "Royal Automobile Club of Queensland (RACQ)",
+      "disposition": "UNVERIFIED_SOURCE_ABSENCE",
+      "population_known": false,
+      "last_nonempty": {
+        "observation_date": "2026-11-23",
+        "products": 27,
+        "rates": 81
+      }
+    }
+  ],
+  "participationCessationsSource": "coverage.provider_participation_ceased; field-only source projection, not raw selected report",
+  "participation_cessations": [
+    {
+      "provider": "Wise",
+      "disposition": "CDR_PARTICIPATION_CEASED",
+      "observed_at": "2026-11-13T10:58:43.179412+00:00",
+      "applicable_observation_date": "2026-12-25",
+      "current_register_membership": "absent",
+      "product_withdrawal_confirmed": false
+    }
+  ]
+}
