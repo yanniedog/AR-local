@@ -18,7 +18,7 @@ function Get-PythonCommand {
 $cmd = Get-PythonCommand
 $arguments = @($cmd.Prefix + @(".\start_here.py", "--action", $Action))
 & $cmd.Exe @arguments
-if ($Action -eq "pi-update-status") { exit $LASTEXITCODE }
+if ($Action -in @("pi-update-status", "git-status")) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) {
   throw "start_here.py failed with exit code $LASTEXITCODE."
 }

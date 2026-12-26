@@ -2,24 +2,17 @@
 
 from __future__ import annotations
 
-import http.client
-import json
 import os
 import re
-import ssl
 import subprocess
 import sys
-import time
 from pathlib import Path, PurePosixPath
 from typing import Optional, Tuple
 
-from ar_local_platform import HostKind, host_kind
-from ar_local_subprocess import run_capture, run_checked
+from ar_local_git_binding import bound_windows_repo, ordinary_windows_repo
+from ar_local_subprocess import run_capture
 
 
-PI_MAIN_HOST = "api.github.com"
-PI_MAIN_PATH = "/repos/yanniedog/AR-local/git/ref/heads/main"
-PI_MAIN_MAX_BYTES = 16 * 1024
 PI_UPDATE_URL = "https://github.com/yanniedog/AR-local/actions/workflows/pi-deploy-on-main.yml"
 PI_CANARY_URL = "https://github.com/yanniedog/AR-local/actions/workflows/pi-quality-canary.yml"
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
@@ -42,86 +35,25 @@ def _read_git_identity(repo_root: Path, *args: str) -> str:
 
 
 def protected_pi_checkout(repo_root: Path) -> bool:
-    # All Raspberry Pi launchers are status-only, including alternate runtime
-    # roots. Recognise the canonical runtime and its external Git worktrees too.
-    try:
-        # Generic developer commands still inherit their environment. Refuse
-        # ambiguous routing/config overrides rather than inspect one repo and
-        # subsequently fetch or pull a different one.
-        routing = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_NAMESPACE",
-                   "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
-        if any(key.upper() in routing or key.upper().startswith("GIT_CONFIG") for key in os.environ):
-            return True
-        if host_kind() == HostKind.RASPBERRY_PI:
-            return True
-        if any(is_pi_runtime_path(PurePosixPath(path.as_posix()))
-               for path in (repo_root.absolute(), repo_root.resolve(strict=True))):
-            return True
-        top = Path(_read_git_identity(repo_root, "rev-parse", "--show-toplevel"))
-        if not top.is_absolute() or top.resolve(strict=True) != repo_root.resolve(strict=True):
-            return True
-        common = Path(_read_git_identity(repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-        if not common.is_absolute():
-            return True
-        return any(is_pi_runtime_path(PurePosixPath(path.as_posix()))
-                   for path in (common, common.resolve(strict=True)))
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+    if is_pi_runtime_path(PurePosixPath(repo_root.as_posix())):
         return True
+    return not ordinary_windows_repo(repo_root)
 
 
-def _unique_json_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate API key")
-        result[key] = value
-    return result
-
-
-def _parse_main_ref(body: bytes) -> str:
-    value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_object)
-    if not isinstance(value, dict) or value.get("ref") != "refs/heads/main":
-        raise ValueError("No unique main ref")
-    obj = value.get("object")
-    if not isinstance(obj, dict) or obj.get("type") != "commit":
-        raise ValueError("Main ref is not a commit")
-    sha = obj.get("sha")
-    if not isinstance(sha, str) or not COMMIT.fullmatch(sha):
-        raise ValueError("Invalid main commit")
-    if obj.get("url") != f"https://{PI_MAIN_HOST}/repos/yanniedog/AR-local/git/commits/{sha}":
-        raise ValueError("Main ref is not bound to the expected repository")
-    return sha
+def _run_bounded_worker(argv, timeout: float = 15) -> str:
+    # Kill and reap the stdlib-only worker on timeout, including DNS, TLS and
+    # response-header stalls that socket-level read timeouts cannot bound.
+    result = subprocess.run(argv, capture_output=True, text=True, check=True,
+                            timeout=timeout, stdin=subprocess.DEVNULL)
+    return result.stdout.strip()
 
 
 def public_main_commit() -> str:
-    # A direct TLS-verified public GET: no Git URL rewriting, proxy settings,
-    # credentials, redirects, remote helpers or local Git configuration.
-    deadline = time.monotonic() + 15
-    connection = http.client.HTTPSConnection(
-        PI_MAIN_HOST, timeout=8, context=ssl.create_default_context()
-    )
-    try:
-        connection.request("GET", PI_MAIN_PATH, headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "ar-local-pi-update-status/1",
-            "X-GitHub-Api-Version": "2022-11-28",
-        })
-        response = connection.getresponse()
-        if response.status != 200:
-            raise ValueError("Public main lookup unavailable")
-        body = bytearray()
-        while True:
-            if time.monotonic() >= deadline:
-                raise ValueError("Public main lookup timed out")
-            chunk = response.read1(min(4096, PI_MAIN_MAX_BYTES + 1 - len(body)))
-            if not chunk:
-                break
-            body.extend(chunk)
-            if len(body) > PI_MAIN_MAX_BYTES:
-                raise ValueError("Public main response exceeds limit")
-        return _parse_main_ref(bytes(body))
-    finally:
-        connection.close()
+    worker = Path(__file__).resolve().with_name("ar_local_public_main.py")
+    value = _run_bounded_worker([sys.executable, "-I", "-S", "-B", str(worker)])
+    if not COMMIT.fullmatch(value):
+        raise ValueError("Invalid public main worker response")
+    return value
 
 
 def pi_update_status(repo_root: Path) -> int:
@@ -137,13 +69,14 @@ def pi_update_status(repo_root: Path) -> int:
         pass
     try:
         main = public_main_commit()
-    except (OSError, ValueError, http.client.HTTPException):
-        main = None
-    try:
-        if local != _read_git_identity(repo_root, "rev-parse", "--verify", "HEAD"):
-            local = None
     except (OSError, ValueError, subprocess.SubprocessError):
-        local = None
+        main = None
+    if local is not None:
+        try:
+            if local != _read_git_identity(repo_root, "rev-parse", "--verify", "HEAD"):
+                local = None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            local = None
     print(f"Checkout HEAD: {local or 'UNKNOWN'}")
     print(f"GitHub main:   {main or 'UNKNOWN'}")
     if local is None or main is None:
@@ -171,31 +104,20 @@ def pi_update_status(repo_root: Path) -> int:
     return code
 
 
+def _fetch_bound(git) -> None:
+    git.read("remote", "get-url", "origin")
+    git.run("fetch", "origin")
+
+
 def git_prep_fetch(repo_root: Path) -> Tuple[bool, str]:
-    if protected_pi_checkout(repo_root):
-        return False, "Protected Pi checkout: generic fetch refused. Use protected update status."
     try:
-        run_capture(["git", "rev-parse", "--git-dir"], cwd=repo_root)
-    except RuntimeError:
-        return False, "Not a git checkout."
-    try:
-        run_capture(["git", "remote", "get-url", "origin"], cwd=repo_root)
-    except RuntimeError:
-        return False, "No git remote 'origin'."
-    try:
-        proc = subprocess.run(
-            ["git", "fetch", "origin"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-            shell=False,
-        )
-        if proc.returncode != 0:
-            msg = (proc.stderr or proc.stdout or "git fetch failed").strip()
-            return False, msg
-    except OSError as e:
-        return False, f"git fetch failed: {e}"
+        with bound_windows_repo(repo_root) as git:
+            try:
+                _fetch_bound(git)
+            except (OSError, subprocess.SubprocessError):
+                return False, "Bound developer Git fetch failed."
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return False, "Protected Pi checkout or ambiguous developer identity: generic fetch refused. Use protected update status."
     return True, ""
 
 
@@ -229,27 +151,33 @@ def git_default_remote_ref(repo_root: Path) -> Optional[str]:
     return None
 
 
-def git_compare_upstream(repo_root: Path) -> Tuple[Optional[int], Optional[str], str]:
-    ok, err = git_prep_fetch(repo_root)
-    if not ok:
-        return None, None, err
-    upstream: Optional[str] = None
+def _bound_default_ref(git) -> Optional[str]:
     try:
-        upstream = run_capture(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=repo_root)
-    except RuntimeError:
+        symbolic = git.read("symbolic-ref", "refs/remotes/origin/HEAD")
+        if symbolic.startswith("refs/remotes/origin/"):
+            return symbolic.removeprefix("refs/remotes/")
+    except subprocess.CalledProcessError:
         pass
-    if not upstream or upstream == "HEAD":
-        ref = git_default_remote_ref(repo_root)
-        if not ref:
-            return None, None, "Cannot determine origin default branch."
-        upstream = ref
+    for candidate in ("origin/main", "origin/master"):
+        try:
+            git.read("rev-parse", "--verify", candidate)
+            return candidate
+        except subprocess.CalledProcessError:
+            continue
+    return None
+
+
+def _bound_comparison(git) -> Tuple[Optional[int], Optional[str], str]:
     try:
-        behind_txt = run_capture(["git", "rev-list", "--count", f"HEAD..{upstream}"], cwd=repo_root)
-        ahead_txt = run_capture(["git", "rev-list", "--count", f"{upstream}..HEAD"], cwd=repo_root)
-        behind = int(behind_txt)
-        ahead = int(ahead_txt)
-    except (RuntimeError, ValueError) as e:
-        return None, upstream, str(e)
+        upstream = git.read("rev-parse", "--abbrev-ref", "@{upstream}")
+    except subprocess.CalledProcessError:
+        upstream = ""
+    if not upstream or upstream == "HEAD":
+        upstream = _bound_default_ref(git)
+        if not upstream:
+            return None, None, "Cannot determine origin default branch."
+    behind = int(git.read("rev-list", "--count", f"HEAD..{upstream}"))
+    ahead = int(git.read("rev-list", "--count", f"{upstream}..HEAD"))
     if behind == 0 and ahead == 0:
         return 0, upstream, f"Up to date with {upstream}."
     if behind > 0 and ahead == 0:
@@ -257,32 +185,39 @@ def git_compare_upstream(repo_root: Path) -> Tuple[Optional[int], Optional[str],
     if ahead > 0 and behind == 0:
         return 0, upstream, f"Local branch is {ahead} commit(s) ahead of {upstream} (no pull needed)."
     return (
-        behind,
-        upstream,
+        behind, upstream,
         f"Diverged: {behind} behind, {ahead} ahead of {upstream}. git pull --ff-only may fail.",
     )
 
 
-def git_pull_ff_only(repo_root: Path) -> None:
-    if protected_pi_checkout(repo_root):
-        print("Protected Pi checkout: generic pull refused. Use protected update status.", file=sys.stderr)
-        raise SystemExit(1)
-    if git_status_dirty(repo_root):
-        print("Working tree is dirty. Commit or stash before updating.", file=sys.stderr)
-        raise SystemExit(1)
-    upstream: Optional[str] = None
+def git_compare_upstream(repo_root: Path) -> Tuple[Optional[int], Optional[str], str]:
     try:
-        upstream = run_capture(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=repo_root)
-    except RuntimeError:
-        upstream = None
-    if not upstream or upstream == "HEAD":
-        ref = git_default_remote_ref(repo_root)
-        if not ref:
-            print("No upstream branch; set branch tracking or pull manually.", file=sys.stderr)
-            raise SystemExit(1)
-        run_checked(
-            ["git", "pull", "--ff-only", "origin", ref.split("/", 1)[-1]],
-            cwd=repo_root,
-        )
-        return
-    run_checked(["git", "pull", "--ff-only"], cwd=repo_root)
+        with bound_windows_repo(repo_root) as git:
+            _fetch_bound(git)
+            return _bound_comparison(git)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None, None, "Protected/ambiguous checkout or bound developer Git check failed; use protected update status."
+
+
+def git_pull_ff_only(repo_root: Path) -> None:
+    try:
+        with bound_windows_repo(repo_root) as git:
+            if git.read("status", "--porcelain"):
+                print("Working tree is dirty. Commit or stash before updating.", file=sys.stderr)
+                raise SystemExit(1)
+            try:
+                upstream = git.read("rev-parse", "--abbrev-ref", "@{upstream}")
+            except subprocess.CalledProcessError:
+                upstream = ""
+            if not upstream or upstream == "HEAD":
+                ref = _bound_default_ref(git)
+                if not ref:
+                    raise ValueError("No upstream branch")
+                result = git.run("pull", "--ff-only", "origin", ref.split("/", 1)[-1])
+            else:
+                result = git.run("pull", "--ff-only")
+            if result.stdout:
+                print(result.stdout.rstrip())
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        print("Protected Pi checkout, ambiguous developer Git identity or failed bound pull; no update accepted.", file=sys.stderr)
+        raise SystemExit(1) from None
