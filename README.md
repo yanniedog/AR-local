@@ -73,7 +73,8 @@ shows a short header. Menu:
 
 On Raspberry Pi (including the protected checkout under `/srv/ar-local`), menu
 option 6 is **status only**. It shows this checkout's exact commit, the
-currently advertised GitHub main commit, and the guarded deployment steps.
+current main commit from a direct, unauthenticated GitHub HTTPS API read,
+and the guarded deployment steps.
 It never fetches objects, pulls, restarts services, or approves deployment.
 The same view is available without the menu:
 

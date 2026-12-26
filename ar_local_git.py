@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import http.client
+import json
 import os
 import re
+import ssl
 import subprocess
 import sys
+import time
 from pathlib import Path, PurePosixPath
 from typing import Optional, Tuple
 
@@ -13,7 +17,9 @@ from ar_local_platform import HostKind, host_kind
 from ar_local_subprocess import run_capture, run_checked
 
 
-PI_MAIN_URL = "https://github.com/yanniedog/AR-local.git"
+PI_MAIN_HOST = "api.github.com"
+PI_MAIN_PATH = "/repos/yanniedog/AR-local/git/ref/heads/main"
+PI_MAIN_MAX_BYTES = 16 * 1024
 PI_UPDATE_URL = "https://github.com/yanniedog/AR-local/actions/workflows/pi-deploy-on-main.yml"
 PI_CANARY_URL = "https://github.com/yanniedog/AR-local/actions/workflows/pi-quality-canary.yml"
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
@@ -24,10 +30,13 @@ def is_pi_runtime_path(path: PurePosixPath) -> bool:
 
 
 def _read_git_identity(repo_root: Path, *args: str) -> str:
+    # Ignore process-level Git overrides that could redirect the local identity.
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
     result = subprocess.run(
         ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
         cwd=str(repo_root), capture_output=True, text=True, check=True,
-        timeout=20, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+        timeout=20, env=env,
     )
     return result.stdout.strip()
 
@@ -36,6 +45,13 @@ def protected_pi_checkout(repo_root: Path) -> bool:
     # All Raspberry Pi launchers are status-only, including alternate runtime
     # roots. Recognise the canonical runtime and its external Git worktrees too.
     try:
+        # Generic developer commands still inherit their environment. Refuse
+        # ambiguous routing/config overrides rather than inspect one repo and
+        # subsequently fetch or pull a different one.
+        routing = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+                   "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+        if any(key.upper() in routing or key.upper().startswith("GIT_CONFIG") for key in os.environ):
+            return True
         if host_kind() == HostKind.RASPBERRY_PI:
             return True
         if any(is_pi_runtime_path(PurePosixPath(path.as_posix()))
@@ -53,11 +69,59 @@ def protected_pi_checkout(repo_root: Path) -> bool:
         return True
 
 
-def _parse_main_ref(value: str) -> str:
-    fields = value.split()
-    if len(fields) != 2 or fields[1] != "refs/heads/main" or not COMMIT.fullmatch(fields[0]):
-        raise ValueError("No unique main commit")
-    return fields[0]
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate API key")
+        result[key] = value
+    return result
+
+
+def _parse_main_ref(body: bytes) -> str:
+    value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_object)
+    if not isinstance(value, dict) or value.get("ref") != "refs/heads/main":
+        raise ValueError("No unique main ref")
+    obj = value.get("object")
+    if not isinstance(obj, dict) or obj.get("type") != "commit":
+        raise ValueError("Main ref is not a commit")
+    sha = obj.get("sha")
+    if not isinstance(sha, str) or not COMMIT.fullmatch(sha):
+        raise ValueError("Invalid main commit")
+    if obj.get("url") != f"https://{PI_MAIN_HOST}/repos/yanniedog/AR-local/git/commits/{sha}":
+        raise ValueError("Main ref is not bound to the expected repository")
+    return sha
+
+
+def public_main_commit() -> str:
+    # A direct TLS-verified public GET: no Git URL rewriting, proxy settings,
+    # credentials, redirects, remote helpers or local Git configuration.
+    deadline = time.monotonic() + 15
+    connection = http.client.HTTPSConnection(
+        PI_MAIN_HOST, timeout=8, context=ssl.create_default_context()
+    )
+    try:
+        connection.request("GET", PI_MAIN_PATH, headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ar-local-pi-update-status/1",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("Public main lookup unavailable")
+        body = bytearray()
+        while True:
+            if time.monotonic() >= deadline:
+                raise ValueError("Public main lookup timed out")
+            chunk = response.read1(min(4096, PI_MAIN_MAX_BYTES + 1 - len(body)))
+            if not chunk:
+                break
+            body.extend(chunk)
+            if len(body) > PI_MAIN_MAX_BYTES:
+                raise ValueError("Public main response exceeds limit")
+        return _parse_main_ref(bytes(body))
+    finally:
+        connection.close()
 
 
 def pi_update_status(repo_root: Path) -> int:
@@ -72,13 +136,14 @@ def pi_update_status(repo_root: Path) -> int:
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     try:
-        main = _parse_main_ref(_read_git_identity(
-            repo_root, "ls-remote", "--exit-code", PI_MAIN_URL, "refs/heads/main"
-        ))
+        main = public_main_commit()
+    except (OSError, ValueError, http.client.HTTPException):
+        main = None
+    try:
         if local != _read_git_identity(repo_root, "rev-parse", "--verify", "HEAD"):
             local = None
     except (OSError, ValueError, subprocess.SubprocessError):
-        main = None
+        local = None
     print(f"Checkout HEAD: {local or 'UNKNOWN'}")
     print(f"GitHub main:   {main or 'UNKNOWN'}")
     if local is None or main is None:
