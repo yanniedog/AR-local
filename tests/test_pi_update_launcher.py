@@ -123,13 +123,12 @@ def test_real_git_url_rewrite_cannot_redirect_protected_status():
     assert child.stdout.strip() == baseline != rewritten.split()[0]
 
 
-def test_actual_blocking_worker_is_killed_by_timeout():
-    # Actual child process blocks; no simulated clock or network response.
+def test_actual_fixed_worker_is_killed_by_short_deadline():
+    # Exercise the actual fixed lookup worker with less time than interpreter
+    # startup and TLS communication require; no synthetic clock or response.
     start = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
-        _run_bounded_worker([
-            sys.executable, '-I', '-S', '-B', '-c', 'import time; time.sleep(30)'
-        ], timeout=0.3)
+        _run_bounded_worker(timeout=0.000001)
     assert time.monotonic() - start < 10
 
 

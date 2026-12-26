@@ -40,17 +40,21 @@ def protected_pi_checkout(repo_root: Path) -> bool:
     return not ordinary_windows_repo(repo_root)
 
 
-def _run_bounded_worker(argv, timeout: float = 15) -> str:
-    # Kill and reap the stdlib-only worker on timeout, including DNS, TLS and
-    # response-header stalls that socket-level read timeouts cannot bound.
-    result = subprocess.run(argv, capture_output=True, text=True, check=True,
-                            timeout=timeout, stdin=subprocess.DEVNULL)
+def _run_bounded_worker(timeout: float = 15) -> str:
+    # The command is fixed to this interpreter and reviewed sibling worker;
+    # callers cannot supply executable names, arguments or repository paths.
+    # Kill and reap on timeout, including DNS, TLS and response-header stalls.
+    worker = Path(__file__).resolve().with_name("ar_local_public_main.py")
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", str(worker)],
+        capture_output=True, text=True, check=True, shell=False,
+        timeout=timeout, stdin=subprocess.DEVNULL,
+    )
     return result.stdout.strip()
 
 
 def public_main_commit() -> str:
-    worker = Path(__file__).resolve().with_name("ar_local_public_main.py")
-    value = _run_bounded_worker([sys.executable, "-I", "-S", "-B", str(worker)])
+    value = _run_bounded_worker()
     if not COMMIT.fullmatch(value):
         raise ValueError("Invalid public main worker response")
     return value
