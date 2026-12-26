@@ -65,11 +65,38 @@ shows a short header. Menu:
 3. Rebuild Excel/JSON/SQLite for latest run
 4. Open dashboard
 5. Install or adjust daily schedule (20:00 UTC)
-6. Check GitHub / git: update available and pull
+6. Check GitHub / git: developer update, or protected Pi update status
 7. Show database summary
 8. Boot daily update service (systemd user): enable / disable / status  [Linux/Pi when systemd is available]
 0. Exit
 ```
+
+On Raspberry Pi and other non-Windows or unidentified hosts (including any
+checkout under `/srv/ar-local`), menu option 6 is **status only**. The
+launcher deliberately does not infer safety from an unavailable device-tree model.
+It shows this checkout's exact commit, the
+current main commit from a direct, unauthenticated GitHub HTTPS API read,
+and the guarded deployment steps. The isolated network worker has a 15-second
+process timeout; unavailable evidence is reported as UNKNOWN.
+It never fetches objects, pulls, restarts services, or approves deployment.
+The same view is available without the menu:
+
+```text
+python start_here.py --action pi-update-status
+```
+
+Exit 0 means commit IDs match, 1 means they differ, and 2 means the comparison
+is unavailable. This compares only the checkout running the launcher; running
+it on a laptop does **not** measure the Pi. Even matching IDs do not establish
+working-tree integrity, running-service revision, recovery, or canary acceptance.
+To update production, follow [quality admission](docs/PI_QUALITY_ADMISSION.md)
+then the existing [protected deployment workflow](https://github.com/yanniedog/AR-local/actions/workflows/pi-deploy-on-main.yml)
+and [CI access runbook](docs/CI_PI_ACCESS.md). No generic pull or service restart
+replaces that process. Ordinary Windows developer checkouts retain the normal
+fast-forward-only pull on verified fixed local drives; ambiguous Git routing,
+non-Windows hosts and redirected drives remain status-only. Git mutations are
+bound to the verified checkout and Git metadata directories, pinned during the
+operation. This is not a sandbox against privileged changes inside those directories.
 
 Schedule option 5: on Windows it registers a Task Scheduler job with a **UTC
 calendar trigger** at **20:00 UTC** (DST-stable via XML). On Linux/Pi it installs a **user**

@@ -21,7 +21,12 @@ import sqlite3
 import urllib.error
 import urllib.request
 
-from ar_local_git import git_compare_upstream, git_pull_ff_only
+from ar_local_git import (
+    git_compare_upstream,
+    git_pull_ff_only,
+    pi_update_status,
+    protected_pi_checkout,
+)
 from ar_local_launcher_constants import (
     CRON_BEGIN,
     CRON_END,
@@ -577,6 +582,9 @@ def print_db_summary() -> None:
 
 
 def menu_git_update() -> None:
+    if protected_pi_checkout(REPO_ROOT):
+        pi_update_status(REPO_ROOT)
+        return
     behind, _up, msg = git_compare_upstream(REPO_ROOT)
     print(msg)
     if behind is None or behind == 0:
@@ -622,7 +630,10 @@ def interactive_menu() -> None:
         print("3. Rebuild Excel/JSON/SQLite for latest run")
         print("4. Open dashboard")
         print("5. Install or adjust daily schedule (20:00 UTC)")
-        print("6. Check GitHub / git: update available and pull")
+        if protected_pi_checkout(REPO_ROOT):
+            print("6. Check GitHub / protected Pi update (status and next steps only)")
+        else:
+            print("6. Check GitHub / git: update available and pull")
         print("7. Show database summary")
         if boot_service_available():
             print("8. Boot ingest service (systemd user): enable / disable / status")
@@ -672,7 +683,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="AR-local Start Here launcher.")
     p.add_argument(
         "--action",
-        choices=("menu", "daily", "force", "rebuild", "dashboard", "schedule", "git-status", "db-summary"),
+        choices=("menu", "daily", "force", "rebuild", "dashboard", "schedule", "git-status", "pi-update-status", "db-summary"),
         default="menu",
     )
     p.add_argument("--boot-ingest", action="store_true", help="Run daily ingest once (for systemd oneshot).")
@@ -698,6 +709,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         open_dashboard()
     elif act == "schedule":
         menu_schedule()
+    elif act == "pi-update-status" or (act == "git-status" and protected_pi_checkout(REPO_ROOT)):
+        return pi_update_status(REPO_ROOT)
     elif act == "git-status":
         behind, _up, msg = git_compare_upstream(REPO_ROOT)
         print(msg)

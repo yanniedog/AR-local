@@ -1,5 +1,5 @@
 param(
-  [ValidateSet("menu", "daily", "force", "rebuild", "dashboard", "schedule", "git-status", "db-summary")]
+  [ValidateSet("menu", "daily", "force", "rebuild", "dashboard", "schedule", "git-status", "pi-update-status", "db-summary")]
   [string]$Action = "menu"
 )
 
@@ -18,6 +18,7 @@ function Get-PythonCommand {
 $cmd = Get-PythonCommand
 $arguments = @($cmd.Prefix + @(".\start_here.py", "--action", $Action))
 & $cmd.Exe @arguments
+if ($Action -in @("pi-update-status", "git-status")) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) {
   throw "start_here.py failed with exit code $LASTEXITCODE."
 }
