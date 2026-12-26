@@ -2,15 +2,113 @@
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional, Tuple
 
+from ar_local_platform import HostKind, host_kind
 from ar_local_subprocess import run_capture, run_checked
 
 
+PI_MAIN_URL = "https://github.com/yanniedog/AR-local.git"
+PI_UPDATE_URL = "https://github.com/yanniedog/AR-local/actions/workflows/pi-deploy-on-main.yml"
+PI_CANARY_URL = "https://github.com/yanniedog/AR-local/actions/workflows/pi-quality-canary.yml"
+COMMIT = re.compile(r"[0-9a-f]{40}\Z")
+
+
+def is_pi_runtime_path(path: PurePosixPath) -> bool:
+    return path.is_relative_to(PurePosixPath("/srv/ar-local"))
+
+
+def _read_git_identity(repo_root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+        cwd=str(repo_root), capture_output=True, text=True, check=True,
+        timeout=20, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+    )
+    return result.stdout.strip()
+
+
+def protected_pi_checkout(repo_root: Path) -> bool:
+    # All Raspberry Pi launchers are status-only, including alternate runtime
+    # roots. Recognise the canonical runtime and its external Git worktrees too.
+    try:
+        if host_kind() == HostKind.RASPBERRY_PI:
+            return True
+        if any(is_pi_runtime_path(PurePosixPath(path.as_posix()))
+               for path in (repo_root.absolute(), repo_root.resolve(strict=True))):
+            return True
+        top = Path(_read_git_identity(repo_root, "rev-parse", "--show-toplevel"))
+        if not top.is_absolute() or top.resolve(strict=True) != repo_root.resolve(strict=True):
+            return True
+        common = Path(_read_git_identity(repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        if not common.is_absolute():
+            return True
+        return any(is_pi_runtime_path(PurePosixPath(path.as_posix()))
+                   for path in (common, common.resolve(strict=True)))
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return True
+
+
+def _parse_main_ref(value: str) -> str:
+    fields = value.split()
+    if len(fields) != 2 or fields[1] != "refs/heads/main" or not COMMIT.fullmatch(fields[0]):
+        raise ValueError("No unique main commit")
+    return fields[0]
+
+
+def pi_update_status(repo_root: Path) -> int:
+    """Compare this checkout's commit with public main, without fetch or SSH."""
+    print("Protected Pi update: checkout commit status only (no fetch, pull, SSH or deployment).")
+    print("This is the checkout running this launcher, not a remote Pi measurement.")
+    local = main = None
+    try:
+        observed = _read_git_identity(repo_root, "rev-parse", "--verify", "HEAD")
+        if COMMIT.fullmatch(observed):
+            local = observed
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        main = _parse_main_ref(_read_git_identity(
+            repo_root, "ls-remote", "--exit-code", PI_MAIN_URL, "refs/heads/main"
+        ))
+        if local != _read_git_identity(repo_root, "rev-parse", "--verify", "HEAD"):
+            local = None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        main = None
+    print(f"Checkout HEAD: {local or 'UNKNOWN'}")
+    print(f"GitHub main:   {main or 'UNKNOWN'}")
+    if local is None or main is None:
+        print("UNKNOWN: no complete commit comparison; do not assume current.")
+        code = 2
+    elif local == main:
+        print("MATCH: commit IDs agree; working-tree integrity, running services and acceptance are NOT verified.")
+        code = 0
+    else:
+        print("DIFFERENT: commit IDs differ; run the guarded update path, not git pull.")
+        code = 1
+    print("1. Prepare exact-current-main canary and verify recovery evidence:")
+    print(f"   {PI_CANARY_URL}")
+    print("   See docs/PI_QUALITY_ADMISSION.md and docs/CDR_QUALITY_DEPLOY.md.")
+    print("2. Obtain the immutable canary receipt and independently approved root plan.")
+    print("3. Use the existing protected production workflow, never git pull or restart:")
+    print(f"   {PI_UPDATE_URL}")
+    print("   Required: exact main SHA, canary manifest SHA-256, immutable release tag,")
+    print("   approved plan SHA-256, production approval and explicit deploy confirmation.")
+    print("   These must match the protected environment's AR_PI_CANARY_APPROVED_COMMIT,")
+    print("   AR_PI_CANARY_MANIFEST_SHA256, AR_PI_CANARY_RELEASE_TAG and AR_PI_APPROVED_PLAN.")
+    print("   Defaults leave activation unconfirmed/dry-run; dry-run alone is not readiness.")
+    print("   The approved live run uses DEPLOY_VERIFIED_CANARY and dry_run=false.")
+    print("   See docs/CI_PI_ACCESS.md for the existing restricted credentials and gates.")
+    return code
+
+
 def git_prep_fetch(repo_root: Path) -> Tuple[bool, str]:
+    if protected_pi_checkout(repo_root):
+        return False, "Protected Pi checkout: generic fetch refused. Use protected update status."
     try:
         run_capture(["git", "rev-parse", "--git-dir"], cwd=repo_root)
     except RuntimeError:
@@ -101,6 +199,9 @@ def git_compare_upstream(repo_root: Path) -> Tuple[Optional[int], Optional[str],
 
 
 def git_pull_ff_only(repo_root: Path) -> None:
+    if protected_pi_checkout(repo_root):
+        print("Protected Pi checkout: generic pull refused. Use protected update status.", file=sys.stderr)
+        raise SystemExit(1)
     if git_status_dirty(repo_root):
         print("Working tree is dirty. Commit or stash before updating.", file=sys.stderr)
         raise SystemExit(1)

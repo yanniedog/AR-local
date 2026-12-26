@@ -60,6 +60,8 @@ PI_PATH_PREFIXES: tuple[str, ...] = (
     "pi_deploy_service_snapshot.py",
     "pi_deploy_checkout.py",
     "pi_deploy_documentation.py",
+    "start_here.py",
+    "ar_local_git.py",
     "pi_observer_unit_contract.py",
     "pi_observer_unit_verify.py",
     "pi_runtime_health.py",
