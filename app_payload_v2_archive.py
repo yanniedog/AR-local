@@ -77,6 +77,39 @@ def _insight_bytes(raw: bytes, kind: str, entry: dict) -> None:
         raise RevisionError("v2 preservation uncompressed size mismatch")
 
 
+_BASE_IDENTITY_FIELDS = (
+    "repo", "tag", "producer_commit", "git_commit", "source_commit",
+    "candidate_generation", "generation_id", "source_observation", "payload_revision",
+)
+
+
+def validate_v2_base_binding(raw: bytes, manifest: dict) -> dict:
+    """Check retained exact-date/content identity; this is not publication authority.
+
+    Legacy sidecars may lack versioned provenance. Never infer missing modern
+    provenance or substitute a different date's otherwise matching descriptors.
+    This pure check makes no network requests and does not choose a source.
+    """
+    base = decode_document(raw)
+    validate_manifest(base)
+    if base["run_date"] != manifest["run_date"]:
+        raise RevisionError("v2 preservation v1 base date differs; retain the predecessor")
+    if any(base["files"][kind]["sha256"] != manifest["base"][f"{kind}_sha"]
+           for kind in ("core", "details")):
+        raise RevisionError("v2 preservation v1 base does not match")
+    for key in _BASE_IDENTITY_FIELDS:
+        if key in manifest and (key not in base or canonical(base[key]) != canonical(manifest[key])):
+            raise RevisionError(f"v2 preservation v1 base identity differs: {key}")
+    if "payload_revision" in base:
+        # Revisioned builders copy the declared v1 repo, tag and observation;
+        # absence is not equivalent to equality. Full selected-head/readback
+        # and actual generation/export proof still belong to the caller.
+        for key in ("repo", "tag", "source_observation"):
+            if key in base and key not in manifest:
+                raise RevisionError(f"v2 preservation revision identity unproven: {key}")
+    return base
+
+
 def _base(store, tag: str, source_tag: str, manifest: dict) -> tuple[bytes, dict]:
     # On retry v1 may already have advanced. Only the same hash-addressed
     # archive can supply the former base; never substitute the new v1 selector.
@@ -85,12 +118,7 @@ def _base(store, tag: str, source_tag: str, manifest: dict) -> tuple[bytes, dict
         raw = store.read(source_tag, "manifest.json", MAX_DOCUMENT_BYTES)
     if raw is None:
         raise RevisionError("v2 preservation has no matching v1 base manifest")
-    base = decode_document(raw)
-    validate_manifest(base)
-    if any(base["files"][kind]["sha256"] != manifest["base"][f"{kind}_sha"]
-           for kind in ("core", "details")):
-        raise RevisionError("v2 preservation v1 base does not match")
-    return raw, base
+    return raw, validate_v2_base_binding(raw, manifest)
 
 
 def archive_v2(raw: bytes, root: Path, *, store, source_tag: str,
