@@ -51,6 +51,9 @@ def test_actual_retained_status_is_read_only_and_never_nearest(tmp_path, capsys)
     assert "DAY 2026-11-13 failure_rows=11" in output
     assert "ANCHOR today 2026-12-13 status=NOT_ASSESSED" in output
     assert "ANCHOR_SUMMARY requested=10 exact_directories=1 status_known=1" in output
+    assert "ANCHOR_REPORT_SUMMARY date=2026-11-13" in output
+    assert output.count("STATUS_SHAPE ") == output.count("FAILURE_AGGREGATES ") == 1
+    assert "ANCHOR_REPORT_SUMMARY date=2026-12-13" not in output
     assert "DAY 2026-12-25" not in output
 
     assert report.main([str(tmp_path), "--anchor-date", "2026-12-27"]) == 2
@@ -59,6 +62,7 @@ def test_actual_retained_status_is_read_only_and_never_nearest(tmp_path, capsys)
     assert "DAY 2026-12-25" not in output
     assert "DAY 2026-11-13" not in output
     assert "ANCHOR_SUMMARY requested=10 exact_directories=0 status_known=0" in output
+    assert "ANCHOR_REPORT_SUMMARY" not in output
 
     assert report.main([str(tmp_path), "--anchor-date", "2026-12-25"]) == 3
     output = capsys.readouterr().out
@@ -66,6 +70,7 @@ def test_actual_retained_status_is_read_only_and_never_nearest(tmp_path, capsys)
     assert "DAY 2026-12-25 failure_rows=UNKNOWN" in output
     assert "ANCHOR_SUMMARY requested=10 exact_directories=1 status_known=0" in output
     assert "PERMISSION_OR_READ_ERRORS 1 FileNotFoundError" in output
+    assert "ANCHOR_REPORT_SUMMARY" not in output
 
     assert report.main([str(tmp_path), "14"]) == 3
     output = capsys.readouterr().out
@@ -81,3 +86,22 @@ def test_invalid_anchor_does_not_scan(tmp_path, capsys):
     assert "INVALID_ANCHOR_DATE" in capsys.readouterr().out
     assert report.main(["--anchor-date", "2026-02-30"]) == 2
     assert "INVALID_ANCHOR_DATE" in capsys.readouterr().out
+
+
+def test_actual_retained_non_directory_exact_path_is_unknown(tmp_path, capsys):
+    # A real retained file at its own dated path is a filesystem-type control,
+    # not a run, fabricated capture, or simulated exception.
+    source = FIXTURES / "coverage-report-20261113.json"
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    exact = runs / "2026-11-13"
+    shutil.copyfile(source, exact)
+    before = hashlib.sha256(exact.read_bytes()).hexdigest()
+    assert report.main([str(tmp_path), "--anchor-date", "2026-12-13"]) == 2
+    output = capsys.readouterr().out
+    assert "ANCHOR 1m 2026-11-13 status=UNKNOWN" in output
+    assert "DAY 2026-11-13" not in output
+    assert output.count("status=NOT_ASSESSED") == 9
+    assert "ANCHOR_REPORT_SUMMARY" not in output
+    assert "ANCHOR_SUMMARY requested=10 exact_directories=0 status_known=0" in output
+    assert hashlib.sha256(exact.read_bytes()).hexdigest() == before

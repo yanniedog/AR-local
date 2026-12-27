@@ -93,8 +93,14 @@ def anchor_run_states(path, requested):
     with entries(path) as listing:
         for entry in listing:
             if entry.name in states:
-                states[entry.name] = ("DIRECTORY" if entry.is_dir(follow_symlinks=False)
-                                      else "UNVERIFIED")
+                try:
+                    states[entry.name] = ("DIRECTORY" if entry.is_dir(follow_symlinks=False)
+                                          else "UNVERIFIED")
+                except OSError as error:
+                    # Keep the failure scoped to this listed exact date, but
+                    # preserve the existing non-success read-error exit.
+                    DENIED.append(error)
+                    states[entry.name] = "UNVERIFIED"
     return states
 
 
@@ -642,6 +648,7 @@ def main(argv=None):
     by_provider = collections.defaultdict(dict)
     unknown = False
     status_known = 0
+    latest_readable = None
     for day in dates:
         if anchors is not None and states[day] != "DIRECTORY":
             unknown = True
@@ -665,9 +672,11 @@ def main(argv=None):
               "source=%s" % report["source"],
               "request_sample=%d" % sum(report["samples"].values()),
               "sample_complete=%s" % report["sample_complete"], "CAPPED" if report["capped"] else "")
-        if day == dates[-1]:
+        if anchors is None and day == dates[-1]:
             print("STATUS_SHAPE", json.dumps(shape(status)))
             print("FAILURE_AGGREGATES", json.dumps(report["aggregates"])[:8000])
+        elif anchors is not None and report["total"] is not None:
+            latest_readable = (day, shape(status), report["aggregates"])
         names = set(report["providers"]) | {key[0] for key in report["samples"]}
         for name in sorted(names)[:MAX_PROVIDERS]:
             number = report["providers"].get(name) if report["total"] is not None else None
@@ -676,6 +685,11 @@ def main(argv=None):
             sample = ["%s/%s/%s x%d" % (*key[1:], n) for key, n in report["samples"].items() if key[0] == name][:16]
             by_provider[name][day] = (number, report["categories"].get(name, {}), sample)
     if anchors is not None:
+        if latest_readable is not None:
+            day, status_shape, aggregates = latest_readable
+            print("ANCHOR_REPORT_SUMMARY date=" + day)
+            print("STATUS_SHAPE", json.dumps(status_shape))
+            print("FAILURE_AGGREGATES", json.dumps(aggregates)[:8000])
         print("ANCHOR_SUMMARY requested=%d exact_directories=%d status_known=%d" %
               (len(dates), sum(value == "DIRECTORY" for value in states.values()), status_known))
     print("PROVIDER_TABLE days=%d" %
