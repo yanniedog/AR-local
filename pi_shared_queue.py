@@ -16,7 +16,7 @@ import sys
 import time
 import uuid
 
-from pi_shared_queue_policy import admission
+from pi_shared_queue_policy import admission, owner_canary_window
 from pi_shared_queue_store import Store, Supervisor, FIXED_AR_UNITS
 from pi_shared_queue_native import NativeHostBusy, NativeHostGuard
 from pi_shared_queue_post_hooks import retained_stop
@@ -26,7 +26,9 @@ OWNER_START_NS = 14_000_000_000
 # 60 active + 45 stop + <=15 readiness + 10 final-readback reserve.
 OWNER_ADMIT_NS = 50_000_000_000
 OWNER_STOP_NS = 120_000_000_000
-OWNER_FOREGROUND_NS = 50_000_000_000
+OWNER_CHILD_NS = 45_000_000_000
+OWNER_CLEANUP_NS = 5_000_000_000
+OWNER_FOREGROUND_NS = OWNER_CHILD_NS + OWNER_CLEANUP_NS
 
 
 def pressure_ready(path=Path('/proc/meminfo')):
@@ -177,6 +179,40 @@ def mark_command_started(store, job):
         record['command_started'] = True
 
 
+def owner_finish_foreground(store, job, child, cancelled, child_deadline_ns):
+    """Direct child has a 45s deadline; native guard still owns the whole cgroup."""
+    cleanup_deadline_ns = child_deadline_ns + OWNER_CLEANUP_NS
+    while time.monotonic_ns() < child_deadline_ns and not cancelled.requested:
+        if child.poll() is not None and descendants_done(store, job):
+            # A blocked readback or late exit is not a positive qualification.
+            if time.monotonic_ns() >= child_deadline_ns:
+                break
+            if not cancelled.requested:
+                return child.returncode if child.returncode >= 0 else 128 - child.returncode
+        time.sleep(min(.1, max(0, (child_deadline_ns - time.monotonic_ns()) / 1e9)))
+    # Signal the direct process group before any potentially blocking systemctl
+    # operation. A timeout/cancellation is never a successful qualification.
+    if cancelled.requested:
+        cleanup_deadline_ns = min(cleanup_deadline_ns, time.monotonic_ns() + OWNER_CLEANUP_NS)
+    if child.poll() is None:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        while child.poll() is None and time.monotonic_ns() < cleanup_deadline_ns:
+            time.sleep(min(.1, max(0, (cleanup_deadline_ns - time.monotonic_ns()) / 1e9)))
+        if child.poll() is None:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    # Returning nonzero is not cgroup proof. The existing enclosing native
+    # guard retains the lease while any descendant remains, and PID1 enforces
+    # the outer hard envelope; the independent absolute readback is mandatory.
+    log(job, 'owner-foreground-cancelled' if cancelled.requested else 'owner-foreground-timeout')
+    return 143 if cancelled.requested else 124
+
+
 def execute(store, job, command, cancelled, deadline=None, release_claim=True, owner_origin_ns=None):
     if job['unit'] in FIXED_AR_UNITS or retained_stop(job['unit']):
         release_claim = False  # systemd post hooks run after this wrapper returns.
@@ -192,8 +228,11 @@ def execute(store, job, command, cancelled, deadline=None, release_claim=True, o
     try:
         if cancelled.requested:
             return 143
-        if owner_origin_ns is not None and not owner_canary_may_start_foreground(owner_origin_ns, deadline):
-            return 75
+        owner_child_deadline_ns = None
+        if owner_origin_ns is not None:
+            owner_child_deadline_ns = owner_canary_foreground_deadline(owner_origin_ns, deadline)
+            if owner_child_deadline_ns is None:
+                return 75
         # This wrapper is single-threaded. Restore its original signal mask in
         # the forked child; restore_signals alone does not unblock TERM/INT.
         child = subprocess.Popen(command, start_new_session=True,
@@ -202,6 +241,11 @@ def execute(store, job, command, cancelled, deadline=None, release_claim=True, o
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
     mark_command_started(store, job)
+    if owner_child_deadline_ns is not None:
+        try:
+            return owner_finish_foreground(store, job, child, cancelled, owner_child_deadline_ns)
+        finally:
+            cancelled.child = None
     termination_at, cgroup_stop = None, None
     while child.poll() is None:
         cgroup_stop = enforce_cgroup_deadline(store, job, deadline, cgroup_stop, cancelled)
@@ -287,17 +331,26 @@ def owner_canary_kernel(supervisor, owner, active=False):
 
 
 def owner_canary_may_admit(origin):
-    return 0 <= time.monotonic_ns() - origin <= OWNER_ADMIT_NS
+    return (0 <= time.monotonic_ns() - origin <= OWNER_ADMIT_NS
+            and owner_canary_window(datetime.now(timezone.utc)))
 
 
-def owner_canary_may_start_foreground(origin, execution_deadline):
+def owner_canary_foreground_deadline(origin, execution_deadline):
+    if not owner_canary_window(datetime.now(timezone.utc)):
+        return None
     now_ns = time.monotonic_ns()
     # Actual active allowance and the absolute first-stop boundary must both
     # fit the full approved 45s child + 5s direct cleanup, before Popen.
-    return (execution_deadline - now_ns / 1e9 >= OWNER_FOREGROUND_NS / 1e9
+    if (execution_deadline - now_ns / 1e9 >= OWNER_FOREGROUND_NS / 1e9
             and 0 <= now_ns - origin <= OWNER_STOP_NS - OWNER_FOREGROUND_NS
             and now_ns + OWNER_FOREGROUND_NS + 45_000_000_000 + 10_000_000_000
-            <= origin + OWNER_TOTAL_NS)
+            <= origin + OWNER_TOTAL_NS):
+        return now_ns + OWNER_CHILD_NS
+    return None
+
+
+def owner_canary_may_start_foreground(origin, execution_deadline):
+    return owner_canary_foreground_deadline(origin, execution_deadline) is not None
 
 
 def run_supervised(store, job, command, wait_seconds, cancelled, guard_factory=NativeHostGuard, owner_origin_ns=None):

@@ -40,7 +40,7 @@ def parser():
 
 
 def launch_spec(args, user: str, cwd: Path, unit: str, owner_origin_ns=None) -> list[str]:
-    from pi_shared_queue_policy import admission
+    from pi_shared_queue_policy import admission, owner_canary_window
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     resources = args.resource or [args.project]
@@ -80,6 +80,8 @@ def launch_spec(args, user: str, cwd: Path, unit: str, owner_origin_ns=None) -> 
                 or type(owner_origin_ns) is not int
                 or not 0 <= time.monotonic_ns() - owner_origin_ns <= OWNER_START_NS):
             raise ValueError('owner loader canary requires the exact bounded exclusive reservation')
+        if not owner_canary_window(datetime.now(timezone.utc)):
+            raise ValueError('owner loader canary overlaps Hobart ingest quiet interval')
         # Whole queue command and all its foreground descendants are covered by
         # these smaller resource ceilings, including the existing queue wrapper.
         # Reserve one ordinary CPU slot in admission, even though actual quota is 20%.
@@ -194,19 +196,40 @@ def owner_verified_inactive(unit, monitor, deadline_ns):
 
 def cancel_owner_submission(unit, monitor, cancellation, origin_ns):
     deadline_ns = origin_ns + OWNER_TOTAL_NS
-    kill_at_ns = min(time.monotonic_ns() + 40_000_000_000, deadline_ns - 20_000_000_000)
+    # Reserve one complete bounded control plus one final bounded proof. Move
+    # escalation earlier so the proof reserve cannot postpone its due time.
+    kill_at_ns = min(time.monotonic_ns() + 40_000_000_000, deadline_ns - 30_000_000_000)
+    control_deadline_ns = deadline_ns - OWNER_CALL_NS
     next_control_ns = 0
+    kill_attempted = False
     while deadline_ns - time.monotonic_ns() >= OWNER_CALL_NS:
-        # First scoped stop/kill before any repeated inactive observation.
-        # The submit-side positive pre-proof may already have been inconclusive.
+        # Reserve the due kill opportunity as well as the final proof. A
+        # preceding stop or proof may block for its complete nominal call bound.
         now_ns = time.monotonic_ns()
-        if now_ns >= next_control_ns and deadline_ns - now_ns >= OWNER_CALL_NS:
+        if not kill_attempted and 0 < kill_at_ns - now_ns < OWNER_CALL_NS:
+            time.sleep(min(.25, (kill_at_ns - now_ns) / 1e9))
+            continue
+        kill_due = now_ns >= kill_at_ns
+        if ((now_ns >= next_control_ns or (kill_due and not kill_attempted))
+                and control_deadline_ns - now_ns >= OWNER_CALL_NS):
+            if kill_due:
+                kill_attempted = True  # A scoped attempt, never termination proof.
             try:
-                control_unit(unit, 'kill' if now_ns >= kill_at_ns else 'stop')
+                control_unit(unit, 'kill' if kill_due else 'stop')
             except (OSError, subprocess.SubprocessError):
                 pass  # Same exact unit only; launch may have been in flight.
             next_control_ns = time.monotonic_ns() + 2_000_000_000
+        now_ns = time.monotonic_ns()
+        if (not kill_attempted and control_deadline_ns - now_ns >= OWNER_CALL_NS
+                and kill_at_ns - now_ns < OWNER_CALL_NS):
+            # Re-enter control selection; the stop may have consumed its margin.
+            # A due kill bypasses the ordinary two-second retry spacing.
+            continue
         if owner_verified_inactive(unit, monitor, deadline_ns):
+            # Cleanup proof is useful even after +165s, but this route is
+            # cancellation and can never yield a successful qualification.
+            print('Owner loader cancelled: whole-unit shutdown confirmed (not qualification success)',
+                  file=sys.stderr)
             return cancellation.exit_code if cancellation.signum is not None else 75
         time.sleep(min(.25, max(0, (deadline_ns - time.monotonic_ns()) / 1e9)))
     # A late-created wrapper independently denies foreground work. Killing the
@@ -234,8 +257,12 @@ def run_submission(command, unit, owner_origin_ns=None):
     try:
         if cancellation.signum is not None:
             return cancellation.exit_code
-        if owner_origin_ns is not None and not 0 <= time.monotonic_ns() - owner_origin_ns <= OWNER_START_NS:
-            return 75
+        if owner_origin_ns is not None:
+            from datetime import datetime, timezone
+            from pi_shared_queue_policy import owner_canary_window
+            if (not 0 <= time.monotonic_ns() - owner_origin_ns <= OWNER_START_NS
+                    or not owner_canary_window(datetime.now(timezone.utc))):
+                return 75
         # Isolate the monitor's terminal signals. Ctrl-C is handled here and
         # stops its service, including all command descendants, through PID 1.
         monitor = subprocess.Popen(command, start_new_session=True)
