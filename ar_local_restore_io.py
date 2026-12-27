@@ -129,7 +129,15 @@ def glob_paths(root: Path, pattern: str):
         return list(root.glob(pattern))
     paths = []
     checkpoint()
-    with os.scandir(root) as entries:
+    try:
+        entries = os.scandir(root)
+    except FileNotFoundError:
+        # A verified zero-attempt journal does not create events/keys.
+        # Match Path.glob's absent-directory result without creating anything.
+        # Do not swallow errors opening or enumerating an existing directory.
+        checkpoint()
+        return []
+    with entries:
         for entry in entries:
             checkpoint()
             if Path(entry.name).match(pattern):
