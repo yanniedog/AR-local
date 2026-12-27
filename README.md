@@ -98,19 +98,22 @@ non-Windows hosts and redirected drives remain status-only. Git mutations are
 bound to the verified checkout and Git metadata directories, pinned during the
 operation. This is not a sandbox against privileged changes inside those directories.
 
-On the authenticated operator laptop, the single read-only preparation command is:
+On the operator laptop, sign into the repository owner's normal github.com
+GitHub CLI (`gh auth login`), then use one read-only preparation command:
 
 ```text
 npm run pi:update:plan
 ```
 
-It checks current GitHub main and the four existing approval identifiers in
-parallel. If the exact-main approval packet is present, it checks active guarded
-operations and validates the immutable canary acceptance receipt before preparing
-the existing workflow's dry-run input command without manual hash entry.
+It verifies the owner login, checks current GitHub main and exhaustively reads
+the four existing approval identifiers. Environment-token and alternate
+gh-config sessions are deliberately not used. If an exact-main approval packet
+is present, it checks all four workflows sharing the guarded deployment
+concurrency group (including both backfills) and validates the immutable canary
+receipt, then prepares the workflow's dry-run command without manual hash entry.
 Missing, conflicting, stale or unverified evidence produces one next action
-(exit 2), not an instruction to manually collect hashes. Machine-readable output
-is available with `python ar_local_pi_update_plan.py --json`.
+(exit 2), with a safe diagnostic category for read errors. Machine-readable
+output is available with `python ar_local_pi_update_plan.py --json`.
 
 This command never contacts the Pi, dispatches or deploys anything. A prepared
 packet is not deployment acceptance: installed/root-plan validity and expiry

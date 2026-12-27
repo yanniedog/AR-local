@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from pi_canary_acceptance import MAX_MANIFEST_BYTES, verify_canary_acceptance
 
@@ -27,86 +28,185 @@ NAMES = {
     "AR_PI_CANARY_RELEASE_TAG": "canary_release_tag",
     "AR_PI_APPROVED_PLAN": "approved_plan",
 }
-WORKFLOWS = ("pi-deploy-on-main.yml", "pi-quality-canary.yml")
+WORKFLOWS = (
+    "pi-deploy-on-main.yml", "pi-quality-canary.yml",
+    "pi-payload-backfill.yml", "pi-day-archive-backfill.yml",
+)
 ACTIVE_STATES = ("in_progress", "queued", "requested", "waiting", "pending")
 
 
-def gh(*args: str) -> bytes:
+class PlanError(ValueError):
+    """Only a fixed, public-safe diagnostic category is exposed."""
+    def __init__(self, category: str):
+        super().__init__(category)
+        self.category = category
+
+
+def diagnostic(exc: Exception) -> str:
+    if isinstance(exc, PlanError):
+        return exc.category
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return "READ_TIMEOUT"
+    if isinstance(exc, subprocess.SubprocessError):
+        return "GITHUB_READ_FAILED"
+    if isinstance(exc, OSError):
+        return "LOCAL_IO_UNAVAILABLE"
+    return "INVALID_EVIDENCE"
+
+
+def api(endpoint: str, *, jq: str | None = None, paginate: bool = False,
+        asset: bool = False) -> bytes:
+    # All routes are fixed to GitHub.com and this repository, with only bounded
+    # ref/digest/asset identifiers allowed in their designated path segments.
+    # No generic CLI arguments, shell interpolation or external command input.
+    routes = (
+        r"user",
+        rf"{API}/actions/variables\?per_page=100",
+        rf"{API}/environments/pi-production/variables\?per_page=100",
+        rf"{API}/actions/runs\?per_page=100&status=(?:{'|'.join(ACTIVE_STATES)})",
+        rf"{API}/releases/tags/[A-Za-z0-9._-]+",
+        rf"{API}/git/ref/tags/[A-Za-z0-9._-]+",
+        rf"{API}/git/tags/[0-9a-f]{{40}}",
+        rf"{API}/releases/assets/[1-9][0-9]*",
+    )
+    if not any(re.fullmatch(route, endpoint) for route in routes):
+        raise PlanError("INVALID_GITHUB_ROUTE")
+    if endpoint.rsplit("/", 1)[-1] in {".", ".."}:
+        raise PlanError("INVALID_GITHUB_ROUTE")
+    if asset != bool(re.fullmatch(rf"{API}/releases/assets/[1-9][0-9]*", endpoint)):
+        raise PlanError("INVALID_GITHUB_ROUTE")
     exe = shutil.which("gh")
-    if not exe:
-        raise ValueError("GitHub CLI unavailable")
+    if not exe or (os.name == "nt" and Path(exe).suffix.lower() != ".exe"):
+        raise PlanError("GITHUB_CLI_UNAVAILABLE")
+    executable = Path(exe).resolve()
+    if (not executable.is_file() or
+            executable.is_relative_to(Path(__file__).resolve().parent)):
+        raise PlanError("GITHUB_CLI_UNAVAILABLE")
+    # Use the operator's normal github.com gh login only. Environment tokens
+    # and alternate configurations must not silently select a different identity.
     env = os.environ.copy()
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
                  "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_REPO",
-                 "GH_CONFIG_DIR", "GH_DEBUG"):
+                 "GH_CONFIG_DIR", "GH_DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE"):
         env.pop(name, None)
     env.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
-    result = subprocess.run(
-        [exe, *args], env=env, capture_output=True, check=True, timeout=20,
-    )
+    argv = [str(executable), "api", "--hostname", "github.com", "--method", "GET", endpoint]
+    if paginate:
+        argv.append("--paginate")
+    if jq is not None:
+        argv.extend(("--jq", jq))
+    if asset:
+        argv.extend(("-H", "Accept: application/octet-stream"))
+    result = subprocess.run(argv, env=env, capture_output=True, check=True,
+                            timeout=20, shell=False)
     return result.stdout
 
 
-def api(endpoint: str, *args: str) -> bytes:
-    return gh("api", "--hostname", "github.com", "--method", "GET",
-              endpoint, *args)
+def owner_login() -> str:
+    login = json.loads(api("user", jq=".login | @json"))
+    if login != REPO.split("/", 1)[0]:
+        raise PlanError("GITHUB_OWNER_LOGIN_REQUIRED")
+    return login
 
 
 def main_ref() -> str:
-    # Reuse the independently reviewed, bounded, public HTTPS identity worker.
-    result = subprocess.run(
-        [sys.executable, str(Path(__file__).with_name("ar_local_public_main.py"))],
-        capture_output=True, check=True, timeout=16,
-    )
-    value = result.stdout.decode("ascii").strip()
+    # Trusted sibling source and the running interpreter; no caller-provided path
+    # or remote content is executed. The worker has its own transport bounds.
+    try:
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("ar_local_public_main.py"))],
+            capture_output=True, check=True, timeout=16, shell=False,
+        )
+        value = result.stdout.decode("ascii").strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        raise PlanError("PUBLIC_MAIN_UNAVAILABLE") from exc
     if not re.fullmatch(r"[0-9a-f]{40}", value):
-        raise ValueError("Unknown main")
+        raise PlanError("PUBLIC_MAIN_UNAVAILABLE")
     return value
 
 
+def json_pages(raw: bytes) -> list[dict]:
+    # gh may emit one compact or pretty-printed JSON document per page.
+    # Decode complete documents rather than physical lines.
+    content = raw.decode("utf-8")
+    decoder = json.JSONDecoder()
+    pages = []
+    pos = 0
+    while pos < len(content):
+        while pos < len(content) and content[pos].isspace():
+            pos += 1
+        if pos == len(content):
+            break
+        page, pos = decoder.raw_decode(content, pos)
+        if not isinstance(page, dict):
+            raise PlanError("INVALID_GITHUB_INVENTORY")
+        pages.append(page)
+    return pages
+
+
+def complete_pages(raw: bytes) -> list[dict]:
+    pages = json_pages(raw)
+    if not pages or any(
+        type(page["total"]) is not int or type(page["observed"]) is not int
+        or page["total"] != pages[0]["total"]
+        or page["observed"] != len(page["ids"]) for page in pages
+    ):
+        raise PlanError("INCOMPLETE_GITHUB_INVENTORY")
+    ids = [identity for page in pages for identity in page["ids"]]
+    if len(ids) != pages[0]["total"] or len(set(ids)) != len(ids):
+        raise PlanError("INCOMPLETE_GITHUB_INVENTORY")
+    return pages
+
+
 def variables(scope: str) -> dict[str, str]:
-    # Only the four non-secret approval identifiers leave the CLI process.
-    jq = "[.[] | select(" + " or ".join(
-        f".name == {json.dumps(name)}" for name in NAMES
-    ) + ")]"
-    args = ("--env", scope) if scope else ()
-    values = json.loads(gh("variable", "list", "--repo", HOST_REPO,
-                           *args, "--json", "name,value", "--jq", jq))
-    if not isinstance(values, list):
-        raise ValueError("Unknown approval inventory")
+    # Exhaustive REST pagination with consistency checks. Only relevant approval
+    # values leave the CLI process; other variables are represented by names.
+    if scope not in {"", "pi-production"}:
+        raise PlanError("INVALID_GITHUB_ROUTE")
+    path = (f"{API}/environments/pi-production/variables" if scope
+            else f"{API}/actions/variables")
+    predicates = " or ".join(f".name == {json.dumps(name)}" for name in NAMES)
+    jq = ("{total:.total_count,observed:(.variables|length),ids:[.variables[].name],"
+          f"selected:[.variables[]|select({predicates})|{{name,value}}]}}")
+    pages = complete_pages(api(path + "?per_page=100", jq=jq, paginate=True))
     result = {}
-    for entry in values:
-        name, value = entry["name"], entry["value"]
-        if name not in NAMES or name in result or not isinstance(value, str):
-            raise ValueError("Unknown approval inventory")
-        result[name] = value
+    for page in pages:
+        for entry in page["selected"]:
+            name, value = entry["name"], entry["value"]
+            if name not in NAMES or name in result or not isinstance(value, str):
+                raise PlanError("INVALID_APPROVAL_INVENTORY")
+            result[name] = value
     return result
 
 
-def active_runs(workflow: str, status: str) -> list[dict]:
-    # Complete paginated read: never infer no active run from the latest few.
-    raw = api(
-        f"{API}/actions/workflows/{workflow}/runs?per_page=100&status={status}",
-        "--paginate",
-        "--jq", '{total:.total_count,observed:(.workflow_runs|length),active:[.workflow_runs[] | select(.status != "completed") | {id,status}]}',
+def active_runs(status: str) -> list[dict]:
+    # Query only nonterminal states across the repo. Count every returned run,
+    # then select all paths sharing the protected deployment concurrency group.
+    predicates = " or ".join(
+        f"(.path // \"\" | split(\"@\")[0]) == {json.dumps('.github/workflows/' + name)}" for name in WORKFLOWS
     )
-    pages = [json.loads(line) for line in raw.splitlines() if line.strip()]
-    if not pages or any(page["total"] != pages[0]["total"] for page in pages):
-        raise ValueError("Workflow inventory changed during read")
-    if sum(page["observed"] for page in pages) != pages[0]["total"]:
-        raise ValueError("Incomplete workflow inventory")
+    jq = ("{total:.total_count,observed:(.workflow_runs|length),ids:[.workflow_runs[].id],"
+          'unknown:([.workflow_runs[]|select((.path|type)!="string" or (.status|type)!="string")]|length),'
+          f'active:[.workflow_runs[]|select({predicates})|{{id,status,path:(.path|split("@")[0])}}]}}')
+    pages = complete_pages(api(f"{API}/actions/runs?per_page=100&status={status}",
+                               jq=jq, paginate=True))
+    if any(page["unknown"] != 0 for page in pages):
+        raise PlanError("INVALID_WORKFLOW_INVENTORY")
     rows = [row for page in pages for row in page["active"]]
-    if len({row["id"] for row in rows}) != len(rows) or any(
-        not isinstance(row.get("id"), int) or not isinstance(row.get("status"), str)
-        for row in rows
-    ):
-        raise ValueError("Unknown workflow inventory")
-    return [{"workflow": workflow, **row} for row in rows]
+    if any(type(row["id"]) is not int or row["status"] not in ACTIVE_STATES
+           or row["path"] not in {f".github/workflows/{name}" for name in WORKFLOWS}
+           for row in rows):
+        raise PlanError("INVALID_WORKFLOW_INVENTORY")
+    return [{"workflow": row["path"].rsplit("/", 1)[-1],
+             "id": row["id"], "status": row["status"]} for row in rows]
 
 
 def snapshot() -> dict:
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        login = pool.submit(owner_login)
         main = pool.submit(main_ref)
+        # Do not read protected identifier values under an unverified account.
+        login.result()
         environment = pool.submit(variables, "pi-production")
         repository = pool.submit(variables, "")
         return {
@@ -117,11 +217,8 @@ def snapshot() -> dict:
 
 
 def active_snapshot() -> list[dict]:
-    # Filter to the documented nonterminal statuses, rather than paging through
-    # years of completed runs. This avoids expensive, irrelevant history scans.
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        jobs = [pool.submit(active_runs, workflow, status)
-                for workflow in WORKFLOWS for status in ACTIVE_STATES]
+        jobs = [pool.submit(active_runs, status) for status in ACTIVE_STATES]
         rows = [run for job in jobs for run in job.result()]
     return sorted(rows, key=lambda row: (row["workflow"], row["id"], row["status"]))
 
@@ -141,6 +238,27 @@ def resolve(snap: dict) -> tuple[dict, list[str], list[str]]:
     return packet, missing, conflicts
 
 
+def peel_tag(obj: dict) -> str:
+    # Follow annotated tags to the commit as git's ^{commit} does; guard cycles
+    # and transport duration instead of rejecting a fixed nesting depth.
+    deadline = time.monotonic() + 60
+    seen = set()
+    while obj["type"] == "tag":
+        sha = obj["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha in seen:
+            raise PlanError("INVALID_TAG_CHAIN")
+        if time.monotonic() >= deadline:
+            raise PlanError("TAG_RESOLUTION_TIMEOUT")
+        seen.add(sha)
+        response = json.loads(api(f"{API}/git/tags/{sha}"))
+        if response["sha"] != sha:
+            raise PlanError("INVALID_TAG_CHAIN")
+        obj = response["object"]
+    if obj["type"] != "commit" or not re.fullmatch(r"[0-9a-f]{40}", obj["sha"]):
+        raise PlanError("INVALID_TAG_CHAIN")
+    return obj["sha"]
+
+
 def verify_manifest(packet: dict, main: str) -> None:
     target = packet["target_commit"]
     tag = packet["canary_release_tag"]
@@ -158,15 +276,7 @@ def verify_manifest(packet: dict, main: str) -> None:
     if (release["draft"] is not False or release["immutable"] is not True
             or release["tag_name"] != tag or ref["ref"] != f"refs/tags/{tag}"):
         raise ValueError("Release not immutable or tag mismatch")
-    obj = ref["object"]
-    for _ in range(8):
-        if obj["type"] != "tag":
-            break
-        sha = obj["sha"]
-        if not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise ValueError("Invalid tag object")
-        obj = json.loads(api(f"{API}/git/tags/{sha}"))["object"]
-    if obj["type"] != "commit" or obj["sha"] != target:
+    if peel_tag(ref["object"]) != target:
         raise ValueError("Tag does not resolve to approved commit")
     assets = [a for a in release["assets"] if a["name"] == "canary-acceptance.json"]
     if len(assets) != 1:
@@ -175,8 +285,7 @@ def verify_manifest(packet: dict, main: str) -> None:
     if (type(asset["id"]) is not int or type(asset["size"]) is not int
             or not 0 < asset["size"] <= MAX_MANIFEST_BYTES):
         raise ValueError("Invalid acceptance asset")
-    body = api(f"{API}/releases/assets/{asset['id']}",
-               "-H", "Accept: application/octet-stream")
+    body = api(f"{API}/releases/assets/{asset['id']}", asset=True)
     if len(body) != asset["size"]:
         raise ValueError("Acceptance asset length mismatch")
     with tempfile.TemporaryDirectory(prefix="ar-pi-plan-") as directory:
@@ -211,9 +320,13 @@ def prepare() -> dict:
                              "next": "Let the existing guarded operation finish; do not start another."}
         try:
             verify_manifest(packet, snap["main"])
-        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
-            return result | {"state": "CANARY_UNVERIFIED",
-                             "next": "Deployment owner verify the exact immutable acceptance release."}
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as exc:
+            category = diagnostic(exc)
+            next_action = ("Restore GitHub access and run this plan again."
+                           if category in {"READ_TIMEOUT", "GITHUB_READ_FAILED", "GITHUB_CLI_UNAVAILABLE"}
+                           else "Deployment owner verify the exact immutable acceptance release.")
+            return result | {"state": "CANARY_UNVERIFIED", "diagnostic": category,
+                             "next": next_action}
         # Fresh bracket check after immutable evidence verification, not a new
         # canary or Pi run. Existing protected workflow still rechecks all gates.
         if snapshot() != snap or active_snapshot():
@@ -229,8 +342,14 @@ def prepare() -> dict:
                 "-f", "confirm_deploy=DEPLOY_VERIFIED_CANARY", "-f", "dry_run=true",
             ],
         }
-    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
-        return result
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as exc:
+        category = diagnostic(exc)
+        action = ("Use the normal github.com GitHub CLI login for the repository owner, then run the plan again."
+                  if category == "GITHUB_OWNER_LOGIN_REQUIRED"
+                  else "Restore read-only GitHub access and run this plan again."
+                  if category in {"GITHUB_READ_FAILED", "READ_TIMEOUT", "GITHUB_CLI_UNAVAILABLE", "PUBLIC_MAIN_UNAVAILABLE"}
+                  else "Verify GitHub evidence is complete and readable, then run the plan again.")
+        return result | {"diagnostic": category, "next": action}
 
 
 def main() -> int:
@@ -244,6 +363,8 @@ def main() -> int:
         print(f"State: {result['state']}")
         if "main" in result:
             print(f"GitHub main: {result['main']}")
+        if "diagnostic" in result:
+            print(f"Diagnostic: {result['diagnostic']}")
         print(f"Next: {result['next']}")
         if "dry_run_command" in result:
             print("Prepared dry run (not executed): " + " ".join(result["dry_run_command"]))
