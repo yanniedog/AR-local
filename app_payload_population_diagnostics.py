@@ -64,17 +64,23 @@ def _validate_population(flags, observations, day):
     return membership
 
 
-def _cessations(rows, flags, observations, day, *, population_validated):
+def _cessations(rows, flags, observations, day):
     if rows is None:
         # The producer omits an empty field; absence of a record is not clearance.
         return {"evidence_state": "NOT_RECORDED", "reported_cessations": None, "cessations": None}
-    indexed = _index(rows)
-    if indexed.keys() & (flags.keys() | observations.keys()):
-        raise ValueError("conflicting source-recorded participation identity")
-    projected = project_participation_cessations(rows, day, population_validated=population_validated)
-    if projected["malformed_sampled_cessations"]:
-        raise ValueError("invalid source-recorded cessation")
-    return projected
+    try:
+        indexed = _index(rows)
+        if not indexed or indexed.keys() & (flags.keys() | observations.keys()):
+            raise ValueError("empty or conflicting source-recorded participation identity")
+        # Validation here is of the separately recorded cessation, not population
+        # enumeration. A missing population warning list does not invalidate it.
+        projected = project_participation_cessations(rows, day, population_validated=True)
+        if projected["malformed_sampled_cessations"]:
+            raise ValueError("invalid source-recorded cessation")
+        return projected
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {"evidence_state": "UNKNOWN", "reported_cessations": None, "cessations": None,
+                "reason": "cessation_identity_or_provenance_invalid"}
 
 
 def population_diagnostics(core):
@@ -92,12 +98,14 @@ def population_diagnostics(core):
                 not isinstance(row.get("brand_name"), str) or not row["brand_name"]
                 or row.get("state") not in _STATES for row in observations.values()):
             return _unknown("current_provider_observations_unverified")
-        if "provider_population_unverified" not in coverage:
+        rows = coverage.get("provider_population_unverified")
+        if "provider_population_unverified" not in coverage or rows == []:
+            # The producer only emits nonempty findings; neither absent nor
+            # explicitly empty is a positive source enumeration of zero.
             result = _unknown("population_warning_list_not_recorded")
             result["participationCessations"] = _cessations(
-                coverage.get("provider_participation_ceased"), {}, observations, day, population_validated=False)
+                coverage.get("provider_participation_ceased"), {}, observations, day)
             return result
-        rows = coverage["provider_population_unverified"]
         flags = _index(rows)
         if flags and (coverage["observation_state"] != "partial"
                       or not isinstance(coverage.get("publication_policy"), dict)
@@ -109,8 +117,7 @@ def population_diagnostics(core):
             return _unknown("population_projection_unverified")
         for row, state in zip(projected["findings"], membership):
             row["currentRegisterEvidence"] = state
-        cessation = _cessations(coverage.get("provider_participation_ceased"), flags, observations, day,
-                                 population_validated=True)
+        cessation = _cessations(coverage.get("provider_participation_ceased"), flags, observations, day)
         return {"evidenceState": "SOURCE_RECORDED_NOT_REVERIFIED", "observedOn": day,
                 "reportedFindings": len(rows), "recordedAbsentRegister": membership.count("ABSENT_AS_RECORDED"),
                 "findings": projected, "participationCessations": cessation, "scope": _SOURCE_SCOPE}

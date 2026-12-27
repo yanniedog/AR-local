@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app_payload_population_diagnostics import population_diagnostics
+from app_payload_population_diagnostics import _cessations, _index, population_diagnostics
 
 FIXTURE = Path(__file__).parent / "fixtures" / "coverage-population-public-20261225.json"
 EXPECTED = {
@@ -45,6 +45,7 @@ def test_opt_in_actual_core_population_evidence(day):
     absent, = (row for row in rows if row["currentRegisterEvidence"] == "ABSENT_AS_RECORDED")
     assert absent["provider"] == "LJ Hooker Home Loans_prd_pm_productdata_au"
     assert all("provider_uid" not in row for row in rows)
+    assert result["participationCessations"]["evidence_state"] == "SOURCE_RECORDED_DISPOSITIONS_NOT_REVERIFIED"
     cessation, = result["participationCessations"]["cessations"]
     assert cessation["provider"] == "Wise" and cessation["product_withdrawal_confirmed"] is False
     if day == "2026-12-25":
@@ -74,3 +75,33 @@ def test_opt_in_actual_full_selected_edition_audit():
     # This absent-register finding was not and is not a current attempted provider.
     assert not any(row.get("brand_name") == "LJ Hooker Home Loans_prd_pm_productdata_au"
                    for row in report["unresolvedProviders"])
+
+
+@pytest.mark.parametrize("day,digest", [
+    ("2026-11-19", "81bfc613838415f3ca92dff6a63f6c8587dd0f63c65ecb85f82167b117efdbe5"),
+    ("2026-11-20", "e72a7e1c5e58a78098227fa3e9939ba9dfc69484f30e7fa6c28d6e2ce5e84b0e"),
+])
+def test_opt_in_actual_cessation_without_population_warning(day, digest):
+    location = os.getenv("AR_LOCAL_ACTUAL_POPULATION_NOV_" + day[-2:])
+    if not location:
+        pytest.skip("requires retained exact authenticated November selected core")
+    raw = Path(location).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == digest
+    core = json.loads(gzip.decompress(raw))
+    assert core["run_date"] == day
+    coverage = core["coverage"]
+    assert "provider_population_unverified" not in coverage
+    result = population_diagnostics(core)
+    assert result["evidenceState"] == "UNKNOWN" and result["reportedFindings"] is None
+    cessations = result["participationCessations"]
+    assert cessations["evidence_state"] == "SOURCE_RECORDED_DISPOSITIONS_NOT_REVERIFIED"
+    assert cessations["enumeration_complete"] is True and cessations["reported_cessations"] == 1
+    cessation, = cessations["cessations"]
+    assert cessation["provider"] == "Wise" and cessation["product_withdrawal_confirmed"] is False
+    # A real November receipt is not admissible as evidence for a different
+    # genuine published date. Check the independent component boundary without
+    # fabricating a malformed source edition or altering any archived data.
+    other_day = "2026-11-20" if day == "2026-11-19" else "2026-11-19"
+    rejected = _cessations(coverage["provider_participation_ceased"], {},
+                           _index(coverage["provider_observations"]), other_day)
+    assert rejected["evidence_state"] == "UNKNOWN" and rejected["reported_cessations"] is None
