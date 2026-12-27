@@ -53,6 +53,28 @@ def raw_retry_after_for_admission(headers, *, response_received, completed_utc):
         return None, False
 
 
+def retry_after_for_redirect_chain(headers, redirects, *, response_received, completed_utc):
+    """Strongest actual header across same-origin redirects and final response.
+
+    Delta seconds on earlier hops use the final completion anchor conservatively:
+    never release an origin earlier than a server-requested wait. Unknown earlier
+    or final responses remain unknown, even if another hop has a valid header.
+    """
+    delay, known = raw_retry_after_for_admission(
+        headers, response_received=response_received, completed_utc=completed_utc)
+    delays = [delay] if delay is not None else []
+    for hop in redirects:
+        observed = getattr(hop, "retry_after_observed", False)
+        value = getattr(hop, "retry_after_header", None)
+        hop_headers = {"retry-after": value} if value is not None else {}
+        hop_delay, hop_known = raw_retry_after_for_admission(
+            hop_headers, response_received=observed, completed_utc=completed_utc)
+        known = known and hop_known
+        if hop_delay is not None:
+            delays.append(hop_delay)
+    return max(delays) if delays else None, known
+
+
 @dataclass(frozen=True)
 class OriginCooldown:
     session: str
@@ -80,6 +102,22 @@ def strongest_cooldown(previous, current):
                           max(previous.observed_monotonic, current.observed_monotonic))
 
 
+def cooldown_observation(session, url, *, retry_after, header_known, completed_monotonic):
+    origin = retry_origin(url)
+    if origin is None:
+        return None
+    valid_observed = (type(completed_monotonic) in (int, float)
+                      and math.isfinite(completed_monotonic) and completed_monotonic >= 0)
+    known = (header_known is True and valid_observed
+             and (retry_after is None or (type(retry_after) in (int, float)
+                  and math.isfinite(retry_after) and retry_after >= 0)))
+    not_before = completed_monotonic + retry_after if known and retry_after is not None else None
+    if not_before is not None and not math.isfinite(not_before):
+        known, not_before = False, None
+    return OriginCooldown(session, origin, known, not_before,
+                             completed_monotonic if valid_observed else 0.0)
+
+
 class RetryCooldownTracker:
     def __init__(self, session):
         self.session = session
@@ -87,19 +125,11 @@ class RetryCooldownTracker:
         self._observed = {}
 
     def observe(self, url, *, retry_after, header_known, completed_monotonic):
-        origin = retry_origin(url)
-        if origin is None:
+        current = cooldown_observation(self.session, url, retry_after=retry_after,
+                                       header_known=header_known, completed_monotonic=completed_monotonic)
+        if current is None:
             return None
-        valid_observed = (type(completed_monotonic) in (int, float)
-                          and math.isfinite(completed_monotonic) and completed_monotonic >= 0)
-        known = (header_known is True and valid_observed
-                 and (retry_after is None or (type(retry_after) in (int, float)
-                      and math.isfinite(retry_after) and retry_after >= 0)))
-        not_before = completed_monotonic + retry_after if known and retry_after is not None else None
-        if not_before is not None and not math.isfinite(not_before):
-            known, not_before = False, None
-        current = OriginCooldown(self.session, origin, known, not_before,
-                                 completed_monotonic if valid_observed else 0.0)
+        origin = current.origin
         with self._lock:
             strongest = strongest_cooldown(self._observed.get(origin), current)
             self._observed[origin] = strongest

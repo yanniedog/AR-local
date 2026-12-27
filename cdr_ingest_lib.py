@@ -148,7 +148,6 @@ def _fetch_failure_fields(result: FetchResult) -> Dict[str, Any]:
         **({"classification_text": compact_failure_evidence(result.status, result.text)}
            if len(result.text or "") > 500 else {}),
         **({"validation_error": result.validation_error} if result.validation_error else {}),
-        **({"retry_cooldown": result.retry_cooldown.receipt()} if result.retry_cooldown else {}),
     }
 
 

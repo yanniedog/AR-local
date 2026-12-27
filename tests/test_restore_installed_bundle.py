@@ -37,6 +37,7 @@ def test_trusted_bundle_includes_and_imports_process_safety(tmp_path: Path):
     assert "pi_cdr_quality_read_io.py" in inventory
     assert "cdr_register_validation.py" in inventory
     assert "cdr_retry_cooldown.py" in inventory
+    assert "cdr_ingest_http_attempt.py" in inventory
     bundle = tmp_path / "trusted"
     for relative in inventory:
         destination = bundle / relative
@@ -54,12 +55,14 @@ import pi_cdr_quality_read_io
 import cdr_register_validation
 import cdr_retry_cooldown
 import cdr_ingest_support
+import cdr_ingest_http_attempt
 assert Path(process_safety.__file__).resolve().parent == bundle
 assert Path(ar_local_restore_io.__file__).resolve().parent == bundle
 assert Path(pi_cdr_quality_read_io.__file__).resolve().parent == bundle
 assert Path(cdr_register_validation.__file__).resolve().parent == bundle
 assert Path(cdr_retry_cooldown.__file__).resolve().parent == bundle
 assert Path(cdr_ingest_support.__file__).resolve().parent == bundle
+assert Path(cdr_ingest_http_attempt.__file__).resolve().parent == bundle
 assert not pi_cdr_quality_read_io.dropbehind_required()
 assert callable(process_safety.process_alive)
 print("ok")

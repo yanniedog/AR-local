@@ -128,6 +128,65 @@ def _record_unattempted(report: dict, eligible: set, scheduled: set, admitted: s
     return report
 
 
+def _plan_ready_recovery(pending, holds, admission_due, now, deadline):
+    ready = None
+    future = []
+    # Re-read the same current-session tracker: aliases share an origin and
+    # actual responses from a prior holder can extend, not erase, its hold.
+    for item in tuple(pending):
+        due = now if admission_due is None else admission_due(item[0], now)
+        if due is None:
+            holds[item[1]] = "retry_cooldown_unknown"
+            pending.remove(item)
+        elif not wait_fits_shared_budget(due - now, deadline - now):
+            holds[item[1]] = "retry_after_beyond_budget"
+            pending.remove(item)
+        elif due <= now and ready is None:
+            ready = item
+        elif due > now:
+            future.append(due)
+    return ready, future
+
+
+def _wait_for_recovery(future, deadline, report, clock, sleep):
+    # Re-sample elapsed time so planning overhead cannot expand the budget.
+    before_sleep = clock()
+    if before_sleep >= deadline:
+        report["result"] = "budget_exhausted"
+        return False
+    wait = min(future) - before_sleep
+    if wait <= 0:
+        return True
+    if not wait_fits_shared_budget(wait, deadline - before_sleep):
+        report["result"] = "budget_exhausted"
+        return False
+    sleep(wait)
+    if clock() <= before_sleep:
+        report["result"] = "recovery_clock_not_advanced"
+        return False
+    return True
+
+
+def _dispatch_recovery_item(root, path, item, pending, rows, report, run_one, now, deadline, log):
+    # Recompute share across remaining holders; retain all original in-fetch
+    # delays. Never extend the global deadline or spend a slot before due.
+    seconds = (deadline - now) / len(pending)
+    pending.remove(item)
+    provider_deadline = min(deadline, now + seconds)
+    log(f"[banks] bounded recovery: {item[1]}")
+    report["attempted"].append(item[1])
+    report["allocations"].append({"provider": item[1], "seconds": seconds})
+    try:
+        run_one(item, recovery_deadline=provider_deadline)
+        after = _read_failures(path)
+        rows = _reconcile(root, rows, after, item[1])
+        _write_failures(path, rows)
+    except Exception as exc:
+        report.update(result="recovery_error", error=type(exc).__name__)
+        return False, rows
+    return True, rows
+
+
 def _run_recovery_loop(
     root: Path,
     work: list,
@@ -151,39 +210,11 @@ def _run_recovery_loop(
         if now >= deadline:
             report["result"] = "budget_exhausted"
             break
-        ready = None
-        future = []
-        # Re-read the same current-session tracker: aliases share an origin and
-        # actual responses from a prior holder can extend, not erase, its hold.
-        for item in tuple(pending):
-            due = now if admission_due is None else admission_due(item[0], now)
-            if due is None:
-                holds[item[1]] = "retry_cooldown_unknown"
-                pending.remove(item)
-            elif not wait_fits_shared_budget(due - now, deadline - now):
-                holds[item[1]] = "retry_after_beyond_budget"
-                pending.remove(item)
-            elif due <= now and ready is None:
-                ready = item
-            elif due > now:
-                future.append(due)
+        ready, future = _plan_ready_recovery(pending, holds, admission_due, now, deadline)
         if ready is None:
             if not future:
                 break
-            # Re-sample elapsed time so planning overhead cannot expand the budget.
-            before_sleep = clock()
-            if before_sleep >= deadline:
-                report["result"] = "budget_exhausted"
-                break
-            wait = min(future) - before_sleep
-            if wait <= 0:
-                continue
-            if not wait_fits_shared_budget(wait, deadline - before_sleep):
-                report["result"] = "budget_exhausted"
-                break
-            sleep(wait)
-            if clock() <= before_sleep:
-                report["result"] = "recovery_clock_not_advanced"
+            if not _wait_for_recovery(future, deadline, report, clock, sleep):
                 break
             continue
         item = ready
@@ -195,21 +226,9 @@ def _run_recovery_loop(
                 break
             if admission_due(item[0], now) != now:
                 continue
-        # Recompute share across remaining holders; retain all original in-fetch
-        # delays. Never extend the global deadline or spend a slot before due.
-        seconds = (deadline - now) / len(pending)
-        pending.remove(item)
-        provider_deadline = min(deadline, now + seconds)
-        log(f"[banks] bounded recovery: {item[1]}")
-        report["attempted"].append(item[1])
-        report["allocations"].append({"provider": item[1], "seconds": seconds})
-        try:
-            run_one(item, recovery_deadline=provider_deadline)
-            after = _read_failures(path)
-            rows = _reconcile(root, rows, after, item[1])
-            _write_failures(path, rows)
-        except Exception as exc:
-            report.update(result="recovery_error", error=type(exc).__name__)
+        completed, rows = _dispatch_recovery_item(root, path, item, pending, rows, report,
+                                                  run_one, now, deadline, log)
+        if not completed:
             break
 
 
