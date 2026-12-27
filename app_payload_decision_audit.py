@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from app_payload_decision_facts import MEASUREMENT_VERSION, decision_inventory, disclosure_counts
 from app_payload_disclosure_guide import extension_drift, guide, reconcile_guides, savings_occurrences
+from app_payload_population_diagnostics import population_diagnostics
 from cdr_atomic import atomic_write_json
 
 MIB = 1024 * 1024
@@ -129,13 +130,18 @@ def audit(core, details):
     # Older editions only provide failure groups. A single provider can
     # appear in several groups, so they cannot stand in for provider counts.
     failures = coverage.get("provider_failures") or coverage.get("failures") or []
+    population = population_diagnostics(core)
     summary = {"date": core["run_date"], **disclosure_counts(facts.values()), **guide_stats,
                "providers": Counter(p["state"] for p in providers) if providers else None,
                "providerFailureGroups": len(failures),
+               "providerPopulationEvidenceState": population["evidenceState"],
+               "providerPopulationFindings": population["reportedFindings"],
+               "providerPopulationAbsentRegister": population["recordedAbsentRegister"],
                "missingDetailRows": sum(missing.values()) + len(unkeyed),
                "publishedInventories": published,
                "inconsistentInventories": len(drift)}
     return {"summary": summary, **guides, "providerFailures": failures,
+            "providerPopulationDiagnostics": population,
             "unresolvedProviders": [p for p in providers if p["state"] != "complete"] if providers else None,
             "missingDetails": missing, "unkeyedRows": unkeyed, "inconsistent": drift, "inventory": facts}
 
@@ -179,6 +185,9 @@ def main():
         print("::warning::Conflicting or unparsed bonus evidence. Inspect measurementDisagreements and unparsedScopes.")
     if report["unresolvedProviders"] != [] or report["providerFailures"] or report["summary"]["missingFields"]:
         print("::warning::Unresolved disclosures or providers. Inventory is not full financial coverage.")
+    if (report["summary"]["providerPopulationEvidenceState"] != "SOURCE_RECORDED_NOT_REVERIFIED"
+            or report["summary"]["providerPopulationFindings"]):
+        print("::warning::Unverified population evidence. Inspect providerPopulationDiagnostics; absence is not removal.")
 
 
 if __name__ == "__main__":
