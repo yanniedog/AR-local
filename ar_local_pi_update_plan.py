@@ -307,6 +307,7 @@ def prepare() -> dict:
         packet, missing, conflicts = resolve(snap)
         if conflicts:
             return result | {"state": "APPROVAL_CONFLICT", "conflicts": conflicts,
+                             "missing": missing,
                              "next": "Deployment owner reconcile the differing exact approvals."}
         if missing:
             return result | {"state": "NO_APPROVED_PACKET", "missing": missing,
@@ -357,7 +358,10 @@ def operator_detail_lines(result: dict) -> list[str]:
     if result["state"] == "NO_APPROVED_PACKET":
         return ["Missing approval identifiers: " + ", ".join(result["missing"])]
     if result["state"] == "APPROVAL_CONFLICT":
-        return ["Conflicting approval identifiers: " + ", ".join(result["conflicts"])]
+        lines = ["Conflicting approval identifiers: " + ", ".join(result["conflicts"])]
+        if result.get("missing"):
+            lines.append("Missing approval identifiers: " + ", ".join(result["missing"]))
+        return lines
     if result["state"] == "WAIT_ACTIVE":
         return [f"Active guarded run: {row['workflow']} #{row['id']} ({row['status']})"
                 for row in result["active"]]
