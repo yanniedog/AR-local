@@ -16,8 +16,8 @@ from urllib.parse import urlsplit
 from app_payload_contracts import (MAX_V2_ASSET_BYTES, MAX_V2_ASSET_UNCOMPRESSED_BYTES,
                                   MAX_V2_MANIFEST_BYTES, validate_v2_manifest)
 from app_payload_revisions_github import GitHubRevisionStore, write_once
-from app_payload_revisions_state import (MAX_DOCUMENT_BYTES, RevisionError, canonical,
-                                        decode_document, digest, validate_date, validate_manifest)
+from app_payload_revisions_state import (MAX_DOCUMENT_BYTES, RevisionError, bundle_sha256, canonical,
+                                        decode_document, digest, revision_tag, validate_date, validate_manifest)
 
 MANIFEST = "manifest-v2.json"
 BASE_MANIFEST = "base-manifest.json"
@@ -77,17 +77,69 @@ def _insight_bytes(raw: bytes, kind: str, entry: dict) -> None:
         raise RevisionError("v2 preservation uncompressed size mismatch")
 
 
-_BASE_IDENTITY_FIELDS = (
-    "repo", "tag", "producer_commit", "git_commit", "source_commit",
-    "candidate_generation", "generation_id", "source_observation", "payload_revision",
+_COPIED_IDENTITY_FIELDS = (
+    "repo", "producer_commit", "git_commit", "source_commit",
+    "candidate_generation", "generation_id", "source_observation",
 )
+
+
+def _legacy_alias_pair(base: dict, selector: dict) -> bool:
+    # Dual nonrevision publication returns the dated V1 manifest to the sidecar
+    # builder, while preservation reads the rolling V1 alias. This is the only
+    # permitted unequal tag pair; the caller already bound date and both hashes.
+    return ("payload_revision" not in base and "payload_revision" not in selector
+            and base.get("run_date") == selector.get("run_date")
+            and base.get("tag") == "app-payload-latest"
+            and selector.get("tag") == f"app-payload-{base['run_date']}"
+            and isinstance(base.get("repo"), str) and bool(base["repo"])
+            and base["repo"] == selector.get("repo"))
+
+
+def _validate_revision_identity(base: dict) -> None:
+    identity = base.get("payload_revision")
+    if (type(identity) is not dict or type(identity.get("schema_version")) is not int
+            or identity["schema_version"] != 1 or not isinstance(base.get("repo"), str)
+            or not base["repo"] or "parent_revision" not in identity
+            or base.get("tag") != revision_tag(base["run_date"], identity.get("revision"))):
+        raise RevisionError("v2 preservation immutable revision identity differs")
+    parent = identity["parent_revision"]
+    if parent is not None and (type(parent) is not int or not 1 <= parent < identity["revision"]):
+        raise RevisionError("v2 preservation immutable revision parent differs")
+    bundle = bundle_sha256(base)
+    if identity.get("bundle_sha256") != bundle or identity.get("generation_id") != "sha256-" + bundle:
+        raise RevisionError("v2 preservation immutable revision bundle differs")
+
+
+def _validate_base_identity(base: dict, manifest: dict) -> None:
+    revisioned = "payload_revision" in base
+    if revisioned:
+        _validate_revision_identity(base)
+        if not manifest.get("repo") or manifest.get("tag") != base["tag"]:
+            raise RevisionError("v2 preservation revision identity unproven: repo/tag")
+    if "payload_revision" in manifest and (
+            not revisioned or canonical(base["payload_revision"]) != canonical(manifest["payload_revision"])):
+        raise RevisionError("v2 preservation v1 base identity differs: payload_revision")
+    tagged = "tag" in manifest
+    if tagged:
+        if not isinstance(manifest["tag"], str) or not manifest["tag"] or not manifest.get("repo"):
+            raise RevisionError("v2 preservation declared tag lacks repo identity")
+        if base.get("tag") != manifest["tag"] and not _legacy_alias_pair(base, manifest):
+            raise RevisionError("v2 preservation v1 base identity differs: tag")
+    for key in _COPIED_IDENTITY_FIELDS:
+        # The actual sidecar builder copies each non-null identity field but not
+        # payload_revision. Require all copied fields for tagged/revisioned
+        # selectors; older untagged sidecars predate those provenance fields.
+        if key in manifest or ((revisioned or tagged) and base.get(key) is not None):
+            if key not in base or key not in manifest or canonical(base[key]) != canonical(manifest[key]):
+                raise RevisionError(f"v2 preservation v1 base identity differs: {key}")
 
 
 def validate_v2_base_binding(raw: bytes, manifest: dict) -> dict:
     """Check retained exact-date/content identity; this is not publication authority.
 
-    Legacy sidecars may lack versioned provenance. Never infer missing modern
-    provenance or substitute a different date's otherwise matching descriptors.
+    Never substitute a different date's otherwise matching descriptors. Modern
+    V1 bundles are internally verified and bound by their exact immutable tag;
+    selected-head/readback and actual generation/export proof remain caller gates.
     This pure check makes no network requests and does not choose a source.
     """
     base = decode_document(raw)
@@ -97,16 +149,7 @@ def validate_v2_base_binding(raw: bytes, manifest: dict) -> dict:
     if any(base["files"][kind]["sha256"] != manifest["base"][f"{kind}_sha"]
            for kind in ("core", "details")):
         raise RevisionError("v2 preservation v1 base does not match")
-    for key in _BASE_IDENTITY_FIELDS:
-        if key in manifest and (key not in base or canonical(base[key]) != canonical(manifest[key])):
-            raise RevisionError(f"v2 preservation v1 base identity differs: {key}")
-    if "payload_revision" in base:
-        # Revisioned builders copy the declared v1 repo, tag and observation;
-        # absence is not equivalent to equality. Full selected-head/readback
-        # and actual generation/export proof still belong to the caller.
-        for key in ("repo", "tag", "source_observation"):
-            if key in base and key not in manifest:
-                raise RevisionError(f"v2 preservation revision identity unproven: {key}")
+    _validate_base_identity(base, manifest)
     return base
 
 

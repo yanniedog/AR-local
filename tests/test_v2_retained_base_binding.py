@@ -8,14 +8,16 @@ from pathlib import Path
 import unittest
 
 from app_payload_contracts import validate_economic_outlook, validate_product_history
-from app_payload_revisions_state import RevisionError, digest
+from app_payload_revisions_state import RevisionError, decode_document, digest
 from app_payload_v2_archive import (
-    _checked, _insight_bytes, read_manifest, validate_v2_base_binding,
+    _checked, _insight_bytes, _legacy_alias_pair, _validate_base_identity,
+    _validate_revision_identity, read_manifest, validate_v2_base_binding,
 )
 
 ROOT = Path(os.environ.get("AR_LOCAL_RETAINED_TEST_ROOT", Path(__file__).resolve().parents[1]))
 SEP10 = ROOT / "docs/evidence/git-dependency-20260910"
 SEP11 = ROOT / "docs/evidence/backup-observation-20260911/publication"
+SEP10_ASSETS = ROOT / "docs/evidence/recovery-clock-20260910/publication"
 SEP14 = ROOT / "tests/fixtures/product-terms-provenance/public-2026-09-14-manifest.json"
 
 
@@ -75,6 +77,61 @@ class RetainedV2BaseBinding(unittest.TestCase):
                 if kind == "product_history":
                     self.assertEqual(value["run_date"], manifest["run_date"])
                     self.assertEqual(value["core_sha"], manifest["base"]["core_sha"])
+
+
+    def test_actual_dual_alias_identity_pair(self):
+        # Actual V1 dated/rolling outputs witness the exact tag distinction.
+        # The retained V2 itself predates copied tags; this tests identity only.
+        dated = decode_document(raw(SEP10 / "app-payload-2026-09-10-manifest.json"))
+        rolling = decode_document(raw(SEP10 / "app-payload-latest-manifest.json"))
+        other = decode_document(raw(SEP11 / "manifest.json"))
+        self.assertEqual(dated["repo"], rolling["repo"])
+        for kind in ("core", "details"):
+            self.assertEqual(dated["files"][kind]["sha256"], rolling["files"][kind]["sha256"])
+        self.assertTrue(_legacy_alias_pair(rolling, dated))
+        _validate_base_identity(rolling, dated)
+        self.assertFalse(_legacy_alias_pair(dated, rolling))
+        self.assertFalse(_legacy_alias_pair(other, dated))
+        with self.assertRaisesRegex(RevisionError, "identity differs: tag"):
+            _validate_base_identity(other, dated)
+
+    def test_actual_immutable_v1_identity_and_unbound_legacy_selector(self):
+        # Independently verify the real revision object's internal bundle/tag;
+        # no retained positive modern V2 selector is claimed by this test.
+        revision = decode_document(raw(SEP14))
+        _validate_revision_identity(revision)
+        _validate_base_identity(revision, revision)  # exact V1 provenance itself
+        unbound = read_manifest(raw(SEP11 / "manifest-v2.json"))
+        with self.assertRaisesRegex(RevisionError, "revision identity unproven"):
+            _validate_base_identity(revision, unbound)
+
+    def test_actual_alternate_assets_reject_wrong_descriptors(self):
+        newer = read_manifest(raw(SEP11 / "manifest-v2.json"))
+        older = read_manifest(raw(SEP10_ASSETS / "verified-manifest-v2.json"))
+        self.assertEqual(digest(raw(SEP10_ASSETS / "verified-manifest-v2.json")),
+                         digest(raw(SEP10 / "app-payload-latest-manifest-v2.json")))
+        base = decode_document(raw(SEP11 / "manifest.json"))
+        with self.assertRaisesRegex(RevisionError, "asset hash/size mismatch"):
+            _checked(raw(SEP11 / "v1-core.json.gz"), base["files"]["details"])
+        for kind in ("product_history", "economic_outlook"):
+            with self.subTest(kind=kind):
+                different = raw(SEP10_ASSETS / f"v2-{kind}.json.gz")
+                self.assertEqual(_checked(different, older["files"][kind]), different)
+                _insight_bytes(different, kind, older["files"][kind])
+                with self.assertRaisesRegex(RevisionError, "asset hash/size mismatch"):
+                    _checked(different, newer["files"][kind])
+                with self.assertRaisesRegex(RevisionError, "uncompressed size mismatch"):
+                    _insight_bytes(different, kind, newer["files"][kind])
+
+    def test_actual_other_contracts_are_rejected(self):
+        history = json.loads(gzip.decompress(raw(SEP11 / "v2-product_history.json.gz")))
+        economics = json.loads(gzip.decompress(raw(SEP11 / "v2-economic_outlook.json.gz")))
+        with self.assertRaisesRegex(ValueError, "product_history must be a schema_version 2"):
+            validate_product_history(economics)
+        with self.assertRaisesRegex(ValueError, "economic_outlook must be a schema_version 1"):
+            validate_economic_outlook(history)
+        with self.assertRaisesRegex(ValueError, "manifest-v2 must be a schema_version 2"):
+            read_manifest(raw(SEP11 / "manifest.json"))
 
 
 if __name__ == "__main__":
