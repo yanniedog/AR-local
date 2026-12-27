@@ -307,6 +307,7 @@ def prepare() -> dict:
         packet, missing, conflicts = resolve(snap)
         if conflicts:
             return result | {"state": "APPROVAL_CONFLICT", "conflicts": conflicts,
+                             "missing": missing,
                              "next": "Deployment owner reconcile the differing exact approvals."}
         if missing:
             return result | {"state": "NO_APPROVED_PACKET", "missing": missing,
@@ -352,6 +353,21 @@ def prepare() -> dict:
         return result | {"diagnostic": category, "next": action}
 
 
+def operator_detail_lines(result: dict) -> list[str]:
+    """Expose only already-resolved, public-safe status details; no new reads."""
+    if result["state"] == "NO_APPROVED_PACKET":
+        return ["Missing approval identifiers: " + ", ".join(result["missing"])]
+    if result["state"] == "APPROVAL_CONFLICT":
+        lines = ["Conflicting approval identifiers: " + ", ".join(result["conflicts"])]
+        if result.get("missing"):
+            lines.append("Missing approval identifiers: " + ", ".join(result["missing"]))
+        return lines
+    if result["state"] == "WAIT_ACTIVE":
+        return [f"Active guarded run: {row['workflow']} #{row['id']} ({row['status']})"
+                for row in result["active"]]
+    return []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true")
@@ -365,6 +381,8 @@ def main() -> int:
             print(f"GitHub main: {result['main']}")
         if "diagnostic" in result:
             print(f"Diagnostic: {result['diagnostic']}")
+        for line in operator_detail_lines(result):
+            print(line)
         print(f"Next: {result['next']}")
         if "dry_run_command" in result:
             print("Prepared dry run (not executed): " + " ".join(result["dry_run_command"]))
