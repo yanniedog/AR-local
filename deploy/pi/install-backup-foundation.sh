@@ -440,6 +440,7 @@ for name in \
   cdr_http_policy.py \
   cdr_tls_context.py \
   cdr_ingest_support.py \
+  cdr_retry_cooldown.py \
   cdr_register_validation.py \
   cdr_journal_evidence.py \
   cdr_observation.py \
@@ -495,6 +496,7 @@ done
     cdr_http_policy.py \
     cdr_tls_context.py \
     cdr_ingest_support.py \
+    cdr_retry_cooldown.py \
     cdr_register_validation.py \
     cdr_journal_evidence.py \
     cdr_observation.py \
