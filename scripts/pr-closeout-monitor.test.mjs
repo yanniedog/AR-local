@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commitRuns, config, decodeState, evaluatePr, fetchCommit, fetchPr, followUpTargetsForPr, isNoise, markOverdue, mentions, mergeState, redChecks, referencedPrs, renderIssue,
+  carriedRedRefreshPrs, commitRuns, config, decodeState, evaluatePr, fetchCommit, fetchPr, followUpTargetsForPr, isNoise, markOverdue, mentions, mergeState, redChecks, referencedPrs, renderIssue,
 } from './pr-closeout-monitor.mjs';
 
 const cfg = config({ GITHUB_REPOSITORY: 'owner/repo', GRACE_HOURS: '1', IGNORE_CHECKS: 'gemini-review,bookkeeping-job' });
@@ -411,4 +411,61 @@ test('referencedPrs filters cross-repo pull URLs when repoSlug is supplied and f
     followUpTargetsForPr({ ...mergedFollowUp, merged: false }, prior, { ...cfg, prNumber: null }).sort((a, b) => a - b),
     [479, 510],
   );
+});
+
+
+// Actual closeout tracker #1214 records from 27 Dec 2026; the monitor log changed
+// from 83 to 84 overdue records, with only red:1359 newly overdue. The earlier
+// actual run was 10:21:05.115Z and the later run was 14:43:15.892Z.
+// This replays the genuine carried data, not an API response or a new job run.
+test('actual carried 1359 stays pending without a completed check refresh', () => {
+  const rows = [
+  [
+    "red:1359",
+    "red",
+    1359,
+    "2026-12-27T10:20:34Z",
+    "",
+    "https://github.com/yanniedog/AR-local/pull/1359",
+    "app-ci / payload builder (pytest) (queued, merge commit); app-ci / process liveness (Windows) (queued, merge commit); ap",
+    0,
+    "",
+    1
+  ],
+  [
+    "red:1207",
+    "red",
+    1207,
+    "2026-11-29T22:08:45Z",
+    "",
+    "https://github.com/yanniedog/AR-local/pull/1207",
+    "pr-closeout-ci / closeout-contract (windows-latest) (cancelled, merge commit); pr-closeout-ci / closeout-contract (ubunt",
+    0,
+    "",
+    1
+  ]
+];
+  const actual = rows.map(([key, kind, pr, at, author, url, detail, count, fu, overdue]) => {
+    assert.equal(fu, '');
+    return { key, kind, pr, at, author, url, detail, count, followUp: null, overdue: Boolean(overdue) };
+  });
+  const c = config({ GITHUB_REPOSITORY: 'yanniedog/AR-local', GRACE_HOURS: '1' });
+  const previous = new Date('2026-12-27T10:21:05.115Z');
+  const later = new Date('2026-12-27T14:43:15.892Z');
+  const carried = markOverdue(actual, c, previous);
+  assert.deepEqual(carried.map(i => [i.key, i.overdue]), [['red:1359', false], ['red:1207', true]]);
+  assert.deepEqual(carriedRedRefreshPrs(carried), [1359]);
+  const unread = mergeState(carried, [], new Set());
+  const assessed = markOverdue(unread, c, later, new Set());
+  assert.deepEqual(assessed.map(i => [i.key, i.overdue]), [['red:1359', false], ['red:1207', true]]);
+  const pending = carriedRedRefreshPrs(assessed);
+  assert.deepEqual(pending, [1359]);
+  const rendered = renderIssue(assessed, c, [], pending, new Set(pending));
+  assert.match(rendered, /\[#1359\].*check refresh pending/);
+  assert.match(rendered, /\[#1207\].*\*\*none\*\*/);
+  assert.deepEqual(decodeState(rendered).pending, [1359]);
+  assert.deepEqual(decodeState(rendered).items, assessed);
+  // Historical age-only arithmetic remains exact when no read-provenance filter
+  // is requested; current run uses the explicit successful-check set instead.
+  assert.equal(markOverdue(carried, c, later)[0].overdue, true);
 });

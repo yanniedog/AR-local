@@ -316,8 +316,10 @@ export function evaluatePr(pr, cfg, checks = null) {
 }
 
 /** Overdue = no follow-up and older than the grace period. */
-export function markOverdue(items, cfg, now = new Date()) {
-  return items.map((i) => ({ ...i, overdue: !i.followUp && now - new Date(i.at) > cfg.graceHours * 3600e3 }));
+export function markOverdue(items, cfg, now = new Date(), refreshedCheckPrs = null) {
+  return items.map((i) => ({ ...i, overdue: i.kind === 'red' && refreshedCheckPrs && !refreshedCheckPrs.has(i.pr)
+    ? Boolean(i.overdue)
+    : !i.followUp && now - new Date(i.at) > cfg.graceHours * 3600e3 }));
 }
 
 /** Refresh carried red records still in grace before their first overdue
@@ -351,7 +353,7 @@ export function decodeState(body) {
   return { items, pending: (data.p || []).map(Number) };
 }
 
-export function renderIssue(items, cfg, notes = [], pending = []) {
+export function renderIssue(items, cfg, notes = [], pending = [], awaitingRedRefresh = new Set()) {
   const esc = (t, n = 90) => String(t || '').slice(0, n).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
   const prUrl = (n) => `https://github.com/${cfg.owner}/${cfg.repo}/pull/${n}`;
   const groups = new Map();
@@ -373,12 +375,12 @@ export function renderIssue(items, cfg, notes = [], pending = []) {
       const total = late.reduce((s, i) => s + (i.count || 1), 0);
       const links = late.slice(0, 3).map((i, k) => `[${k + 1}](${i.url})`).join(' ');
       const fu = [...new Set(list.filter((i) => i.followUp).map((i) => `#${i.followUp.by} ${i.followUp.state}`))].join(', ');
-      return `| [#${pr}](${prUrl(pr)}) | ${red ? esc(red.detail, 160) : ''} | ${late.length ? `${total} (${esc(late[0].author, 30)}) ${links}${late.length > 3 ? ' …' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : 'in grace')} |`;
+      return `| [#${pr}](${prUrl(pr)}) | ${red ? esc(red.detail, 160) : ''} | ${late.length ? `${total} (${esc(late[0].author, 30)}) ${links}${late.length > 3 ? ' …' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : awaitingRedRefresh.has(pr) ? 'check refresh pending' : 'in grace')} |`;
     });
     lines.push(...rows.slice(0, 250));
     if (rows.length > 250) lines.push('', `…and ${rows.length - 250} more PRs (see the run summary).`);
   }
-  if (pending.length) lines.push('', `${pending.length} PR(s) queued for the next run (API budget).`);
+  if (pending.length) lines.push('', `${pending.length} PR(s) queued for the next run (budget or incomplete read).`);
   lines.push('', `<!-- closeout-state:v3:${encodeState(items, pending)} -->`);
   return lines.join('\n');
 }
@@ -560,6 +562,8 @@ async function main() {
   console.log(`Auditing ${queue.length} closed PR(s); ${prior.length} carried item(s).`);
 
   const checked = new Set();
+  // A PR/read result alone is not evidence of its current full check history.
+  const refreshedCheckPrs = new Set();
   const fresh = [];
   let pending = [];
   for (let k = 0; k < queue.length; k += 1) {
@@ -571,7 +575,11 @@ async function main() {
     }
     try {
       const pr = await fetchPr(cfg, n, warn);
-      if (!pr || pr.state === 'OPEN') { checked.add(n); continue; }
+      if (!pr) {
+        if (prior.some((i) => i.pr === n && i.kind === 'red')) throw new Error('could not read carried red PR');
+        checked.add(n); continue;
+      }
+      if (pr.state === 'OPEN') { checked.add(n); continue; }
       for (const ref of followUpTargetsForPr(pr, prior, cfg)) {
         if (!seen.has(ref)) { seen.add(ref); queue.push(ref); }
       }
@@ -585,6 +593,7 @@ async function main() {
       if (!checks) items.push(...prior.filter((i) => i.pr === n && i.kind === 'red'));
       fresh.push(...items);
       checked.add(n);
+      if (checks) refreshedCheckPrs.add(n);
     } catch (err) {
       warn(`#${n}: ${err.message}`);
       pending.push(n); // retried first next run; its previous items are kept meanwhile
@@ -594,10 +603,16 @@ async function main() {
   const priorOverdue = new Set(prior.filter((i) => i.overdue).map((i) => i.key));
   // Keep the saved backlog that this run did not reach (e.g. a single-PR run).
   pending = [...new Set([...pending, ...priorPending.filter((n) => !checked.has(n))])];
-  const items = markOverdue(mergeState(prior, fresh, checked), cfg);
+  const items = markOverdue(mergeState(prior, fresh, checked), cfg, new Date(), refreshedCheckPrs);
+  const awaitingRedRefresh = new Set(carriedRedRefreshPrs(items).filter((n) => !refreshedCheckPrs.has(n)));
+  // Retry only PRs admitted to this run; a single-PR audit must not expand its own scope.
+  pending = [...new Set([...pending, ...[...awaitingRedRefresh].filter((n) => seen.has(n))])];
   const newlyOverdue = items.filter((i) => i.overdue && !priorOverdue.has(i.key));
   const notes = problems.length ? [`Last run could not read everything (${problems.length} problem(s)); unread PRs keep their previous items.`] : [];
-  const body = renderIssue(items, cfg, notes, pending);
+  if (items.some((i) => i.kind === 'red' && !refreshedCheckPrs.has(i.pr))) {
+    notes.push('Carried red checks without a successful full current check read retain their previous overdue status; check refresh pending is unverified.');
+  }
+  const body = renderIssue(items, cfg, notes, pending, awaitingRedRefresh);
 
   for (const i of items) console.log(`${i.overdue ? '::error::' : ''}#${i.pr} ${i.kind}: ${i.detail} ${i.url || ''} follow-up=${i.followUp ? `#${i.followUp.by} ${i.followUp.state}` : 'none'}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body.replace(STATE_RE, '')}\n`);
