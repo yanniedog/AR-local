@@ -320,6 +320,13 @@ export function markOverdue(items, cfg, now = new Date()) {
   return items.map((i) => ({ ...i, overdue: !i.followUp && now - new Date(i.at) > cfg.graceHours * 3600e3 }));
 }
 
+/** Refresh carried red records still in grace before their first overdue
+ * assessment. Include those that can cross the grace boundary during this run;
+ * a successful current check read, not the carried snapshot, resolves a red item. */
+export function carriedRedRefreshPrs(prior) {
+  return [...new Set(prior.filter((i) => i.kind === 'red' && !i.overdue && !i.followUp).map((i) => i.pr))];
+}
+
 // ---------- tracking-issue state ----------
 
 const FIELDS = ['key', 'kind', 'pr', 'at', 'author', 'url', 'detail', 'count', 'fu', 'overdue'];
@@ -544,6 +551,7 @@ async function main() {
     const since = new Date(Date.now() - cfg.lookbackHours * 3600e3).toISOString();
     const set = new Set((await closedPrsSince(cfg, since)).map((p) => p.number));
     if (cfg.refreshCarried) for (const i of prior) set.add(i.pr);
+    else for (const n of carriedRedRefreshPrs(prior)) set.add(n);
     // Resume PRs a budget-limited run left unaudited before new work.
     queue = [...new Set([...priorPending, ...set])];
   }
