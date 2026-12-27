@@ -1,7 +1,8 @@
 """Bounded, read-only Pi coverage diagnostics; no URLs or response bodies emitted."""
+import calendar
 import collections
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import hashlib
 import json
 import os
@@ -66,6 +67,41 @@ def valid_day(name):
                 date.fromisoformat(name).isoformat() == name)
     except ValueError:
         return False
+
+
+def exact_coverage_anchors(anchor_day):
+    """Today, then nine exact horizons. Calendar months clamp to month end."""
+    if not valid_day(anchor_day):
+        raise ValueError("Expected an exact YYYY-MM-DD anchor date")
+    day = date.fromisoformat(anchor_day)
+    def months_before(n):
+        year, month0 = divmod(day.year * 12 + day.month - 1 - n, 12)
+        month = month0 + 1
+        return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+    anchors = [("today", day)]
+    anchors.extend((f"{n}d", day - timedelta(days=n)) for n in (1, 3, 7, 14))
+    anchors.extend((f"{n}m", months_before(n)) for n in (1, 3, 6, 9, 12))
+    result = [(label, value.isoformat()) for label, value in anchors]
+    if not all(valid_day(value) for _, value in result):
+        raise ValueError("Anchor horizons outside supported date range")
+    return result
+
+
+def anchor_run_states(path, requested):
+    """Distinguish absent exact names from non-directory/symlink evidence."""
+    states = {day: "ABSENT" for day in requested}
+    with entries(path) as listing:
+        for entry in listing:
+            if entry.name in states:
+                try:
+                    states[entry.name] = ("DIRECTORY" if entry.is_dir(follow_symlinks=False)
+                                          else "UNVERIFIED")
+                except OSError as error:
+                    # Keep the failure scoped to this listed exact date, but
+                    # preserve the existing non-success read-error exit.
+                    DENIED.append(error)
+                    states[entry.name] = "UNVERIFIED"
+    return states
 
 
 def run_names(path):
@@ -583,19 +619,51 @@ def day_report(root):
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     data = args[0] if args else "/srv/ar-local/data"
-    days = max(1, min(60, int(args[1]))) if len(args) > 1 else 14
+    if args and args[0] == "--anchor-date":
+        args = ["/srv/ar-local/data", *args]
+        data = args[0]
+    anchors = None
+    if len(args) > 1 and args[1] == "--anchor-date":
+        try:
+            if len(args) != 3:
+                raise ValueError("Expected one anchor date")
+            anchors = exact_coverage_anchors(args[2])
+        except ValueError:
+            print("INVALID_ANCHOR_DATE expected YYYY-MM-DD")
+            return 2
+    else:
+        days = max(1, min(60, int(args[1]))) if len(args) > 1 else 14
     runs = os.path.join(data, "runs")
     DENIED.clear()
     try:
-        dates = sorted(run_names(runs))[-days:]
+        if anchors is None:
+            dates = sorted(run_names(runs))[-days:]
+        else:
+            horizon = {day: label for label, day in anchors}
+            dates = sorted(horizon)
+            states = anchor_run_states(runs, dates)
     except OSError as error:
         print("RUNS_UNREADABLE", safe(type(error).__name__))
         return 3
     by_provider = collections.defaultdict(dict)
     unknown = False
+    status_known = 0
+    latest_readable = None
     for day in dates:
+        if anchors is not None and states[day] != "DIRECTORY":
+            unknown = True
+            disposition = ("NOT_ASSESSED" if states[day] == "ABSENT" else "UNKNOWN")
+            reason = ("exact_run_directory_absent" if states[day] == "ABSENT"
+                      else "exact_run_path_not_verified_directory")
+            print("ANCHOR", horizon[day], day, "status=" + disposition, "reason=" + reason)
+            continue
         report, status = day_report(os.path.join(runs, day))
         unknown |= report["total"] is None
+        status_known += report["total"] is not None
+        if anchors is not None:
+            print("ANCHOR", horizon[day], day,
+                  "status=" + ("UNKNOWN" if report["total"] is None else "STATUS_READ"),
+                  "population=" + json.dumps(report["population"]))
         print("DAY", day, "failure_rows=%s" % (report["total"] if report["total"] is not None else "UNKNOWN"),
               "reported_total=%s" % report["reported_total"],
               "providers=%d" % sum(v > 0 for v in report["providers"].values()),
@@ -604,9 +672,11 @@ def main(argv=None):
               "source=%s" % report["source"],
               "request_sample=%d" % sum(report["samples"].values()),
               "sample_complete=%s" % report["sample_complete"], "CAPPED" if report["capped"] else "")
-        if day == dates[-1]:
+        if anchors is None and day == dates[-1]:
             print("STATUS_SHAPE", json.dumps(shape(status)))
             print("FAILURE_AGGREGATES", json.dumps(report["aggregates"])[:8000])
+        elif anchors is not None and report["total"] is not None:
+            latest_readable = (day, shape(status), report["aggregates"])
         names = set(report["providers"]) | {key[0] for key in report["samples"]}
         for name in sorted(names)[:MAX_PROVIDERS]:
             number = report["providers"].get(name) if report["total"] is not None else None
@@ -614,7 +684,16 @@ def main(argv=None):
                 continue
             sample = ["%s/%s/%s x%d" % (*key[1:], n) for key, n in report["samples"].items() if key[0] == name][:16]
             by_provider[name][day] = (number, report["categories"].get(name, {}), sample)
-    print("PROVIDER_TABLE days=%d" % len(dates))
+    if anchors is not None:
+        if latest_readable is not None:
+            day, status_shape, aggregates = latest_readable
+            print("ANCHOR_REPORT_SUMMARY date=" + day)
+            print("STATUS_SHAPE", json.dumps(status_shape))
+            print("FAILURE_AGGREGATES", json.dumps(aggregates)[:8000])
+        print("ANCHOR_SUMMARY requested=%d exact_directories=%d status_known=%d" %
+              (len(dates), sum(value == "DIRECTORY" for value in states.values()), status_known))
+    print("PROVIDER_TABLE days=%d" %
+          (len(dates) if anchors is None else sum(value == "DIRECTORY" for value in states.values())))
     for name, history in sorted(by_provider.items(), key=lambda item: -len(item[1]))[:MAX_PROVIDERS]:
         last = max(history)
         number, categories, sample = history[last]
