@@ -1,0 +1,254 @@
+"""Read-only operator preparation for the existing protected Pi deployment.
+
+This never dispatches, contacts a Pi, or grants approval. A packet is an
+input convenience only; the protected workflow independently checks authority.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from pi_canary_acceptance import MAX_MANIFEST_BYTES, verify_canary_acceptance
+
+REPO = "yanniedog/AR-local"
+HOST_REPO = f"github.com/{REPO}"
+API = f"repos/{REPO}"
+NAMES = {
+    "AR_PI_CANARY_APPROVED_COMMIT": "target_commit",
+    "AR_PI_CANARY_MANIFEST_SHA256": "canary_manifest_sha256",
+    "AR_PI_CANARY_RELEASE_TAG": "canary_release_tag",
+    "AR_PI_APPROVED_PLAN": "approved_plan",
+}
+WORKFLOWS = ("pi-deploy-on-main.yml", "pi-quality-canary.yml")
+ACTIVE_STATES = ("in_progress", "queued", "requested", "waiting", "pending")
+
+
+def gh(*args: str) -> bytes:
+    exe = shutil.which("gh")
+    if not exe:
+        raise ValueError("GitHub CLI unavailable")
+    env = os.environ.copy()
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                 "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_REPO",
+                 "GH_CONFIG_DIR", "GH_DEBUG"):
+        env.pop(name, None)
+    env.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
+    result = subprocess.run(
+        [exe, *args], env=env, capture_output=True, check=True, timeout=20,
+    )
+    return result.stdout
+
+
+def api(endpoint: str, *args: str) -> bytes:
+    return gh("api", "--hostname", "github.com", "--method", "GET",
+              endpoint, *args)
+
+
+def main_ref() -> str:
+    # Reuse the independently reviewed, bounded, public HTTPS identity worker.
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("ar_local_public_main.py"))],
+        capture_output=True, check=True, timeout=16,
+    )
+    value = result.stdout.decode("ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError("Unknown main")
+    return value
+
+
+def variables(scope: str) -> dict[str, str]:
+    # Only the four non-secret approval identifiers leave the CLI process.
+    jq = "[.[] | select(" + " or ".join(
+        f".name == {json.dumps(name)}" for name in NAMES
+    ) + ")]"
+    args = ("--env", scope) if scope else ()
+    values = json.loads(gh("variable", "list", "--repo", HOST_REPO,
+                           *args, "--json", "name,value", "--jq", jq))
+    if not isinstance(values, list):
+        raise ValueError("Unknown approval inventory")
+    result = {}
+    for entry in values:
+        name, value = entry["name"], entry["value"]
+        if name not in NAMES or name in result or not isinstance(value, str):
+            raise ValueError("Unknown approval inventory")
+        result[name] = value
+    return result
+
+
+def active_runs(workflow: str, status: str) -> list[dict]:
+    # Complete paginated read: never infer no active run from the latest few.
+    raw = api(
+        f"{API}/actions/workflows/{workflow}/runs?per_page=100&status={status}",
+        "--paginate",
+        "--jq", '{total:.total_count,observed:(.workflow_runs|length),active:[.workflow_runs[] | select(.status != "completed") | {id,status}]}',
+    )
+    pages = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    if not pages or any(page["total"] != pages[0]["total"] for page in pages):
+        raise ValueError("Workflow inventory changed during read")
+    if sum(page["observed"] for page in pages) != pages[0]["total"]:
+        raise ValueError("Incomplete workflow inventory")
+    rows = [row for page in pages for row in page["active"]]
+    if len({row["id"] for row in rows}) != len(rows) or any(
+        not isinstance(row.get("id"), int) or not isinstance(row.get("status"), str)
+        for row in rows
+    ):
+        raise ValueError("Unknown workflow inventory")
+    return [{"workflow": workflow, **row} for row in rows]
+
+
+def snapshot() -> dict:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        main = pool.submit(main_ref)
+        environment = pool.submit(variables, "pi-production")
+        repository = pool.submit(variables, "")
+        return {
+            "main": main.result(),
+            "environment": environment.result(),
+            "repository": repository.result(),
+        }
+
+
+def active_snapshot() -> list[dict]:
+    # Filter to the documented nonterminal statuses, rather than paging through
+    # years of completed runs. This avoids expensive, irrelevant history scans.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        jobs = [pool.submit(active_runs, workflow, status)
+                for workflow in WORKFLOWS for status in ACTIVE_STATES]
+        rows = [run for job in jobs for run in job.result()]
+    return sorted(rows, key=lambda row: (row["workflow"], row["id"], row["status"]))
+
+
+def resolve(snap: dict) -> tuple[dict, list[str], list[str]]:
+    packet, missing, conflicts = {}, [], []
+    for name, field in NAMES.items():
+        env = snap["environment"].get(name)
+        repo = snap["repository"].get(name)
+        # Do not guess precedence for differing configured authorities.
+        if env is not None and repo is not None and env != repo:
+            conflicts.append(name)
+        elif not (env or repo):
+            missing.append(name)
+        else:
+            packet[field] = env or repo
+    return packet, missing, conflicts
+
+
+def verify_manifest(packet: dict, main: str) -> None:
+    target = packet["target_commit"]
+    tag = packet["canary_release_tag"]
+    digest = packet["canary_manifest_sha256"]
+    plan = packet["approved_plan"]
+    if target != main or tag in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
+        raise ValueError("Approval not bound to exact main")
+    if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (digest, plan)):
+        raise ValueError("Invalid approval digest")
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        release_job = pool.submit(api, f"{API}/releases/tags/{tag}")
+        ref_job = pool.submit(api, f"{API}/git/ref/tags/{tag}")
+        release, ref = json.loads(release_job.result()), json.loads(ref_job.result())
+    if (release["draft"] is not False or release["immutable"] is not True
+            or release["tag_name"] != tag or ref["ref"] != f"refs/tags/{tag}"):
+        raise ValueError("Release not immutable or tag mismatch")
+    obj = ref["object"]
+    for _ in range(8):
+        if obj["type"] != "tag":
+            break
+        sha = obj["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("Invalid tag object")
+        obj = json.loads(api(f"{API}/git/tags/{sha}"))["object"]
+    if obj["type"] != "commit" or obj["sha"] != target:
+        raise ValueError("Tag does not resolve to approved commit")
+    assets = [a for a in release["assets"] if a["name"] == "canary-acceptance.json"]
+    if len(assets) != 1:
+        raise ValueError("No unique acceptance asset")
+    asset = assets[0]
+    if (type(asset["id"]) is not int or type(asset["size"]) is not int
+            or not 0 < asset["size"] <= MAX_MANIFEST_BYTES):
+        raise ValueError("Invalid acceptance asset")
+    body = api(f"{API}/releases/assets/{asset['id']}",
+               "-H", "Accept: application/octet-stream")
+    if len(body) != asset["size"]:
+        raise ValueError("Acceptance asset length mismatch")
+    with tempfile.TemporaryDirectory(prefix="ar-pi-plan-") as directory:
+        path = Path(directory) / "canary-acceptance.json"
+        path.write_bytes(body)
+        verify_canary_acceptance(path, expected_sha256=digest,
+                                 expected_commit=target, expected_repository=REPO)
+
+
+def prepare() -> dict:
+    result = {
+        "state": "UNKNOWN", "deployment_ready": False, "dispatched": False,
+        "pi_observed": False, "root_plan_verified": False,
+        "next": "Restore read-only GitHub access and run this plan again.",
+    }
+    try:
+        snap = snapshot()
+        result["main"] = snap["main"]
+        packet, missing, conflicts = resolve(snap)
+        if conflicts:
+            return result | {"state": "APPROVAL_CONFLICT", "conflicts": conflicts,
+                             "next": "Deployment owner reconcile the differing exact approvals."}
+        if missing:
+            return result | {"state": "NO_APPROVED_PACKET", "missing": missing,
+                             "next": "Deployment owner prepare/reuse only eligible exact-main evidence and obtain the existing root-plan approval; no manual hash entry."}
+        if packet["target_commit"] != snap["main"]:
+            return result | {"state": "STALE_APPROVAL",
+                             "next": "Deployment owner obtain approval for current main; do not reuse stale authority."}
+        active = active_snapshot()
+        if active:
+            return result | {"state": "WAIT_ACTIVE", "active": active,
+                             "next": "Let the existing guarded operation finish; do not start another."}
+        try:
+            verify_manifest(packet, snap["main"])
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+            return result | {"state": "CANARY_UNVERIFIED",
+                             "next": "Deployment owner verify the exact immutable acceptance release."}
+        # Fresh bracket check after immutable evidence verification, not a new
+        # canary or Pi run. Existing protected workflow still rechecks all gates.
+        if snapshot() != snap or active_snapshot():
+            return result | {"state": "CHANGED", "next": "Evidence changed; run the plan again."}
+        return result | {
+            "state": "INPUTS_PREPARED",
+            "next": "Obtain the existing exact deployment authorization, then use the prepared dry-run command; dry run is not deployment acceptance.",
+            "dry_run_command": [
+                "gh", "workflow", "run", WORKFLOWS[0], "--repo", HOST_REPO,
+                "--ref", "main",
+                *[field for name, value in packet.items()
+                  for field in ("-f", f"{name}={value}")],
+                "-f", "confirm_deploy=DEPLOY_VERIFIED_CANARY", "-f", "dry_run=true",
+            ],
+        }
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    result = prepare()
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print(f"State: {result['state']}")
+        if "main" in result:
+            print(f"GitHub main: {result['main']}")
+        print(f"Next: {result['next']}")
+        if "dry_run_command" in result:
+            print("Prepared dry run (not executed): " + " ".join(result["dry_run_command"]))
+    return 0 if result["state"] == "INPUTS_PREPARED" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

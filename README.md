@@ -98,6 +98,29 @@ non-Windows hosts and redirected drives remain status-only. Git mutations are
 bound to the verified checkout and Git metadata directories, pinned during the
 operation. This is not a sandbox against privileged changes inside those directories.
 
+On the authenticated operator laptop, the single read-only preparation command is:
+
+```text
+npm run pi:update:plan
+```
+
+It checks current GitHub main and the four existing approval identifiers in
+parallel. If the exact-main approval packet is present, it checks active guarded
+operations and validates the immutable canary acceptance receipt before preparing
+the existing workflow's dry-run input command without manual hash entry.
+Missing, conflicting, stale or unverified evidence produces one next action
+(exit 2), not an instruction to manually collect hashes. Machine-readable output
+is available with `python ar_local_pi_update_plan.py --json`.
+
+This command never contacts the Pi, dispatches or deploys anything. A prepared
+packet is not deployment acceptance: installed/root-plan validity and expiry
+must still be verified by the existing protected process, and even a subsequent
+dry run requires its existing authorization. Do not start a second operation
+while a guarded operation is active; a pending run can be replaced by a later
+dispatch. Retain the exact run ID from any separately authorized dispatch;
+never blindly repeat it or infer it from a commit alone. Reuse only eligible
+evidence under [CDR quality audit reuse](docs/CDR_QUALITY_AUDIT_REUSE.md).
+
 Schedule option 5: on Windows it registers a Task Scheduler job with a **UTC
 calendar trigger** at **20:00 UTC** (DST-stable via XML). On Linux/Pi it installs a **user**
 crontab block with `CRON_TZ=UTC` and `20:00` daily, running `cdr_daily.py`

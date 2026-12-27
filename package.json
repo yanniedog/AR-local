@@ -23,6 +23,7 @@
     "ship:closeout:strict": "python ship_closeout_strict.py",
     "verify:local": "python verify_local.py",
     "verify:pi": "python verify_local.py --base-url=http://ar-local-pi5/ --history-mode=series --history-timeout-seconds=90",
+    "pi:update:plan": "python ar_local_pi_update_plan.py",
     "pi:deploy:verify": "python pi_deploy_verify.py --verify",
     "pi:deploy:verify:held-timers": "python pi_deploy_verify.py --verify --allow-unarmed-ingest-timers",
     "pi:post-activation-check": "python pi_post_activation_check.py",
