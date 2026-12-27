@@ -112,8 +112,11 @@ is present, it checks all four workflows sharing the guarded deployment
 concurrency group (including both backfills) and validates the immutable canary
 receipt, then prepares the workflow's dry-run command without manual hash entry.
 Missing, conflicting, stale or unverified evidence produces one next action
-(exit 2), with a safe diagnostic category for read errors. Machine-readable
-output is available with `python ar_local_pi_update_plan.py --json`.
+(exit 2), with a safe diagnostic category for read errors. The default output
+also lists the missing/conflicting approval identifier names or the active guarded
+workflow run IDs, when applicable, so no second command is needed. It never
+prints approval values in those HOLD states. Machine-readable output is available
+with `python ar_local_pi_update_plan.py --json`.
 
 This command never contacts the Pi, dispatches or deploys anything. A prepared
 packet is not deployment acceptance: installed/root-plan validity and expiry
