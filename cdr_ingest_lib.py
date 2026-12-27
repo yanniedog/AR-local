@@ -148,6 +148,7 @@ def _fetch_failure_fields(result: FetchResult) -> Dict[str, Any]:
         **({"classification_text": compact_failure_evidence(result.status, result.text)}
            if len(result.text or "") > 500 else {}),
         **({"validation_error": result.validation_error} if result.validation_error else {}),
+        **({"retry_cooldown": result.retry_cooldown.receipt()} if result.retry_cooldown else {}),
     }
 
 
@@ -1019,6 +1020,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     recovery = recover_transient_providers(
         banks_root, bank_work, run_one, log=log_ts,
+        cooldown_tracker=attempt_journal.retry_cooldowns,
         budget_seconds=0 if args.max_pages is not None or args.max_products is not None else 180.0,
     )
     disclosure_error = None

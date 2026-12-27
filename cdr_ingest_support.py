@@ -31,6 +31,7 @@ from cdr_product_classification import (
     normalize_cdr_product_category, pick_text, safe_url,
 )
 from cdr_raw_attempt_journal import RawAttemptJournal, utc_now as attempt_utc_now
+from cdr_retry_cooldown import OriginCooldown, strongest_cooldown, raw_retry_after_for_admission
 from cdr_register_validation import register_summary_error
 from cdr_compatibility import (
     _looks_like_html_gateway, classify_fetch_failure, parse_supported_versions,
@@ -258,6 +259,7 @@ class FetchResult:
     validation_error: Optional[str] = None
     partial_index: Optional[dict] = None
     body_sha256: Optional[str] = None
+    retry_cooldown: Optional[OriginCooldown] = None
 
     @cached_property
     def data(self) -> Any:
@@ -276,6 +278,7 @@ class HttpRequestResult:
     text: str
     retry_after: Optional[float]
     body_sha256: Optional[str]
+    retry_cooldown: Optional[OriginCooldown] = None
 
     def __iter__(self):
         yield self.status
@@ -327,6 +330,7 @@ def http_request(
     request_headers = {"User-Agent": DEFAULT_USER_AGENT, **(headers or {})}
     started_at = attempt_utc_now()
     response_headers: Mapping[str, str] = {}
+    response_received = False
     body = b""
     body_sha256: Optional[str] = None
     wire_bytes = 0
@@ -340,6 +344,7 @@ def http_request(
         response = request_https(url, request_headers, timeout=timeout)
         status = response.status
         response_headers = response.headers
+        response_received = True
         body = response.body
         body_sha256 = hashlib.sha256(body).hexdigest()
         wire_bytes = response.wire_bytes
@@ -347,7 +352,10 @@ def http_request(
         wire_sha256 = response.wire_sha256
         peer_ip = response.peer_ip
         redirects = response.redirects
-        retry_after = _parse_retry_after(response.headers.get("retry-after"))
+        try:
+            retry_after = _parse_retry_after(response.headers.get("retry-after"))
+        except (ValueError, TypeError, OverflowError):
+            retry_after = None  # invalid legacy parse is accounted as unknown by raw admission
         text = body.decode("utf-8", errors="replace")
         if status < 400 and _looks_like_html_gateway(text):
             # Wire status is 2xx, but the body is a gateway interstitial — not CDR JSON.
@@ -365,6 +373,8 @@ def http_request(
         outcome = "transport_error" if status == 599 else "policy_rejected"
 
     completed_at = attempt_utc_now()
+    completed_monotonic = time.monotonic() if attempt_journal is not None else None
+    cooldown = None
     if attempt_journal is not None:
         key = attempt_key or hashlib.sha256(
             f"{started_at}\0{url}".encode("utf-8")
@@ -389,7 +399,17 @@ def http_request(
             error_message=error_message,
             context=attempt_context,
         )
-    return HttpRequestResult(status, text, retry_after, body_sha256)
+        # Keep the capped legacy retry_after for original in-fetch behavior and
+        # journal compatibility. Cross-stage admission must independently use the
+        # actual raw header; a failed/ambiguous response provides no authority.
+        admission_delay, admission_known = raw_retry_after_for_admission(
+            response_headers, response_received=response_received, completed_utc=completed_at,
+        )
+        cooldown = attempt_journal.retry_cooldowns.observe(
+            url, retry_after=admission_delay, header_known=admission_known,
+            completed_monotonic=completed_monotonic,
+        )
+    return HttpRequestResult(status, text, retry_after, body_sha256, cooldown)
 
 
 def fetch_with_retries(
@@ -409,6 +429,7 @@ def fetch_with_retries(
     last_text = ""
     last_retry_after: Optional[float] = None
     last_body_sha256: Optional[str] = None
+    cooldown: Optional[OriginCooldown] = None
     max_retries = max(0, min(int(max_retries), DEFAULT_HTTP_POLICY.max_retries))
     timeout = max(0.001, min(float(timeout), DEFAULT_HTTP_POLICY.max_request_seconds))
     if deadline is None:
@@ -441,6 +462,7 @@ def fetch_with_retries(
             )
         status, text, retry_after = response
         last_body_sha256 = getattr(response, "body_sha256", None)
+        cooldown = strongest_cooldown(cooldown, getattr(response, "retry_cooldown", None))
         last_status, last_text = status, text
         last_retry_after = retry_after
         failure = classify_fetch_failure(status, text)
@@ -458,7 +480,7 @@ def fetch_with_retries(
                 retry_after=retry_after,
                 failure_category=None if (200 <= status < 300 and not gateway_html) else failure.category,
                 retryable=failure.retryable,
-                body_sha256=last_body_sha256,
+                body_sha256=last_body_sha256, retry_cooldown=cooldown,
             )
         if attempt > max_retries:
             break
@@ -479,7 +501,7 @@ def fetch_with_retries(
         ok=False, status=last_status, url=url, text=last_text, attempts=attempt,
         retry_after=last_retry_after,
         failure_category=failure.category, retryable=failure.retryable,
-        body_sha256=last_body_sha256,
+        body_sha256=last_body_sha256, retry_cooldown=cooldown,
     )
 
 
@@ -571,6 +593,7 @@ def fetch_cdr_json(
 
     last: Optional[FetchResult] = None
     substantive_failure: Optional[FetchResult] = None
+    cooldown: Optional[OriginCooldown] = None
     while queue and remaining > 0 and (deadline is None or time.monotonic() < deadline):
         v = queue.pop(0)
         if v in tried:
@@ -602,6 +625,7 @@ def fetch_cdr_json(
         remaining -= res.attempts
         total_attempts += res.attempts
         last = res
+        cooldown = strongest_cooldown(cooldown, res.retry_cooldown)
         data = res.data
         shape_error = response_shape_error(
             data, phase=str((attempt_context or {}).get("phase") or ""),
@@ -614,11 +638,13 @@ def fetch_cdr_json(
             partial_index = partial_index_evidence(data)
             if partial_index:
                 return FetchResult(True, res.status, url, res.text, attempts=total_attempts,
-                                   version=v, partial_index=partial_index, body_sha256=res.body_sha256)
+                                   version=v, partial_index=partial_index, body_sha256=res.body_sha256,
+                                   retry_cooldown=cooldown)
         if res.ok and data is not None and not has_cdr_errors(data) and shape_error is None:
             return FetchResult(
                 ok=True, status=res.status, url=url, text=res.text,
                 attempts=total_attempts, version=v, body_sha256=res.body_sha256,
+                retry_cooldown=cooldown,
             )
 
         # A subsequent unsupported-version probe must not hide the holder's
@@ -687,7 +713,7 @@ def fetch_cdr_json(
         attempts=total_attempts, retry_after=failure.retry_after,
         failure_category=failure.failure_category,
         retryable=failure.retryable, validation_error=failure.validation_error,
-        body_sha256=failure.body_sha256,
+        body_sha256=failure.body_sha256, retry_cooldown=cooldown,
     )
 
 

@@ -165,6 +165,8 @@ class RawAttemptJournal:
         self.lock_path = self.root / ".lock"
         self._fault_injector = fault_injector
         self._thread_lock = threading.Lock()
+        from cdr_retry_cooldown import RetryCooldownTracker
+        self.retry_cooldowns = RetryCooldownTracker(self.session_id)
 
     def _fault(self, stage: str) -> None:
         if self._fault_injector is not None:
