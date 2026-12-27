@@ -17,7 +17,7 @@ from cdr_atomic import atomic_write_json
 from cdr_compatibility import pagination_accounting_error, response_shape_error
 from cdr_http_policy import DEFAULT_HTTP_POLICY
 from cdr_ingest_support import extract_products
-from cdr_retry_cooldown import recovery_due, wait_fits_shared_budget
+from cdr_retry_cooldown import recovery_authority, recovery_due, wait_fits_shared_budget
 
 RECOVERY_SECONDS = 180.0
 RECOVERY_PROVIDERS = 12
@@ -167,15 +167,46 @@ def _wait_for_recovery(future, deadline, report, clock, sleep):
     return True
 
 
-def _dispatch_recovery_item(root, path, item, pending, rows, report, run_one, now, deadline, log):
+def _dispatch_recovery_item(root, path, item, pending, rows, report, run_one, now, deadline, log,
+                            *, clock, dispatch_authority):
+    receipt = None
+    if dispatch_authority is not None:
+        # Logging can block. Take the real launch decision sample after it,
+        # then use one immutable authority snapshot for both the check and receipt.
+        log(f"[banks] checking bounded recovery: {item[1]}")
+        now = clock()
+        if now >= deadline:
+            report["result"] = "budget_exhausted"
+            return False, rows
+        checked_at = now
+        authority = dispatch_authority(item[0], checked_at)
+        now = clock()
+        if not wait_fits_shared_budget(0, deadline - now):
+            report["result"] = "budget_exhausted"
+            return False, rows
+        if now < checked_at:
+            report["result"] = "recovery_clock_not_advanced"
+            return False, rows
+        if authority is None or (authority.not_before is not None and authority.not_before > now):
+            return True, rows  # Re-plan; no slot, attempt or receipt consumed.
+        receipt = {"kind": "holder_callback_admission", "provider": item[1],
+                   **authority.receipt(), "dispatch_decision_monotonic": now,
+                   "shared_deadline_monotonic": deadline}
     # Recompute share across remaining holders; retain all original in-fetch
     # delays. Never extend the global deadline or spend a slot before due.
     seconds = (deadline - now) / len(pending)
-    pending.remove(item)
     provider_deadline = min(deadline, now + seconds)
-    log(f"[banks] bounded recovery: {item[1]}")
+    if dispatch_authority is not None and provider_deadline <= now:
+        report["result"] = "budget_exhausted"
+        return False, rows
+    if dispatch_authority is None:
+        log(f"[banks] bounded recovery: {item[1]}")
+    pending.remove(item)
     report["attempted"].append(item[1])
     report["allocations"].append({"provider": item[1], "seconds": seconds})
+    if receipt is not None:
+        receipt["provider_deadline_monotonic"] = provider_deadline
+        report["dispatch_decisions"].append(receipt)
     try:
         run_one(item, recovery_deadline=provider_deadline)
         after = _read_failures(path)
@@ -196,6 +227,7 @@ def _run_recovery_loop(
     *,
     budget_seconds: float,
     admission_due: Callable[[dict, float], float | None] | None,
+    dispatch_authority: Callable | None,
     clock: Callable[[], float],
     sleep: Callable[[float], None],
     log: Callable[[str], None],
@@ -218,16 +250,9 @@ def _run_recovery_loop(
                 break
             continue
         item = ready
-        if admission_due is not None:
-            # Production revalidates actual authority and elapsed time before dispatch.
-            now = clock()
-            if now >= deadline:
-                report["result"] = "budget_exhausted"
-                break
-            if admission_due(item[0], now) != now:
-                continue
         completed, rows = _dispatch_recovery_item(root, path, item, pending, rows, report,
-                                                  run_one, now, deadline, log)
+                                                  run_one, now, deadline, log, clock=clock,
+                                                  dispatch_authority=dispatch_authority)
         if not completed:
             break
 
@@ -240,6 +265,7 @@ def _run_already_admitted_recovery_scheduler(
     log: Callable[[str], None],
     budget_seconds: float = RECOVERY_SECONDS,
     admission_due: Callable[[dict, float], float | None] | None = None,
+    dispatch_authority: Callable | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
@@ -251,7 +277,11 @@ def _run_already_admitted_recovery_scheduler(
     without manufacturing current-session transport authority.
     """
     path = root / "failures.jsonl"
+    if (admission_due is None) != (dispatch_authority is None):
+        raise ValueError("recovery admission and dispatch authority must be paired")
     report = {"attempted": [], "allocations": [], "budget_seconds": budget_seconds, "result": "not_needed"}
+    if dispatch_authority is not None:
+        report["dispatch_decisions"] = []
     try:
         rows = _read_failures(path)
     except (OSError, ValueError):
@@ -279,7 +309,7 @@ def _run_already_admitted_recovery_scheduler(
     _run_recovery_loop(
         root, work, rows, report, run_one,
         budget_seconds=budget_seconds, admission_due=admission_due,
-        clock=clock, sleep=sleep, log=log,
+        dispatch_authority=dispatch_authority, clock=clock, sleep=sleep, log=log,
     )
     try:
         report["remaining_failures"] = len(_read_failures(path))
@@ -305,7 +335,10 @@ def recover_transient_providers(
     def admission_due(brand, now):
         return recovery_due(cooldown_tracker, brand.get("endpoint_url"), now)
 
+    def dispatch_authority(brand, now):
+        return recovery_authority(cooldown_tracker, brand.get("endpoint_url"), now)
+
     return _run_already_admitted_recovery_scheduler(
         root, bank_work, run_one, log=log, budget_seconds=budget_seconds,
-        admission_due=admission_due, clock=clock, sleep=sleep,
+        admission_due=admission_due, dispatch_authority=dispatch_authority, clock=clock, sleep=sleep,
     )

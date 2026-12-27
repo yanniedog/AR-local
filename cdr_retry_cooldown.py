@@ -141,12 +141,20 @@ class RetryCooldownTracker:
             return self._observed.get(origin)
 
 
-def recovery_due(tracker, url, now):
-    """None means missing/invalid current-session authority; never retry it."""
+def recovery_authority(tracker, url, now):
+    """Snapshot the exact current-session authority used to decide admission."""
     if tracker is None or not math.isfinite(now) or now < 0:
         return None
     value = tracker.snapshot(url)
     if value is None or value.session != tracker.session or not value.known or now < value.observed_monotonic:
+        return None
+    return value
+
+
+def recovery_due(tracker, url, now):
+    """None means missing/invalid current-session authority; never retry it."""
+    value = recovery_authority(tracker, url, now)
+    if value is None:
         return None
     return max(now, value.not_before) if value.not_before is not None else now
 
