@@ -9,7 +9,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 
 from cdr_http_policy import DEFAULT_HTTP_POLICY, HttpPolicyError
-from cdr_raw_attempt_journal import RawAttemptJournal, utc_now as attempt_utc_now
+from cdr_raw_attempt_journal import RawAttemptJournal
 from cdr_retry_cooldown import OriginCooldown, cooldown_observation, retry_after_for_redirect_chain
 from cdr_compatibility import _looks_like_html_gateway
 
@@ -64,6 +64,7 @@ def http_request_attempt(
     timeout: float,
     request_https: Callable,
     user_agent: str,
+    attempt_utc_now: Callable[[], str],
     attempt_journal: Optional[RawAttemptJournal] = None,
     attempt_key: Optional[str] = None,
     attempt_context: Optional[Mapping[str, Any]] = None,

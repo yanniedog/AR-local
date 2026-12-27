@@ -28,7 +28,7 @@ from cdr_product_classification import (
     infer_dataset_from_structured_signals, is_record, normalize_category_token,
     normalize_cdr_product_category, pick_text, safe_url,
 )
-from cdr_raw_attempt_journal import RawAttemptJournal
+from cdr_raw_attempt_journal import RawAttemptJournal, utc_now as attempt_utc_now
 from cdr_retry_cooldown import OriginCooldown, strongest_cooldown
 from cdr_ingest_http_attempt import HttpRequestResult, MAX_RETRY_AFTER_SECONDS, _parse_retry_after, http_request_attempt
 from cdr_register_validation import register_summary_error
@@ -278,7 +278,7 @@ def http_request(
 ) -> HttpRequestResult:
     return http_request_attempt(
         url, headers, timeout=timeout, request_https=request_https,
-        user_agent=DEFAULT_USER_AGENT, attempt_journal=attempt_journal,
+        user_agent=DEFAULT_USER_AGENT, attempt_utc_now=attempt_utc_now, attempt_journal=attempt_journal,
         attempt_key=attempt_key, attempt_context=attempt_context,
     )
 
