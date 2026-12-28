@@ -74,6 +74,15 @@ def site_main(repo):
     need(len(rows)==2 and rows[1]=='refs/heads/main','cannot verify actual site main')
     return rows[0]
 
+def canary_budget(plan):
+    minutes=plan.get('canary_minutes',90)
+    need(type(minutes) is int and minutes in (90,150),'exact supported canary duration required')
+    if minutes==150:
+        need(isinstance(plan.get('verified_cache'),dict) and bool(plan['verified_cache'])
+             and plan.get('window_authorization') is None,'150-minute continuation requires genuine verified cache and ordinary natural window')
+    return minutes,6000 if minutes==90 else 9600
+
+
 def canary_scope(plan,source,operation):
     value={'target_commit':plan['target_commit'],'previous_commit':plan['previous_commit'],
         'source':str(source),'production':str(PRODUCTION),'data':str(DATA),'operation':str(operation),
@@ -82,15 +91,18 @@ def canary_scope(plan,source,operation):
         'interpreter':interpreter_binding()}
     if plan.get('verified_cache'):
         value['verified_cache']=plan['verified_cache']
+    minutes,_=canary_budget(plan)
+    if minutes!=90:value['canary_minutes']=minutes
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
 def selected_canary(plan,source,operation,plan_path):
+    _,runtime=canary_budget(plan)
     path=operation/'canary.json'
     if not path.exists():
         need(not operation.exists(),'retained incomplete canary operation requires exact review; no duplicate launch')
         cmd=queue_launch_command(interpreter_binding()['path'],safe_path(source/'pi_cdr_quality_activate.py'),
-                                 'upgrade-local-canary',safe_path(plan_path),6000)
-        D.run(cmd,timeout=6750,output=operation.parent/('local-canary-queue-'+str(time.time_ns())+'.txt'))
+                                 'upgrade-local-canary',safe_path(plan_path),runtime)
+        D.run(cmd,timeout=runtime+750,output=operation.parent/('local-canary-queue-'+str(time.time_ns())+'.txt'))
     need(path.is_file() and (operation/'canary-queue.json').is_file(),'actual retained queued canary proof unavailable')
     return path
 
@@ -99,7 +111,7 @@ def queue_launch_command(executable,script,action,path,runtime):
                            'installed trusted shared queue launcher unavailable')
     need(not re.search(r'(?:ar-local-queue-task-|shared-pi-task-)[0-9a-f]{32}\.service',Path('/proc/self/cgroup').read_text()),
          'outer dispatch must not nest an existing queue')
-    need((action=='upgrade-local-canary' and runtime==6000) or (action=='upgrade-local-prepare' and runtime==3600) or (action in ('upgrade-local-worker','recover-local') and runtime==2700),'exact local queue action/runtime differs')
+    need((action=='upgrade-local-canary' and runtime in (6000,9600)) or (action=='upgrade-local-prepare' and runtime==3600) or (action in ('upgrade-local-worker','recover-local') and runtime==2700),'exact local queue action/runtime differs')
     return [str(QUEUE),'--project','ar-local','--resource','ar-local','--mode','exclusive','--cpu-slots','2',
         '--max-runtime',str(runtime),'--wait-timeout','600','--',str(executable),'-B',str(script),action,'--plan',str(path)]
 
@@ -132,7 +144,8 @@ def actual_canary_child(plan,source,operation,*,deadline):
 def fresh_canary_worker(path):
     plan,plan_sha=bound_file(path,'ar-local-owner-local-upgrade-v1');commits(plan)
     source,site_source,operation=plan_paths(plan);binding=actual_queue_binding(idle=True)
-    need(binding['max_runtime']==6000 and not operation.exists(),'fresh exact admitted canary required')
+    minutes,runtime=canary_budget(plan)
+    need(binding['max_runtime']==runtime and not operation.exists(),'fresh exact admitted canary required')
     controlled_authority(plan,source)
     need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'],'exact current canary source required')
     disposition=plan.get('dispositions')
@@ -144,11 +157,15 @@ def fresh_canary_worker(path):
     cache=plan.get('verified_cache') or {}
     if cache:
         checked(cache)
+    if minutes==150:
+        from pi_cdr_quality_window import deadline
+        current=datetime.now(D.TZ)
+        need(deadline(current,None)-current>=timedelta(seconds=runtime),'insufficient ordinary natural window for full 150-minute continuation')
     args=argparse.Namespace(source=source,production=PRODUCTION,data_root=DATA,operation=operation,python=Path(sys.executable),
         expected_commit=plan['target_commit'],local_only=True,dispositions=Path(plan['dispositions']['path']) if plan.get('dispositions') else None,
-        verified_cache=Path(cache['path']) if cache else None,verified_cache_sha256=cache.get('sha256'),pressure_profile='legacy',hosted_quality=True,canary_minutes=90,
+        verified_cache=Path(cache['path']) if cache else None,verified_cache_sha256=cache.get('sha256'),pressure_profile='legacy',hosted_quality=True,canary_minutes=minutes,
         window_authorization=Path(ref['path']) if ref else None,window_authorization_sha256=ref.get('sha256'))
-    end=time.monotonic()+5900
+    end=time.monotonic()+runtime-100
     try:D.canary(args)
     finally:child=actual_canary_child(plan,source,operation,deadline=end)
     need(child is not None and actual_queue_binding(idle=True)==binding,'actual canary closure/admitting claim differs')
@@ -164,10 +181,11 @@ def validate_canary(plan,source,operation,path):
         reviewed=checked(disposition)
         need(reviewed==source/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'
              and D.source_files(source).get(reviewed.relative_to(source).as_posix())==disposition['sha256'],'historical disposition is not exact reviewed source')
+    minutes,runtime=canary_budget(plan)
     canary=read(path)
     queue=private_read(operation/'canary-queue.json');binding=queue['binding']
     need(queue.get('schema')=='ar-local-owner-canary-queue-v1' and queue.get('canary_sha256')==sha(path)
-         and queue.get('scope_sha256')==canary_scope(plan,source,operation) and binding.get('max_runtime')==6000,'actual admitted canary queue proof differs')
+         and queue.get('scope_sha256')==canary_scope(plan,source,operation) and binding.get('max_runtime')==runtime and canary.get('canary_minutes')==minutes,'actual admitted canary queue/duration proof differs')
     native_terminal(binding['unit']);claims=private_read(QUEUE_STATE)
     need(isinstance(claims.get('jobs'),list) and not any(j.get('unit')==binding['unit'] for j in claims['jobs']),'actual completed canary queue claim retained')
     child=actual_canary_child(plan,source,operation,deadline=time.monotonic()+10)
@@ -271,7 +289,7 @@ def actual_queue_binding(*,idle=False):
     need(len(rows)==1,'actual queue claim not unique')
     job=rows[0];pid=job.get('pid')
     need(job.get('project')=='ar-local' and job.get('mode')=='exclusive' and job.get('state')=='running'
-         and job.get('resources')==['ar-local'] and job.get('cpu_slots')==2 and job.get('max_duration_seconds') in (2700,3600,6000) and job.get('boot_id')==boot()
+         and job.get('resources')==['ar-local'] and job.get('cpu_slots')==2 and job.get('max_duration_seconds') in (2700,3600,6000,9600) and job.get('boot_id')==boot()
          and type(pid) is int and pid==os.getppid() and job.get('cgroup')==group and job.get('start_ticks')==ticks(pid)
          and re.fullmatch('[0-9a-f]{32}',job.get('invocation_id','')),'actual admitting exclusive AR-local queue identity differs')
     status=D.run(['/usr/bin/systemctl','show',unit,'-p','Id','-p','MainPID','-p','InvocationID','-p','ControlGroup','-p','ActiveState','-p','LoadState'],timeout=10)

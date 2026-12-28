@@ -110,8 +110,8 @@ jobs:
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" cdr_quality_cache.py)" = "$(printf '100644 blob f07778263c5aca01fe38744971c93a9a9a36cb61\tcdr_quality_cache.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate_checks.py)" = "$(printf '100644 blob 66a25ef9f89f79b7cf0521d8f4af57cd756ac05c\tpi_cdr_quality_activate_checks.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_checkout.py)" = "$(printf '100644 blob af57772c0055b069913991ef38cfce3455b1e7ca\tpi_cdr_quality_local_checkout.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_upgrade.py)" = "$(printf '100644 blob 3edd3d693c356fe8cf1092f8ed9afb71de6ceddc\tpi_cdr_quality_local_upgrade.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app.py)" = "$(printf '100644 blob 4c84ee7b2a71f7b7e1ca606a24f8efe4b52d7e93\tgenuine_app.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_upgrade.py)" = "$(printf '100644 blob dca619b21ab04803c3b99908f8ededcfb1f76ff0\tpi_cdr_quality_local_upgrade.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app.py)" = "$(printf '100644 blob ccef9c6b9366f0dea9d0951eae9005ecf6264962\tgenuine_app.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/prepare_release_input.py)" = "$(printf '100644 blob 38f190e2498fc320321c053bb66619a942b7f747\ttools/pi_upgrade/prepare_release_input.py')"
 
       - name: Actual native in-place checkout and interruption recovery

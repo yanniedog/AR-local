@@ -102,7 +102,7 @@ def revision_identity(manifest,index,manifest_sha256):
     return head
 
 # The native observer source is not a candidate-supplied self-assertion.
-OBSERVER_SHA='18f8cdec86021e35a80be0fa2feb41252f4c900becdc8eaecdf10e03cac5f3d4'
+OBSERVER_SHA='7037f51ff9a944d75ed9092a8f9611603e99c4dc1beffd50308b55375db20a58'
 
 def validate_native_phase_chain(binding, *, app_commit, checked):
     """Parse actual phase receipts and their retained original/native artifacts.
@@ -149,10 +149,34 @@ def validate_native_phase_chain(binding, *, app_commit, checked):
             detail=item['native_details']
             need(detail['sha256']==p['details_sha'] and checked(detail).stat().st_size==m['files']['details']['bytes'],'actual native compressed details differ')
             core_path=checked(item['core']);bundle_path=checked(item['native_core_bundle'])
-            need(0<bundle_path.stat().st_size<=64*1024*1024,'actual native core bundle exceeds bounded read')
+            # The original core cap is unchanged; native cache wraps that raw text with bounded metadata.
+            meta_limit=512*1024
+            wrapper_prefix='{"meta":';wrapper_divider=',"core":'
+            wrapper_limit=64*1024*1024+meta_limit+len((wrapper_prefix+wrapper_divider+'}').encode('utf-8'))
+            need(0<bundle_path.stat().st_size<=wrapper_limit,'actual native core bundle exceeds bounded wrapper read')
             with gzip.open(core_path,'rb') as stream:core_text=stream.read(64*1024*1024+1)
             need(0<len(core_text)<=64*1024*1024,'actual core original exceeds bounded expanded read')
-            native_bundle=json.loads(bundle_path.read_bytes())
+            bundle_text=bundle_path.read_bytes().decode('utf-8','strict')
+            need(bundle_text.startswith(wrapper_prefix),'actual native core wrapper format differs')
+            def unique_pairs(pairs):
+                obj={}
+                for key,value in pairs:
+                    need(key not in obj,'duplicate native core wrapper JSON key')
+                    obj[key]=value
+                return obj
+            decoder=json.JSONDecoder(object_pairs_hook=unique_pairs)
+            metadata,meta_end=decoder.raw_decode(bundle_text,len(wrapper_prefix))
+            need(bundle_text.startswith(wrapper_divider,meta_end) and 0<len(bundle_text[len(wrapper_prefix):meta_end].encode('utf-8'))<=meta_limit,
+                 'actual native core wrapper metadata exceeds bounded read')
+            core_start=meta_end+len(wrapper_divider)
+            need(bundle_text.endswith('}') and 0<len(bundle_text[core_start:-1].encode('utf-8'))<=64*1024*1024,
+                 'actual native core wrapper core span exceeds bounded expanded read')
+            core_json_start=core_start
+            while core_json_start<len(bundle_text)-1 and bundle_text[core_json_start] in ' \t\r\n':core_json_start+=1
+            core_value,core_end=decoder.raw_decode(bundle_text,core_json_start)
+            need(core_end<=len(bundle_text)-1 and all(ch in ' \t\r\n' for ch in bundle_text[core_end:-1]),
+                 'actual native core wrapper fields differ')
+            native_bundle={'meta':metadata,'core':core_value}
             need(native_bundle['meta']['coreSha']==p['core_sha'] and native_bundle['meta']['manifest']==m
                  and native_bundle['core']==json.loads(core_text),'actual native core bundle differs from selected original')
             need(p['details_bytes']==m['files']['details']['bytes'],'actual observed details size differs')
