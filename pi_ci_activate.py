@@ -700,9 +700,23 @@ def local_profile(context):
     return context['sealed'].get('qualification_profile')=='local-only-v1'
 
 
-def local_git_args(repo,*args,file_transport=False):
+def local_checkout_owner(owner=None):
     import pwd
-    pi=pwd.getpwnam('pi')
+    if owner is None:return pwd.getpwnam('pi')
+    # Explicit ordinary UID1000 identity is only for the genuine disposable
+    # native primitive qualification. Production calls always use fixed pi.
+    actual=pwd.getpwuid(1000)
+    if (owner!=actual or os.geteuid()!=0 or os.environ.get('GITHUB_ACTIONS')!='true'
+            or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted'
+            or Path('/proc/self/cgroup').read_text().strip()!='0::/system.slice/ar-local-native-checkout-rehearsal.service'
+            or Path('/etc/ar-local').exists()
+            or not Path('/srv/ar-local-native-checkout-rehearsal/control').is_dir()):
+        raise ValueError('explicit checkout identity is restricted to disposable native qualification')
+    return actual
+
+
+def local_git_args(repo,*args,file_transport=False,owner=None):
+    pi=local_checkout_owner(owner)
     if repo not in (PRODUCTION,SITE) or release.canonical(repo)!=repo:
         raise ValueError('local checkout must be a fixed canonical production root')
     return ['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
@@ -712,15 +726,15 @@ def local_git_args(repo,*args,file_transport=False):
             '-c','protocol.file.allow='+('always' if file_transport else 'never'),'-C',str(repo),*map(str,args)]
 
 
-def local_readback(repo,commit,expected,guard):
+def local_readback(repo,commit,expected,guard,*,owner=None):
     guard()
-    if command(local_git_args(repo,'rev-parse','--show-toplevel'),timeout=10).stdout.strip()!=str(repo):
+    if command(local_git_args(repo,'rev-parse','--show-toplevel',owner=owner),timeout=10).stdout.strip()!=str(repo):
         raise ValueError('actual local repository root differs')
-    if command(local_git_args(repo,'rev-parse','HEAD'),timeout=10).stdout.strip()!=commit:
+    if command(local_git_args(repo,'rev-parse','HEAD',owner=owner),timeout=10).stdout.strip()!=commit:
         raise ValueError('actual local code commit differs')
-    if command(local_git_args(repo,'status','--porcelain=v1','--untracked-files=no'),timeout=30).stdout:
+    if command(local_git_args(repo,'status','--porcelain=v1','--untracked-files=no',owner=owner),timeout=30).stdout:
         raise ValueError('actual local tracked source is dirty')
-    rows=command(local_git_args(repo,'ls-files','--stage','-z'),timeout=30).stdout.split(chr(0))
+    rows=command(local_git_args(repo,'ls-files','--stage','-z',owner=owner),timeout=30).stdout.split(chr(0))
     if rows.pop()!='':raise ValueError('actual local tracked inventory truncated')
     actual=set()
     for row in rows:
@@ -775,19 +789,19 @@ def local_macro_lock():
         os.close(fd);raise
 
 
-def local_checkout(context,backend,repo,which,commit,label,*,rollback=False):
+def local_checkout(context,backend,repo,which,commit,label,*,rollback=False,owner=None):
     guard=backend.rollback_guard if rollback else backend.guard
     refs=release.read(Path(context['sealed']['evidence']['local_recovery']['path']),
                       context['sealed']['evidence']['local_recovery']['sha256'])['evidence']
     ref=refs[which];bundle=release.protected(Path(ref['path']))
     if release.sha(bundle,guard)!=ref['sha256']:raise ValueError('approved local code bundle changed')
     # Original D027 mechanism; no force, overwrite ignored, Git clean, root Git.
-    monitored_worker(local_git_args(repo,'fetch','--no-tags','--no-write-fetch-head',bundle,'HEAD',file_transport=True),
+    monitored_worker(local_git_args(repo,'fetch','--no-tags','--no-write-fetch-head',bundle,'HEAD',file_transport=True,owner=owner),
                      backend.binding,guard,context['work']/(label+'-fetch.log'),backend.monitor,timeout=300)
     if os.path.lexists(repo/'.git/index.lock'):raise ValueError('local Git index lock appeared before checkout')
     release.write(context['work']/(label+'-checkout-intent.json'),
                   {'repo':str(repo),'commit':commit,'index_lock_absent_at_ns':time.time_ns()})
-    monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',commit),
+    monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',commit,owner=owner),
                      backend.binding,guard,context['work']/(label+'-checkout.log'),backend.monitor,timeout=300)
 
 
@@ -804,8 +818,8 @@ def local_switch_paths(repo,old_files,new_files):
             raise ValueError('candidate new tracked name collides with existing local state')
 
 
-def local_tree_entries(repo,commit,expected):
-    rows=command(local_git_args(repo,'ls-tree','-r','-z',commit),timeout=30).stdout.split(chr(0))
+def local_tree_entries(repo,commit,expected,*,owner=None):
+    rows=command(local_git_args(repo,'ls-tree','-r','-z',commit,owner=owner),timeout=30).stdout.split(chr(0))
     if rows.pop()!='':raise ValueError('approved Git tree inventory truncated')
     result={}
     for row in rows:
@@ -817,7 +831,7 @@ def local_tree_entries(repo,commit,expected):
     return result
 
 
-def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,new_files,label):
+def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,new_files,label,*,owner=None):
     """Restore only approved tracked paths when an interrupted checkout left a mixed tree."""
     guard=backend.rollback_guard
     guard()
@@ -826,8 +840,7 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
         # Only an index lock created after our durable, named checkout intent
         # may be removed, after the native observer proves no worker remains.
         from pi_ci_resources import members
-        import pwd
-        pi=pwd.getpwnam('pi')
+        pi=local_checkout_owner(owner)
         intent=release.read(context['work']/('forward-'+prefix+'-checkout-intent.json'))
         info=lock.lstat()
         if (intent.get('repo')!=str(repo) or intent.get('commit')!=target
@@ -841,8 +854,8 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
                           '--','/usr/bin/rm','--',str(lock)],backend.binding,guard,
                          context['work']/(label+'-index-lock.log'),backend.monitor,timeout=10)
         if os.path.lexists(lock):raise ValueError('local Git lock closure failed')
-    old=local_tree_entries(repo,previous,old_files);new=local_tree_entries(repo,target,new_files)
-    rows=command(local_git_args(repo,'ls-files','--stage','-z'),timeout=30).stdout.split(chr(0))
+    old=local_tree_entries(repo,previous,old_files,owner=owner);new=local_tree_entries(repo,target,new_files,owner=owner)
+    rows=command(local_git_args(repo,'ls-files','--stage','-z',owner=owner),timeout=30).stdout.split(chr(0))
     if rows.pop()!='':raise ValueError('partial local index inventory truncated')
     index={}
     for row in rows:
@@ -869,8 +882,7 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
         if name not in old and name not in index:orphan.append(name)
     # The durable switch intent follows the no-collision preflight. Only target-
     # added exact candidate bytes absent from the index can be checkout leftovers.
-    import pwd
-    pi=pwd.getpwnam('pi')
+    pi=local_checkout_owner(owner)
     for name in orphan:
         guard();path=repo/name
         if path.resolve()!=path or release.sha(path,guard)!=new_files[name]:
@@ -881,12 +893,12 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
                          context['work']/(label+'-orphan-'+hashlib.sha256(name.encode()).hexdigest()+'.log'),backend.monitor,timeout=10)
     restore=sorted(name for name in changed if name in old or name in index)
     if restore:
-        monitored_worker(local_git_args(repo,'restore','--source='+previous,'--staged','--worktree','--',*restore),
+        monitored_worker(local_git_args(repo,'restore','--source='+previous,'--staged','--worktree','--',*restore,owner=owner),
                          backend.binding,guard,context['work']/(label+'-restore.log'),backend.monitor,timeout=300)
-    if command(local_git_args(repo,'rev-parse','HEAD'),timeout=10).stdout.strip()!=previous:
-        monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',previous),
+    if command(local_git_args(repo,'rev-parse','HEAD',owner=owner),timeout=10).stdout.strip()!=previous:
+        monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',previous,owner=owner),
                          backend.binding,guard,context['work']/(label+'-head.log'),backend.monitor,timeout=300)
-    local_readback(repo,previous,old_files,guard)
+    local_readback(repo,previous,old_files,guard,owner=owner)
 
 
 def local_inverse(context,backend,state,label):

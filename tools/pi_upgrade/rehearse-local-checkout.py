@@ -27,7 +27,7 @@ def main():
     production=Path('/srv/ar-local')
     need(not os.path.lexists(work) and not os.path.lexists(production) and not Path('/etc/ar-local').exists(),'refusing existing production or rehearsal root')
     need(a.source.resolve()==a.source and a.source.is_dir() and a.previous!=a.target and all(len(x)==40 and all(c in '0123456789abcdef' for c in x) for x in (a.previous,a.target)),'exact distinct source commits required')
-    pi=pwd.getpwnam('pi');need(pi.pw_uid==1000,'actual ordinary pi UID differs')
+    pi=pwd.getpwuid(1000);need(pi.pw_uid==1000 and pi.pw_gid>0 and pwd.getpwnam(pi.pw_name)==pi,'actual ordinary UID/GID differs')
     work.mkdir(mode=0o755);control=work/'control';control.mkdir(mode=0o755)
     for name in ('pi_ci_activate.py','pi_ci_release.py','pi_ci_resources.py'):
         raw=(a.source/name).read_bytes()
@@ -87,16 +87,16 @@ def main():
         recovery=work/'code-recovery.json';release.write(recovery,{'evidence':refs})
         production.mkdir(mode=0o755);repo=activate.PRODUCTION;repo.mkdir(mode=0o755);os.chown(repo,pi.pw_uid,pi.pw_gid)
         # Ordinary Git initialization/import in the actual new disposable root.
-        activate.monitored_worker(activate.local_git_args(repo,'init','--template=/dev/null'),binding,guard,work/'init.log',observer,timeout=30)
+        activate.monitored_worker(activate.local_git_args(repo,'init','--template=/dev/null',owner=pi),binding,guard,work/'init.log',observer,timeout=30)
         context={'work':work,'sealed':{'evidence':{'local_recovery':{'path':str(recovery),'sha256':release.sha(recovery,guard)}}}}
-        activate.local_checkout(context,backend,repo,'producer_predecessor',a.previous,'initial')
+        activate.local_checkout(context,backend,repo,'producer_predecessor',a.previous,'initial',owner=pi)
         old,new=maps['predecessor'],maps['candidate']
-        activate.local_readback(repo,a.previous,old,guard);activate.local_switch_paths(repo,old,new)
+        activate.local_readback(repo,a.previous,old,guard,owner=pi);activate.local_switch_paths(repo,old,new)
         inode=release.identity(repo)
-        activate.local_checkout(context,backend,repo,'producer_candidate',a.target,'normal-forward')
-        activate.local_readback(repo,a.target,new,guard)
-        activate.local_checkout(context,backend,repo,'producer_predecessor',a.previous,'normal-inverse',rollback=True)
-        activate.local_readback(repo,a.previous,old,guard);activate.local_switch_paths(repo,old,new)
+        activate.local_checkout(context,backend,repo,'producer_candidate',a.target,'normal-forward',owner=pi)
+        activate.local_readback(repo,a.target,new,guard,owner=pi)
+        activate.local_checkout(context,backend,repo,'producer_predecessor',a.previous,'normal-inverse',rollback=True,owner=pi)
+        activate.local_readback(repo,a.previous,old,guard,owner=pi);activate.local_switch_paths(repo,old,new)
         need(release.identity(repo)==inode,'actual in-place checkout changed root identity')
         # Observe a real close-write of a target-added source path, then signal
         # only its own live actual Git process via pidfd. No manual fake files.
@@ -110,7 +110,7 @@ def main():
             need(libc.inotify_add_watch(fd,os.fsencode(repo),0x00000008)>=0,'native close-write watch unavailable')
             release.write(work/'forward-producer-checkout-intent.json',{'repo':str(repo),'commit':a.target,'index_lock_absent_at_ns':time.time_ns()})
             with (work/'interrupted-checkout.log').open('xb') as log:
-                proc=subprocess.Popen(activate.local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',a.target),env=activate.ENV,cwd='/',stdin=subprocess.DEVNULL,stdout=log,stderr=log,close_fds=True)
+                proc=subprocess.Popen(activate.local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',a.target,owner=pi),env=activate.ENV,cwd='/',stdin=subprocess.DEVNULL,stdout=log,stderr=log,close_fds=True)
                 observer.worker_active=True;pidfd=os.pidfd_open(proc.pid)
                 until=time.monotonic()+10
                 while time.monotonic()<until and proc.poll() is None and observed is None:
@@ -137,10 +137,10 @@ def main():
             if pidfd is not None:os.close(pidfd)
             os.close(fd)
         need(not (resources.members(group)-set(observer.excluded)),'owned interrupted worker not closed')
-        activate.local_recover_partial(context,backend,repo,'producer',a.previous,a.target,old,new,'real-interruption')
-        activate.local_readback(repo,a.previous,old,guard);activate.local_switch_paths(repo,old,new)
+        activate.local_recover_partial(context,backend,repo,'producer',a.previous,a.target,old,new,'real-interruption',owner=pi)
+        activate.local_readback(repo,a.previous,old,guard,owner=pi);activate.local_switch_paths(repo,old,new)
         need(release.identity(repo)==inode,'actual inverse root identity differs')
-        receipt={'schema':'ar-local-native-checkout-primitive-v1','result':'PASS_ACTUAL_NATIVE_PRIMITIVE_ONLY','previous':a.previous,'target':a.target,'uid':pi.pw_uid,'interrupted_actual_path':observed,'previous_tracked':len(old),'target_tracked':len(new),'bundle_sha256':{k:v['sha256'] for k,v in refs.items()},'root_identity':inode,'macro_state':'NOT_EXERCISED_NO_GENUINE_HOST_STATE','full_admission':'NOT_ASSESSED'}
+        receipt={'schema':'ar-local-native-checkout-primitive-v1','result':'PASS_ACTUAL_NATIVE_PRIMITIVE_ONLY','previous':a.previous,'target':a.target,'uid':pi.pw_uid,'gid':pi.pw_gid,'ordinary_account':pi.pw_name,'interrupted_actual_path':observed,'previous_tracked':len(old),'target_tracked':len(new),'bundle_sha256':{k:v['sha256'] for k,v in refs.items()},'root_identity':inode,'macro_state':'NOT_EXERCISED_NO_GENUINE_HOST_STATE','full_admission':'NOT_ASSESSED'}
         guard()
         retained=work/'production-retained';need(not os.path.lexists(retained),'unexpected retained root')
         production.rename(retained)
