@@ -14,6 +14,7 @@ import importlib.metadata
 import json
 import platform
 import re
+import stat
 import shutil
 import sqlite3
 import subprocess
@@ -106,7 +107,7 @@ def file_record(path: Path) -> dict:
     return {"sha256": sha(path), "bytes": path.stat().st_size}
 
 
-def worker_options(command: list[str]) -> dict:
+def worker_options(command: list[str], *, local_only=False) -> dict:
     """Parse the actual unambiguous worker argv, including --option=value."""
     allowed = {"--source", "--production", "--data-root", "--operation", "--python",
                "--dispositions", "--verified-cache", "--verified-cache-sha256"}
@@ -114,6 +115,9 @@ def worker_options(command: list[str]) -> dict:
     while offset < len(command):
         option, separator, value = command[offset].partition("=")
         offset += 1
+        if local_only and option == "--local-only" and not separator and option not in values:
+            values[option] = True
+            continue
         if option not in allowed or option in values:
             raise ValueError("unknown or duplicate original canary worker option")
         if not separator:
@@ -126,10 +130,71 @@ def worker_options(command: list[str]) -> dict:
         values[option] = value
     if not {"--source", "--production", "--data-root", "--operation", "--python"} <= values.keys():
         raise ValueError("complete original canary worker arguments required")
+    if local_only and values.get("--local-only") is not True:
+        raise ValueError("actual original local-only canary flag required")
     return values
 
 
-def origin_evidence(source: Path, operation: Path, expected_commit: str) -> dict:
+LOCAL_EVIDENCE = {"resources.json", "canary-service.txt", "canary-unit.json",
+                  "phase-01-source-snapshot.json", "phase-03-source-audit.json", "queue.log"}
+
+
+def local_origin_proof(operation, source, expected_commit, resources, queue_log, *, original_operation=None):
+    marker = read(operation / "canary-unit.json")
+    child = marker.get("unit", "")
+    if (not re.fullmatch(r"ar-local-quality-canary-[0-9a-f]{12}\.service", child)
+            or marker.get("schema_version") != 1 or marker.get("source") != str(source)
+            or marker.get("operation") != str(original_operation or operation) or marker.get("expected_commit") != expected_commit
+            or resources.get("cgroup") != "/sys/fs/cgroup/system.slice/" + child
+            or resources.get("workload_started") is not True or resources.get("group_clean") is not True
+            or resources.get("result") != "FAIL" or resources.get("reason") != "RuntimeError: workload_timeout"):
+        raise ValueError("actual closed local-only timeout and unit identity required")
+    for phase in ("01-source-snapshot", "03-source-audit"):
+        item = read(operation / ("phase-" + phase + ".json"))
+        if item.get("phase") != phase or not isinstance(item.get("monotonic_ns"), int):
+            raise ValueError("actual original local-only audit phase proof missing")
+    # A completed result never becomes success here, and a failed origin only
+    # contributes independently complete per-source calculations.
+    for path in (queue_log, operation / "canary-service.txt"):
+        if path.stat().st_size > 16 * 1024**2:
+            raise ValueError("actual local terminal output exceeds bound")
+        sha(path)
+    log = queue_log.read_text(encoding="utf-8")
+    service = (operation / "canary-service.txt").read_text(encoding="utf-8")
+    units = re.findall(r"^Running as unit: (ar-local-queue-task-[0-9a-f]{32}\.service); invocation ID: ([0-9a-f]{32})$", log, re.M)
+    if (len(units) != 1 or f"Running as unit: {child}" not in service
+            or "Finished with result: exit-code" not in log
+            or "Finished with result: exit-code" not in service
+            or "status=2/INVALIDARGUMENT" not in log or "status=2/INVALIDARGUMENT" not in service):
+        raise ValueError("actual failed local-only queue/child terminal logs required")
+    return {"queue_unit": units[0][0], "queue_invocation": units[0][1], "child_unit": child}
+
+
+def local_origin_closed(proof):
+    # Only the ordinary owner of the actual Pi can seal this origin. No sudo,
+    # mutation or active source read; reopen later checks immutable raw proof.
+    from pi_cdr_quality_local_upgrade import native_terminal, private_read, QUEUE_STATE
+    import os
+    if os.geteuid() != 1000 or sys.platform != "linux":
+        raise ValueError("actual ordinary Pi owner required to seal local cache")
+    queue = proof["queue_unit"]
+    child = proof["child_unit"]
+    manager = native_terminal(queue)
+    observed = subprocess.run(["/usr/bin/systemctl", "show", child, "-p", "Id", "-p", "LoadState",
+                               "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup"],
+                              capture_output=True, text=True, timeout=10)
+    state = dict(x.split("=", 1) for x in observed.stdout.splitlines() if "=" in x)
+    if (observed.returncode not in (0, 1) or state.get("Id") != child
+            or state.get("LoadState") != "not-found" or state.get("ActiveState") != "inactive"
+            or state.get("MainPID") != "0" or state.get("ControlGroup") != ""
+            or manager.get("LoadState") != "not-found" or manager.get("MainPID") != "0"
+            or any((Path("/sys/fs/cgroup/system.slice") / unit).exists() for unit in (queue, child))
+            or any(row.get("unit") == queue for row in private_read(QUEUE_STATE)["jobs"])):
+        raise ValueError("actual original owned local queue and child closure unavailable")
+    return {"queue": manager, "child": state, "cgroups_absent": True, "queue_claim_absent": True}
+
+
+def origin_evidence(source: Path, operation: Path, expected_commit: str, *, local_queue_log=None) -> dict:
     if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
         raise ValueError("exact original commit required")
     if (git(source, "rev-parse", "HEAD").decode().strip() != expected_commit
@@ -142,14 +207,27 @@ def origin_evidence(source: Path, operation: Path, expected_commit: str) -> dict
             or command[1:4] != ["-B", str(source / "pi_cdr_quality_activate.py"), "canary-worker"]
             or Path(command[0]).resolve() != Path(sys.executable).resolve()):
         raise ValueError("closed supervised original canary command required")
-    options = worker_options(command)
+    options = worker_options(command, local_only=local_queue_log is not None)
     for option, value in (("--source", str(source)), ("--operation", str(operation))):
         if options[option] != value:
             raise ValueError("original canary command does not bind the supplied paths")
     if Path(options["--python"]).resolve() != Path(sys.executable).resolve():
         raise ValueError("original canary test interpreter differs from the sealing runtime")
     from pi_cdr_quality_activate import source_files
-    tests = canary_test_result(operation, source, expected_commit, source_files(source), resources=resources)
+    if local_queue_log is None:
+        tests = canary_test_result(operation, source, expected_commit, source_files(source), resources=resources)
+        evidence = {"suite": file_record(operation / "pytest-suite.json"),
+                    "tests": {key: tests[key] for key in ("result", "tests", "failures", "errors", "skipped")}}
+    else:
+        info = local_queue_log.lstat()
+        if (local_queue_log.parent != operation.parent or local_queue_log.resolve() != local_queue_log
+                or not stat.S_ISREG(info.st_mode) or info.st_uid != 1000 or info.st_nlink != 1 or info.st_mode & 0o077
+                or not re.fullmatch(r"local-canary-queue-[0-9]+\.txt", local_queue_log.name)
+                or options.get("--production") != "/srv/ar-local/AR-local"
+                or options.get("--data-root") != "/srv/ar-local/data"):
+            raise ValueError("exact original local queue output required")
+        proof = local_origin_proof(operation, source, expected_commit, resources, local_queue_log)
+        evidence = {"kind": "genuine-local-timeout-v1", "proof": proof, "closure": local_origin_closed(proof)}
     files = semantics(source)
     blobs = {}
     for name in [*files, "pi_cdr_quality_activate.py"]:
@@ -160,13 +238,12 @@ def origin_evidence(source: Path, operation: Path, expected_commit: str) -> dict
     return {"commit": expected_commit, "source": str(source), "operation": str(operation),
             "worker_options": options,
             "resource_result": resources["result"], "resource_reason": resources.get("reason"),
-            "suite": file_record(operation / "pytest-suite.json"),
-            "tests": {key: tests[key] for key in ("result", "tests", "failures", "errors", "skipped")},
+            **evidence,
             "semantics": files, "git_blobs": blobs, "runtime": runtime_identity(),
             "runtime_provenance": "measured_at_seal; operator_attests_unchanged_since_original_run"}
 
 
-def seal_cache(source: Path, operation: Path, output: Path, expected_commit: str, *, attest_closed: bool) -> dict:
+def seal_cache(source: Path, operation: Path, output: Path, expected_commit: str, *, attest_closed: bool, local_queue_log=None) -> dict:
     if not attest_closed:
         raise ValueError("operator attestation of the closed protected origin is required")
     for path in (source, operation, output):
@@ -175,16 +252,21 @@ def seal_cache(source: Path, operation: Path, output: Path, expected_commit: str
     if any(a == b or a in b.parents or b in a.parents
            for i, a in enumerate((source, operation, output)) for b in (source, operation, output)[i + 1:]):
         raise ValueError("cache output and origin directories must be separate")
-    origin = origin_evidence(source, operation, expected_commit)
-    from pi_cdr_pytest_proof import evidence_names, validate_suite
-    suite = validate_suite(operation, expected_commit, source=source)
-    names = ["resources.json", "canary-service.txt", *evidence_names(suite)]
-    evidence = {name: file_record(relative(operation, name)) for name in names}
+    origin = origin_evidence(source, operation, expected_commit, local_queue_log=local_queue_log)
+    if local_queue_log is None:
+        from pi_cdr_pytest_proof import evidence_names, validate_suite
+        suite = validate_suite(operation, expected_commit, source=source)
+        names = ["resources.json", "canary-service.txt", *evidence_names(suite)]
+        paths = {name: relative(operation, name) for name in names}
+    else:
+        paths = {name: relative(operation, name) for name in LOCAL_EVIDENCE - {"queue.log"}}
+        paths["queue.log"] = local_queue_log
+    evidence = {name: file_record(path) for name, path in paths.items()}
     output.mkdir(parents=True, exist_ok=False)
     for name in evidence:
         (output / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(operation / name, output / name)
-        if file_record(output / name) != evidence[name] or file_record(operation / name) != evidence[name]:
+        shutil.copyfile(paths[name], output / name)
+        if file_record(output / name) != evidence[name] or file_record(paths[name]) != evidence[name]:
             raise ValueError("origin evidence changed while sealing")
     # database_view recovers journals only in a verified private copy. SQLite
     # backup produces one complete DB; copying an index.sqlite alone loses WAL.
@@ -206,8 +288,8 @@ def seal_cache(source: Path, operation: Path, output: Path, expected_commit: str
     if not entries:
         raise ValueError("origin has no complete exact-version source audits")
     # Close the provenance fence after reading the cache, not just before it.
-    if (origin_evidence(source, operation, expected_commit) != origin
-            or any(file_record(operation / name) != expected for name, expected in evidence.items())):
+    if (origin_evidence(source, operation, expected_commit, local_queue_log=local_queue_log) != origin
+            or any(file_record(paths[name]) != expected for name, expected in evidence.items())):
         raise ValueError("protected origin changed while sealing")
     manifest = {"schema": SCHEMA, "audit_version": AUDIT_VERSION, "origin": origin,
                 "created_at": datetime.now(timezone.utc).isoformat(), "operator_attested_closed": True,
@@ -239,12 +321,32 @@ class VerifiedAuditCache:
         resources = read(manifest_path.parent / "resources.json")
         if resources.get("group_clean") is not True or resources.get("result") != origin["resource_result"]:
             raise ValueError("verified cache origin is not a closed run")
-        tests = canary_test_result(manifest_path.parent, Path(origin["source"]), origin["commit"],
-                                   original_operation=Path(origin["operation"]), resources=resources)
-        if file_record(manifest_path.parent / "pytest-suite.json") != origin["suite"]:
-            raise ValueError("verified cache original suite proof mismatch")
-        if any(tests[k] != value for k, value in origin["tests"].items()):
-            raise ValueError("verified cache original tests mismatch")
+        if origin.get("kind") == "genuine-local-timeout-v1":
+            options = worker_options(resources["command"], local_only=True)
+            if (options != origin.get("worker_options")
+                    or options.get("--source") != origin["source"] or options.get("--operation") != origin["operation"]
+                    or options.get("--production") != "/srv/ar-local/AR-local"
+                    or options.get("--data-root") != "/srv/ar-local/data"
+                    or options.get("--local-only") is not True
+                    or local_origin_proof(manifest_path.parent, Path(origin["source"]), origin["commit"],
+                                         resources, manifest_path.parent / "queue.log",
+                                         original_operation=Path(origin["operation"])) != origin.get("proof")
+                    or origin.get("closure", {}).get("cgroups_absent") is not True
+                    or origin.get("closure", {}).get("queue_claim_absent") is not True
+                    or any(origin["closure"].get(kind, {}).get("Id") != origin["proof"][kind + "_unit"]
+                           or origin["closure"][kind].get("LoadState") != "not-found"
+                           or origin["closure"][kind].get("ActiveState") != "inactive"
+                           or origin["closure"][kind].get("MainPID") != "0"
+                           or origin["closure"][kind].get("ControlGroup") != ""
+                           for kind in ("queue", "child"))):
+                raise ValueError("sealed genuine local timeout custody differs")
+        else:
+            tests = canary_test_result(manifest_path.parent, Path(origin["source"]), origin["commit"],
+                                       original_operation=Path(origin["operation"]), resources=resources)
+            if file_record(manifest_path.parent / "pytest-suite.json") != origin["suite"]:
+                raise ValueError("verified cache original suite proof mismatch")
+            if any(tests[k] != value for k, value in origin["tests"].items()):
+                raise ValueError("verified cache original tests mismatch")
         self.db = sqlite3.connect((manifest_path.parent / "index.sqlite").as_uri() + "?mode=ro&immutable=1", uri=True)
         self.reused = 0
 
@@ -257,13 +359,18 @@ class VerifiedAuditCache:
         for name, expected in records.items():
             if file_record(relative(self.path.parent, name)) != expected:
                 raise ValueError("verified cache sealed file hash mismatch: " + name)
-        from pi_cdr_pytest_proof import evidence_names, validate_suite
         origin = self.manifest["origin"]
-        suite = validate_suite(self.path.parent, origin["commit"], source=Path(origin["source"]),
-                               original_operation=Path(origin["operation"]),
-                               resource_group=read(self.path.parent / "resources.json")["cgroup"])
-        if set(records) != {"index.sqlite", "resources.json", "canary-service.txt", *evidence_names(suite)}:
-            raise ValueError("verified cache evidence inventory mismatch")
+        if origin.get("kind") == "genuine-local-timeout-v1":
+            if set(records) != {"index.sqlite", *LOCAL_EVIDENCE}:
+                raise ValueError("genuine local cache evidence inventory mismatch")
+        else:
+            from pi_cdr_pytest_proof import evidence_names, validate_suite
+            origin = self.manifest["origin"]
+            suite = validate_suite(self.path.parent, origin["commit"], source=Path(origin["source"]),
+                                   original_operation=Path(origin["operation"]),
+                                   resource_group=read(self.path.parent / "resources.json")["cgroup"])
+            if set(records) != {"index.sqlite", "resources.json", "canary-service.txt", *evidence_names(suite)}:
+                raise ValueError("verified cache evidence inventory mismatch")
 
     def get(self, data_root: Path, source: dict, run_date: str) -> dict | None:
         require_materialized_contract(source)
@@ -306,9 +413,10 @@ def main(argv=None) -> int:
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--attest-closed-protected-run", action="store_true",
                         help="Attest this closed run produced the index and its interpreter/dependencies have not changed")
+    parser.add_argument("--local-queue-log", type=Path, help="Exact actual closed genuine local-only queue output")
     args = parser.parse_args(argv)
     result = seal_cache(args.source, args.operation, args.output, args.expected_commit,
-                        attest_closed=args.attest_closed_protected_run)
+                        attest_closed=args.attest_closed_protected_run, local_queue_log=args.local_queue_log)
     print(json.dumps(result, sort_keys=True))
     return 0
 
