@@ -81,7 +81,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "b95473491c2bebe4ddb9cc274ebea3f9b76ca03e",
+      "sha": "4822bb443939ca7f44906323eac9fde83b33221a",
       "status": "added",
       "type": "blob"
     },
@@ -121,7 +121,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": "9f35e0e6ade53665b6692ea9e8e1aee7b1dab060",
       "prior_mode": "100644",
-      "sha": "7732195b7de6f76a2990685b2803f2435b0235bc",
+      "sha": "fe18ee02862a6f253f4a768351f7d48c54cb1171",
       "status": "modified",
       "type": "blob"
     },
@@ -249,7 +249,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "a704602f4346af15ef26cc03fd6ae2a2ea1fc94f",
+      "sha": "f248266b66f8d7d456b516c345b01f675453586d",
       "status": "added",
       "type": "blob"
     },
@@ -275,7 +275,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "b95473491c2bebe4ddb9cc274ebea3f9b76ca03e"
+      "sha": "4822bb443939ca7f44906323eac9fde83b33221a"
     },
     "genuine_app.py": {
       "mode": "100644",
@@ -300,7 +300,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "pi_ci_activate.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "7732195b7de6f76a2990685b2803f2435b0235bc"
+      "sha": "fe18ee02862a6f253f4a768351f7d48c54cb1171"
     },
     "pi_ci_install.py": {
       "mode": "100644",
@@ -380,7 +380,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "tools/pi_upgrade/rehearse-local-checkout.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "a704602f4346af15ef26cc03fd6ae2a2ea1fc94f"
+      "sha": "f248266b66f8d7d456b516c345b01f675453586d"
     },
     "tools/pi_upgrade/retained_source.py": {
       "mode": "100644",

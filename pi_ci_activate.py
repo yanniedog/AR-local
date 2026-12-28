@@ -762,7 +762,7 @@ def local_git_args(repo,*args,file_transport=False,owner=None):
     return ['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
             '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',
             '--','/usr/bin/git','--no-replace-objects','--no-optional-locks','--literal-pathspecs',
-            '-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','maintenance.auto=false','-c','gc.auto=0','-c','protocol.allow=never',
+            '-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','maintenance.auto=false','-c','gc.auto=0','-c','checkout.workers=1','-c','protocol.allow=never',
             '-c','protocol.file.allow='+('always' if file_transport else 'never'),'-C',str(repo),*map(str,args)]
 
 
@@ -875,19 +875,20 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
     """Restore only approved tracked paths when an interrupted checkout left a mixed tree."""
     guard=backend.rollback_guard
     guard()
+    from pi_ci_resources import members
+    pi=local_checkout_owner(owner)
+    intent=release.read(context['work']/('forward-'+prefix+'-checkout-intent.json'))
+    if (set(intent)!={'repo','commit','index_lock_absent_at_ns'} or intent['repo']!=str(repo) or intent['commit']!=target
+            or type(intent['index_lock_absent_at_ns']) is not int or not 0<intent['index_lock_absent_at_ns']<=time.time_ns()
+            or members(backend.binding['cgroup'])-set(backend.monitor.excluded)):
+        raise ValueError('actual interrupted checkout ownership not proved; retain admission')
     lock=repo/'.git/index.lock'
     if os.path.lexists(lock):
-        # Only an index lock created after our durable, named checkout intent
-        # may be removed, after the native observer proves no worker remains.
-        from pi_ci_resources import members
-        pi=local_checkout_owner(owner)
-        intent=release.read(context['work']/('forward-'+prefix+'-checkout-intent.json'))
+        # Only a lock created after the durable exact checkout intent, with
+        # the native observer proving no owned worker remains, may be removed.
         info=lock.lstat()
-        if (intent.get('repo')!=str(repo) or intent.get('commit')!=target
-                or type(intent.get('index_lock_absent_at_ns')) is not int
-                or lock.resolve()!=lock or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
-                or info.st_uid!=pi.pw_uid or info.st_ctime_ns<intent['index_lock_absent_at_ns']
-                or members(backend.binding['cgroup'])-set(backend.monitor.excluded)):
+        if (lock.resolve()!=lock or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+                or info.st_uid!=pi.pw_uid or info.st_ctime_ns<intent['index_lock_absent_at_ns']):
             raise ValueError('local Git index lock ownership ambiguous; retain admission')
         monitored_worker(['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
                           '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',
@@ -904,7 +905,54 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
             raise ValueError('unexpected local index entry; no blind rollback')
         index[name]=(mode,oid)
     changed={name for name in old.keys()|new.keys() if old.get(name)!=new.get(name)}
-    orphan=[]
+    orphan={}
+    def identity(info):
+        return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_mode,info.st_uid,info.st_gid,info.st_nlink)
+    def actual_digest(path,info):
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        value=hashlib.sha256()
+        with os.fdopen(fd,'rb') as stream:
+            if identity(os.fstat(stream.fileno()))!=identity(info):raise ValueError('local source identity changed before digest')
+            remaining=info.st_size
+            while remaining:
+                guard();block=stream.read(min(1024*1024,remaining))
+                if not block:raise ValueError('local source truncated during digest')
+                value.update(block);remaining-=len(block)
+            if stream.read(1) or identity(os.fstat(stream.fileno()))!=identity(info):
+                raise ValueError('local source identity or length changed during digest')
+        if identity(path.lstat())!=identity(info):raise ValueError('local source name changed during digest')
+        return value.hexdigest()
+    def owned_partial(info):
+        permissions=stat.S_IMODE(info.st_mode)
+        return (info.st_uid==pi.pw_uid and info.st_gid==pi.pw_gid
+                and permissions&0o600==0o600 and not permissions&(0o7000|0o002)
+                and info.st_size<=64*1024**2)
+    def approved_prefix(path,name,info,digest):
+        # A real Git interruption may leave an incomplete file or unfinished
+        # executable mode. Accept only bytes proven to be an exact prefix of
+        # an approved raw Git object and only in this actual owned checkout.
+        if name not in changed or not owned_partial(info):return False
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        with os.fdopen(fd,'rb') as stream:
+            if identity(os.fstat(stream.fileno()))!=identity(info):raise ValueError('partial local source identity changed')
+            actual=stream.read(info.st_size+1)
+            if identity(os.fstat(stream.fileno()))!=identity(info):raise ValueError('partial local source changed during read')
+        if identity(path.lstat())!=identity(info) or len(actual)!=info.st_size or hashlib.sha256(actual).hexdigest()!=digest:
+            raise ValueError('partial local source changed during read')
+        for tree,files in ((old,old_files),(new,new_files)):
+            if name not in tree:continue
+            oid=tree[name][1]
+            guard()
+            length=int(command(local_git_args(repo,'cat-file','-s',oid,owner=owner),timeout=10).stdout.strip())
+            if length<len(actual) or length>64*1024**2:continue
+            body=subprocess.run(local_git_args(repo,'cat-file','blob',oid,owner=owner),env=ENV,cwd='/',
+                stdin=subprocess.DEVNULL,capture_output=True,check=True,timeout=30,shell=False,close_fds=True).stdout
+            guard()
+            if (len(body)!=length or hashlib.sha1(f'blob {length}\0'.encode()+body).hexdigest()!=oid
+                    or hashlib.sha256(body).hexdigest()!=files[name]):
+                raise ValueError('approved partial-recovery Git object identity differs')
+            if body.startswith(actual):return True
+        return False
     for name in old.keys()|new.keys():
         path=repo/name
         guard()
@@ -915,17 +963,25 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
         info=path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
             raise ValueError('unexpected local file kind; retain admission')
-        digest=release.sha(path,guard);mode='100755' if info.st_mode&0o111 else '100644'
+        digest=actual_digest(path,info);mode='100755' if info.st_mode&0o111 else '100644'
         choices={(files[name],tree[name][0]) for tree,files in ((old,old_files),(new,new_files)) if name in tree}
-        if (digest,mode) not in choices:raise ValueError('unapproved local source bytes; retain admission')
+        partial=(digest,mode) not in choices
+        if partial and not approved_prefix(path,name,info,digest):
+            raise ValueError(f'unapproved local source bytes; retain admission: {name}, size={info.st_size}, mode={mode}, sha256={digest}')
         if name not in changed and index.get(name)!=old[name]:raise ValueError('unchanged local index differs')
-        if name not in old and name not in index:orphan.append(name)
-    # The durable switch intent follows the no-collision preflight. Only target-
-    # added exact candidate bytes absent from the index can be checkout leftovers.
-    pi=local_checkout_owner(owner)
-    for name in orphan:
+        if name not in old and name not in index:
+            if not owned_partial(info):raise ValueError('candidate-only orphan ownership differs')
+            orphan[name]=(identity(info),digest)
+        if partial:
+            # Source path and digest only, never raw content.
+            with (context['work']/(label+'-partial-prefix.jsonl')).open('a',encoding='utf-8') as out:
+                out.write(json.dumps({'path':name,'bytes':info.st_size,'mode':mode,'sha256':digest},sort_keys=True)+'\n')
+    # The exact durable switch intent follows the no-collision preflight.
+    # Remove only verified target-added checkout leftovers, rechecking identity.
+    for name,(before,digest) in orphan.items():
         guard();path=repo/name
-        if path.resolve()!=path or release.sha(path,guard)!=new_files[name]:
+        info=path.lstat()
+        if path.resolve()!=path or identity(info)!=before or actual_digest(path,info)!=digest or identity(path.lstat())!=before:
             raise ValueError('orphaned candidate bytes changed')
         monitored_worker(['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
                           '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',

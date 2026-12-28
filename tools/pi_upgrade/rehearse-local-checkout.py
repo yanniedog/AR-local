@@ -140,7 +140,13 @@ def main():
         activate.local_recover_partial(context,backend,repo,'producer',a.previous,a.target,old,new,'real-interruption',owner=pi)
         activate.local_readback(repo,a.previous,old,guard,owner=pi);activate.local_switch_paths(repo,old,new)
         need(release.identity(repo)==inode,'actual inverse root identity differs')
-        receipt={'schema':'ar-local-native-checkout-primitive-v1','result':'PASS_ACTUAL_NATIVE_PRIMITIVE_ONLY','previous':a.previous,'target':a.target,'uid':pi.pw_uid,'gid':pi.pw_gid,'ordinary_account':pi.pw_name,'interrupted_actual_path':observed,'previous_tracked':len(old),'target_tracked':len(new),'bundle_sha256':{k:v['sha256'] for k,v in refs.items()},'root_identity':inode,'macro_state':'NOT_EXERCISED_NO_GENUINE_HOST_STATE','full_admission':'NOT_ASSESSED'}
+        prefix_log=work/'real-interruption-partial-prefix.jsonl'
+        partial=[]
+        if prefix_log.exists():
+            need(prefix_log.is_file() and not prefix_log.is_symlink() and prefix_log.stat().st_size<=65536,'actual prefix diagnostic exceeds bounds')
+            partial=[json.loads(line) for line in prefix_log.read_text().splitlines()]
+            need(all(row['path'] in old.keys()|new.keys() for row in partial),'actual partial repair scope differs')
+        receipt={'schema':'ar-local-native-checkout-primitive-v1','result':'PASS_ACTUAL_NATIVE_PRIMITIVE_ONLY','previous':a.previous,'target':a.target,'uid':pi.pw_uid,'gid':pi.pw_gid,'ordinary_account':pi.pw_name,'interrupted_actual_path':observed,'previous_tracked':len(old),'target_tracked':len(new),'bundle_sha256':{k:v['sha256'] for k,v in refs.items()},'root_identity':inode,'actual_partial_prefix_repairs':partial,'partial_prefix_branch_observed':bool(partial),'macro_state':'NOT_EXERCISED_NO_GENUINE_HOST_STATE','full_admission':'NOT_ASSESSED'}
         guard()
         retained=work/'production-retained';need(not os.path.lexists(retained),'unexpected retained root')
         production.rename(retained)

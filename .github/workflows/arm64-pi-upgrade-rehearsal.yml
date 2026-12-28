@@ -102,8 +102,8 @@ jobs:
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearsal_service.py)" = "$(printf '100644 blob cb8cba0b79392998237696acd07dc559597eb0d9\ttools/pi_upgrade/rehearsal_service.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/retained_source.py)" = "$(printf '100644 blob 50344811c1b5635df583c5c0e2136af75fed8644\ttools/pi_upgrade/retained_source.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/sandbox_boundary.py)" = "$(printf '100644 blob 94770b765a3c9e1c03ca30dbc2626c1035eca52e\ttools/pi_upgrade/sandbox_boundary.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-local-checkout.py)" = "$(printf '100644 blob a704602f4346af15ef26cc03fd6ae2a2ea1fc94f\ttools/pi_upgrade/rehearse-local-checkout.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_activate.py)" = "$(printf '100644 blob 7732195b7de6f76a2990685b2803f2435b0235bc\tpi_ci_activate.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-local-checkout.py)" = "$(printf '100644 blob f248266b66f8d7d456b516c345b01f675453586d\ttools/pi_upgrade/rehearse-local-checkout.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_activate.py)" = "$(printf '100644 blob fe18ee02862a6f253f4a768351f7d48c54cb1171\tpi_ci_activate.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_release.py)" = "$(printf '100644 blob fa86d5592f16d2b674bb5984b9ebade1274f3860\tpi_ci_release.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_resources.py)" = "$(printf '100644 blob 5f21ab7c238f78a10461e32126399de975ff7b4b\tpi_ci_resources.py')"
 
