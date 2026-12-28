@@ -1,0 +1,45 @@
+name: ARM64 Pi upgrade rehearsal
+
+on:
+  push:
+    branches: [rehearsal/pi-arm64-20261228]
+    paths:
+      - '.github/workflows/arm64-pi-upgrade-rehearsal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ar-local-arm64-upgrade-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  genuine-rehearsal:
+    if: github.repository == 'yanniedog/AR-local' && github.ref == 'refs/heads/rehearsal/pi-arm64-20261228'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    env:
+      BASELINE_COMMIT: 868b2e56075426c59add6ce45184605ae78d96bf
+      TARGET_COMMIT: 9c8f39365949cacbab1ff8efb3d7de07c94f18a4
+      QUEUE_COMMIT: 0d2acdb235c3a19ea96ba980fbb9f3f16c04b1d7
+      SITE_PREVIOUS: 9bacd1704a0d272ac81c1f9b3cc056eba12444ab
+      SITE_TARGET: d9f59c2e54c4cf9aacdee13face0629e3091e623
+      CONTROLLER_COMMIT: 09f4f3e6b9f2b626508c775e2024d429b57a5013
+    steps:
+      - name: Exact public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init "$RUNNER_TEMP/ar-rehearsal-source"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" remote add origin https://github.com/yanniedog/AR-local.git
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" fetch --no-tags origin "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" checkout --detach "$GITHUB_SHA"
+          test "$(git -C "$RUNNER_TEMP/ar-rehearsal-source" rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Boot genuine Debian ARM64 guest and rehearse
+        shell: bash
+        env:
+          REHEARSAL_SOURCE: ${{ runner.temp }}/ar-rehearsal-source
+        run: bash "$REHEARSAL_SOURCE/tools/pi_upgrade/rehearse-arm64.sh"
