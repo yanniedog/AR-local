@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Run exclusively on a fresh, standard public GitHub Actions ARM64 runner.
+set -euo pipefail
+umask 077
+test "${GITHUB_ACTIONS:-}" = true
+test "${GITHUB_REPOSITORY:-}" = yanniedog/AR-local
+test "${GITHUB_REF:-}" = refs/heads/rehearsal/pi-arm64-20261228
+test "$(uname -m)" = aarch64
+for commit in "$BASELINE_COMMIT" "$TARGET_COMMIT" "$QUEUE_COMMIT" "$SITE_PREVIOUS" "$SITE_TARGET" "$CONTROLLER_COMMIT" "$GITHUB_SHA"; do
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+done
+repo=$(realpath "$REHEARSAL_SOURCE")
+test "$repo" = "$(realpath "$RUNNER_TEMP/ar-rehearsal-source")"
+test "$(git -C "$repo" rev-parse HEAD)" = "$GITHUB_SHA"
+start=$(date +%s)
+root=$(mktemp -d "$RUNNER_TEMP/ar-arm64-rehearsal.XXXXXXXX")
+qpid=
+cleanup() {
+  local rc=$?
+  if [[ -n "$qpid" ]]; then
+    # This PID is the exact child we started, not an arbitrary system process.
+    if kill -0 "$qpid" 2>/dev/null; then
+      kill -TERM "$qpid" 2>/dev/null || true
+      for _ in $(seq 1 10); do kill -0 "$qpid" 2>/dev/null || break; sleep 1; done
+      if kill -0 "$qpid" 2>/dev/null; then kill -KILL "$qpid" 2>/dev/null || true; fi
+    fi
+    wait "$qpid" 2>/dev/null || true
+  fi
+  printf 'rehearsal host elapsed_seconds=%s exit=%s\n' "$(( $(date +%s)-start ))" "$rc"
+  printf 'ARM64 rehearsal elapsed seconds: %s. Exit: %s.\n' "$(( $(date +%s)-start ))" "$rc" >> "$GITHUB_STEP_SUMMARY"
+}
+trap cleanup EXIT
+sudo -n apt-get update
+sudo -n apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 cloud-image-utils openssh-client
+# The exact genuine Debian generic ARM64 image checksum observed in the official
+# SHA512SUMS; drift is a HOLD, never a silent image change.
+image_url=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-arm64.qcow2
+image_sha=659b0c994ed75fc74aeeb1b199b25c584caac2128726546343165e9b5bf5598f838cd6ed72c0a8114498722b796bb5cb3b39fce2a7c435f7f431b3ba03b10a9d
+curl --fail --location --proto '=https' --max-time 240 --max-filesize 1500000000 "$image_url" -o "$root/base.qcow2"
+printf '%s  %s\n' "$image_sha" "$root/base.qcow2" | sha512sum -c -
+qemu-img info --output=json "$root/base.qcow2"
+test "$(df -PB1 "$root" | awk 'NR==2 {print $4}')" -ge 11000000000
+qemu-img create -F qcow2 -b "$root/base.qcow2" -f qcow2 "$root/guest.qcow2" 12G
+ssh-keygen -q -t ed25519 -N '' -f "$root/guest-key"
+pub=$(cat "$root/guest-key.pub")
+cat > "$root/user-data" <<CLOUD
+#cloud-config
+users:
+  - name: rehearsal
+    uid: 1000
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - $pub
+ssh_pwauth: false
+disable_root: true
+CLOUD
+printf 'instance-id: ar-rehearsal-%s\nlocal-hostname: ar-rehearsal\n' "$GITHUB_RUN_ID" > "$root/meta-data"
+cloud-localds "$root/seed.img" "$root/user-data" "$root/meta-data"
+firmware=/usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+test -f "$firmware"
+if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] && qemu-system-aarch64 -accel help | grep -qx kvm; then
+  machine=virt,accel=kvm; cpu=host
+else
+  machine=virt,accel=tcg; cpu=max
+fi
+printf 'actual runner=%s qemu=%s machine=%s cpu=%s\n' "$(uname -m)" "$(qemu-system-aarch64 --version | head -1)" "$machine" "$cpu"
+qemu-system-aarch64 -machine "$machine" -cpu "$cpu" -smp 3 -m 6144 -nographic   -bios "$firmware" -drive "file=$root/guest.qcow2,format=qcow2,if=virtio"   -drive "file=$root/seed.img,format=raw,if=virtio,readonly=on"   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:22389-:22 -device virtio-net-pci,netdev=n0   < /dev/null > "$root/guest-serial.log" 2>&1 &
+qpid=$!
+ssh_args=(-p 22389 -i "$root/guest-key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$root/known-hosts")
+ready=false
+for _ in $(seq 1 90); do
+  kill -0 "$qpid" || { tail -80 "$root/guest-serial.log"; exit 2; }
+  if ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'test "$(uname -m)" = aarch64 && test "$(cat /proc/1/comm)" = systemd' 2>/dev/null; then ready=true; break; fi
+  sleep 3
+done
+test "$ready" = true
+# Genuine production RWF_DONTCACHE requires a supported native kernel.
+native_read() {
+  ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'python3 -' <<'PYCODE'
+import errno, os
+path="/etc/debian_version"
+fd=os.open(path,os.O_RDONLY)
+try:
+    size=os.fstat(fd).st_size
+    try:
+        b=bytearray(size)
+        n=os.preadv(fd,[b],0,0x80)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL,errno.EOPNOTSUPP):raise
+        print("RWF_UNAVAILABLE")
+    else:
+        if n!=size or bytes(b)!=open(path,"rb").read():raise RuntimeError("real native read mismatch")
+        print("RWF_SUPPORTED")
+finally:os.close(fd)
+PYCODE
+}
+support=$(native_read)
+if [[ "$support" = RWF_UNAVAILABLE ]]; then
+  old_boot=$(ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'cat /proc/sys/kernel/random/boot_id')
+  ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'sudo -n bash -se' <<'KERNEL'
+set -e
+test ! -e /srv/ar-local
+printf '%s\n' 'Types: deb' 'URIs: https://deb.debian.org/debian' 'Suites: trixie-backports' 'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' > /etc/apt/sources.list.d/rehearsal-backports.sources
+apt-get update
+apt-get install -y --no-install-recommends -t trixie-backports linux-image-arm64
+KERNEL
+  set +e
+  ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'sudo -n systemctl reboot'
+  reboot_status=$?
+  set -e
+  [[ "$reboot_status" = 0 || "$reboot_status" = 255 ]]
+  rebooted=false
+  for _ in $(seq 1 90); do
+    kill -0 "$qpid" || { tail -80 "$root/guest-serial.log"; exit 2; }
+    if new_boot=$(ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null) && [[ "$new_boot" != "$old_boot" && -n "$new_boot" ]]; then rebooted=true; break; fi
+    sleep 3
+  done
+  test "$rebooted" = true
+  support=$(native_read)
+fi
+test "$support" = RWF_SUPPORTED
+ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'uname -r; systemctl --version | head -1'
+# Source checkout includes the reviewed orchestrator plus exact producer commits.
+git -C "$repo" fetch --no-tags origin "$BASELINE_COMMIT" "$TARGET_COMMIT" "$QUEUE_COMMIT" "$CONTROLLER_COMMIT"
+git -C "$repo" update-ref refs/heads/rehearsal-previous "$BASELINE_COMMIT"
+git -C "$repo" update-ref refs/heads/rehearsal-target "$TARGET_COMMIT"
+git -C "$repo" update-ref refs/heads/rehearsal-queue "$QUEUE_COMMIT"
+git -C "$repo" update-ref refs/heads/rehearsal-orchestrator "$CONTROLLER_COMMIT"
+git -C "$repo" bundle create "$root/source.bundle" refs/heads/rehearsal-previous refs/heads/rehearsal-target refs/heads/rehearsal-queue refs/heads/rehearsal-orchestrator
+git -C "$repo" bundle verify "$root/source.bundle"
+sha256sum "$root/source.bundle"
+scp -P 22389 -i "$root/guest-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$root/known-hosts"   "$root/source.bundle" "$repo/tools/pi_upgrade/guest-rehearsal.sh" rehearsal@127.0.0.1:/home/rehearsal/
+timeout --signal=TERM --kill-after=15s 65m ssh "${ssh_args[@]}" rehearsal@127.0.0.1   "sudo -n bash /home/rehearsal/guest-rehearsal.sh '$BASELINE_COMMIT' '$TARGET_COMMIT' '$QUEUE_COMMIT' '$SITE_PREVIOUS' '$SITE_TARGET' '$CONTROLLER_COMMIT'"
