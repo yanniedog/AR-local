@@ -176,7 +176,10 @@ timeout --signal=TERM --kill-after=20s 5m scp -P 22389 -i "$root/guest-key" -o B
 # Source is a read-only mount, generated inside this same public workflow.
 # No archive is published or sent outside the ephemeral runner/guest.
 timeout --signal=TERM --kill-after=20s 8m tar --sparse -C /srv/ar-local/data -czf - . | timeout --signal=TERM --kill-after=20s 8m ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'umask 077; tar --extract --gzip --file=- --directory=/home/rehearsal/native-capture --no-same-owner --same-permissions'
-test "$(df -PB1 "$root" | awk 'NR==2 {print $4}')" -ge 3221225472
+post_host_free=$(df -PB1 "$root" | awk 'NR==2 {print $4}')
+post_guest_free=$(ssh "${ssh_args[@]}" rehearsal@127.0.0.1 "df -PB1 /home/rehearsal | awk 'NR==2 {print \$4}'")
+printf 'capture post-stream reserves host_free=%s guest_free=%s required_each=%s\n' "$post_host_free" "$post_guest_free" "$reserve"
+test "$post_host_free" -ge "$reserve" && test "$post_guest_free" -ge "$reserve"
 # Original native queue transaction has its own 18m plan and 20m job;
 # allow setup/readback while staying within this 90m Actions job.
 elapsed=$(( $(date +%s)-start ))
