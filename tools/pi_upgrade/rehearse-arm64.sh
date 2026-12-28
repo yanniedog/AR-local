@@ -132,5 +132,42 @@ git -C "$repo" update-ref refs/heads/rehearsal-orchestrator "$CONTROLLER_COMMIT"
 git -C "$repo" bundle create "$root/source.bundle" refs/heads/rehearsal-previous refs/heads/rehearsal-target refs/heads/rehearsal-queue refs/heads/rehearsal-orchestrator
 git -C "$repo" bundle verify "$root/source.bundle"
 sha256sum "$root/source.bundle"
-scp -P 22389 -i "$root/guest-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$root/known-hosts"   "$root/source.bundle" "$repo/tools/pi_upgrade/guest-rehearsal.sh" rehearsal@127.0.0.1:/home/rehearsal/
-timeout --signal=TERM --kill-after=15s 65m ssh "${ssh_args[@]}" rehearsal@127.0.0.1   "sudo -n bash /home/rehearsal/guest-rehearsal.sh '$BASELINE_COMMIT' '$TARGET_COMMIT' '$QUEUE_COMMIT' '$SITE_PREVIOUS' '$SITE_TARGET' '$CONTROLLER_COMMIT'"
+# The guest boot/kernel preflight remains exact. Acquire once on native ARM now;
+# the idle TCG guest does not perform the network/parse baseline acquisition.
+elapsed=$(( $(date +%s)-start ))
+capture_budget=$((85*60-elapsed-30*60-120))
+test "$capture_budget" -ge 600
+capture_budget=$((capture_budget<40*60?capture_budget:40*60))
+bash "$repo/tools/pi_upgrade/native-acquire.sh" "$repo" "$BASELINE_COMMIT" "$QUEUE_COMMIT" "$root" "$capture_budget"
+receipt="$root/native-capture-inventory.json"
+capture_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
+capture_bytes=$(python3 -B - "$receipt" <<'PYBYTES'
+import json,sys
+v=json.load(open(sys.argv[1]));n=v['inventory']['bytes']
+assert type(n) is int and 0<n<=2147483648
+print(n)
+PYBYTES
+)
+[[ "$capture_sha" =~ ^[0-9a-f]{64}$ ]]
+[[ "$capture_bytes" =~ ^[0-9]+$ ]]
+# During local stream the sparse guest image may grow by the full logical
+# capture; reserve 3 GiB on BOTH volumes, no compressed duplicate archive.
+bundle_bytes=$(stat -c %s "$root/source.bundle")
+receipt_bytes=$(stat -c %s "$receipt")
+needed=$((capture_bytes + bundle_bytes + receipt_bytes + 3221225472))
+test "$(df -PB1 "$root" | awk 'NR==2 {print $4}')" -ge "$needed"
+ssh "${ssh_args[@]}" rehearsal@127.0.0.1 "set -e; test \$(df -PB1 /home/rehearsal | awk 'NR==2 {print \$4}') -ge '$needed'; test ! -e /home/rehearsal/native-capture; test ! -L /home/rehearsal/native-capture; mkdir -m 0700 /home/rehearsal/native-capture"
+timeout --signal=TERM --kill-after=20s 5m scp -P 22389 -i "$root/guest-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$root/known-hosts" \
+  "$root/source.bundle" "$repo/tools/pi_upgrade/guest-rehearsal.sh" "$repo/tools/pi_upgrade/capture-inventory.py" "$receipt" rehearsal@127.0.0.1:/home/rehearsal/
+# Source is a read-only mount, generated inside this same public workflow.
+# No archive is published or sent outside the ephemeral runner/guest.
+timeout --signal=TERM --kill-after=20s 5m tar --sparse -C /srv/ar-local/data -cf - . | timeout --signal=TERM --kill-after=20s 5m ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'umask 077; tar --extract --file=- --directory=/home/rehearsal/native-capture --no-same-owner --same-permissions'
+test "$(df -PB1 "$root" | awk 'NR==2 {print $4}')" -ge 3221225472
+# Original native queue transaction has its own 18m plan and 20m job;
+# allow setup/readback while staying within this 90m Actions job.
+elapsed=$(( $(date +%s)-start ))
+remaining=$(( 85*60-elapsed-15 ))
+test "$remaining" -ge "$((25*60))"
+guest_timeout=$((remaining<35*60?remaining:35*60))
+timeout --signal=TERM --kill-after=15s "$guest_timeout" ssh "${ssh_args[@]}" rehearsal@127.0.0.1 \
+  "sudo -n bash /home/rehearsal/guest-rehearsal.sh '$BASELINE_COMMIT' '$TARGET_COMMIT' '$QUEUE_COMMIT' '$SITE_PREVIOUS' '$SITE_TARGET' '$CONTROLLER_COMMIT' '$capture_sha'"
