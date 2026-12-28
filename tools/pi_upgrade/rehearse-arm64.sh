@@ -31,7 +31,7 @@ cleanup() {
 }
 trap cleanup EXIT
 sudo -n apt-get update
-sudo -n apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 cloud-image-utils openssh-client
+sudo -n apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 cloud-image-utils openssh-client ipxe-qemu
 # The exact genuine Debian generic ARM64 image checksum observed in the official
 # SHA512SUMS; drift is a HOLD, never a silent image change.
 image_url=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-arm64.qcow2
@@ -60,13 +60,14 @@ printf 'instance-id: ar-rehearsal-%s\nlocal-hostname: ar-rehearsal\n' "$GITHUB_R
 cloud-localds "$root/seed.img" "$root/user-data" "$root/meta-data"
 firmware=/usr/share/qemu-efi-aarch64/QEMU_EFI.fd
 test -f "$firmware"
+test -r /usr/lib/ipxe/qemu/efi-virtio.rom
 if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] && qemu-system-aarch64 -accel help | grep -qx kvm; then
   machine=virt,accel=kvm; cpu=host
 else
   machine=virt,accel=tcg; cpu=max
 fi
 printf 'actual runner=%s qemu=%s machine=%s cpu=%s\n' "$(uname -m)" "$(qemu-system-aarch64 --version | head -1)" "$machine" "$cpu"
-qemu-system-aarch64 -machine "$machine" -cpu "$cpu" -smp 3 -m 6144 -nographic   -bios "$firmware" -drive "file=$root/guest.qcow2,format=qcow2,if=virtio"   -drive "file=$root/seed.img,format=raw,if=virtio,readonly=on"   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:22389-:22 -device virtio-net-pci,netdev=n0   < /dev/null > "$root/guest-serial.log" 2>&1 &
+qemu-system-aarch64 -machine "$machine" -cpu "$cpu" -smp 3 -m 6144 -nographic   -bios "$firmware" -drive "file=$root/guest.qcow2,format=qcow2,if=virtio"   -drive "file=$root/seed.img,format=raw,if=virtio,readonly=on"   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:22389-:22 -device virtio-net-pci,netdev=n0,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom   < /dev/null > "$root/guest-serial.log" 2>&1 &
 qpid=$!
 ssh_args=(-p 22389 -i "$root/guest-key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$root/known-hosts")
 ready=false
