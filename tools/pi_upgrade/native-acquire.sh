@@ -22,7 +22,7 @@ R=/srv/ar-local; prod=$R/AR-local; data=$R/data
 for p in "$R" /etc/ar-local /var/lib/ar-local-drive-backup/credentials /usr/local/lib/shared-pi-queue /usr/local/bin/pi-shared-task /var/lib/shared-pi-queue; do
   test ! -e "$p" && test ! -L "$p"
 done
-sudo -n apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-zstandard python3-pil python3-cryptography tzdata
+sudo -n apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-referencing python3-venv python3-zstandard python3-pil python3-cryptography tzdata
 sudo -n install -d -o "$(id -u)" -g "$(id -g)" -m 0700 "$R" "$data" "$data/runs" "$data/state" /var/lib/shared-pi-queue
 git -C "$repo" -c core.hooksPath=/dev/null worktree add --detach "$prod" "$previous"
 test "$(git -C "$prod" rev-parse HEAD)" = "$previous"
@@ -43,7 +43,26 @@ cd "$prod"
 free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
 test "$free" -ge 5368709120
 clean=(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 TZ=Australia/Hobart AR_LOCAL_PORTABLE_ROOT="$R" AR_LOCAL_DATA_ROOT="$data")
-timeout --signal=TERM --kill-after=120s "$capture_budget" "${clean[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 2400 -- "${clean[@]}" /usr/bin/python3 -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8 &
+# Use the exact predecessor project dependency declaration; Ubuntu system jsonschema 4.10.3 is below its >=4.23 requirement.
+venv="$out/native-producer-venv"
+test ! -e "$venv" && test ! -L "$venv"
+"${clean[@]}" /usr/bin/python3 -m venv --system-site-packages "$venv"
+producer_python="$venv/bin/python"
+"${clean[@]}" "$producer_python" -m pip --isolated install --index-url https://pypi.org/simple --disable-pip-version-check --no-input --no-cache-dir --only-binary=:all: -r "$prod/requirements.txt"
+# Direct real imports and actual existing schemas before any bank request.
+"${clean[@]}" "$producer_python" -B - <<'PYIMPORT'
+from importlib.metadata import version
+import inspect
+import cdr_daily, cdr_outputs, cdr_clean_export, app_payload_build, pi_cdr_quality_activate
+from cdr_domain.contract_validation import load_schemas, _registry, contract_sha256
+from jsonschema import Draft202012Validator
+schemas=load_schemas()
+assert "registry" in inspect.signature(Draft202012Validator).parameters
+for schema in schemas.values(): Draft202012Validator.check_schema(schema)
+_registry(schemas)
+print("native production import preflight PASS", "jsonschema="+version("jsonschema"), "referencing="+version("referencing"), "zstandard="+version("zstandard"), "Pillow="+version("Pillow"), "contract_sha256="+contract_sha256(),flush=True)
+PYIMPORT
+timeout --signal=TERM --kill-after=120s "$capture_budget" "${clean[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 2400 -- "${clean[@]}" "$producer_python" -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8 &
 capture_pid=$!
 verify_capture_terminal() {
   local units
@@ -77,7 +96,7 @@ verify_capture_terminal || { echo "HOLD: native capture terminal queue/cgroup no
 echo "native capture terminal queue empty; no active queue units"
 if [[ "$capture_rc" != 0 ]]; then echo "HOLD: native capture exit=$capture_rc" >&2; exit 2; fi
 # Queue terminal and source bytes stable before transfer. No new ingest in guest.
-"${clean[@]}" /usr/bin/python3 -B - "$data" "$out/native-selected.json" <<'PY'
+"${clean[@]}" "$producer_python" -B - "$data" "$out/native-selected.json" <<'PY'
 import json,os,sys
 from pathlib import Path
 from pi_cdr_quality_activate import current_state,_selection_budget,_selected_pointer,require_canary_register
