@@ -19,7 +19,7 @@ printf 'Actual guest architecture=%s kernel=%s systemd=%s virtualization=%s\n' "
 test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
 cloud-init status --wait
 apt-get update
-apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-zstandard python3-pil python3-cryptography tzdata
+apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-zstandard python3-pil python3-cryptography tzdata bubblewrap
 R=/srv/ar-local
 prod=$R/AR-local
 bundle_store=$R/rehearsal-source.git
@@ -83,6 +83,7 @@ install -d -o rehearsal -g rehearsal -m 0700 "$data/rehearsal-baseline-payload"
 "${owner[@]}" /usr/bin/python3 -B - "$data" "$data/rehearsal-baseline-payload" <<'PY'
 import json, sys
 from pathlib import Path
+import os
 from pi_cdr_quality_activate import current_state, _selection_budget, _selected_pointer, require_canary_register
 from cdr_observation_selection import load_pointer_observation
 from app_payload_observation_gate import contract_coverage
@@ -101,7 +102,12 @@ require_canary_register(coverage)
 # no release publication, no credentials, and no raw private source data.
 manifest = build_payload(exports, output, contract_coverage=coverage, source_observation=identity)
 assert (output / "manifest.json").is_file() and manifest.get("source_observation")
-print(json.dumps({"baseline_generation": generation, "run_date": date, "manifest": str(output / "manifest.json")}, sort_keys=True))
+x={"baseline_generation":generation,"run_date":date,"manifest":str(output/"manifest.json"),"export_root":str(exports)}
+marker=output/"selected-export.json"
+fd=os.open(marker,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
+with os.fdopen(fd,"w") as f:
+ json.dump(x,f,sort_keys=True);f.flush();os.fsync(f.fileno())
+print(json.dumps(x,sort_keys=True))
 PY
 # Keep underlying genuine data read-only for all subsequent qualification and
 # transaction work. This is a real guest VFS mount, not a fake flag or fixture.
@@ -109,6 +115,18 @@ mount --bind "$data" "$data"
 mount -o remount,bind,ro "$data"
 findmnt -n -o TARGET,OPTIONS --target "$data"
 findmnt -n -o OPTIONS --target "$data" | grep -Eq '(^|,)ro(,|$)'
+exports=$(/usr/bin/python3 -B - "$data" <<'PY'
+import json,os,pathlib,stat,sys
+data=pathlib.Path(sys.argv[1])
+marker=data/"rehearsal-baseline-payload"/"selected-export.json"
+assert marker.is_file() and not marker.is_symlink() and marker.stat().st_uid==1000 and stat.S_IMODE(marker.stat().st_mode)==0o400 and marker.stat().st_size<8192
+x=json.loads(marker.read_bytes())
+p=pathlib.Path(x["export_root"])
+assert p.is_absolute() and p.resolve()==p and p.is_dir() and p.is_relative_to(data/"runs") and not any(q.is_symlink() for q in (p,*p.parents))
+assert p.as_posix().isascii() and all(c.isalnum() or c in "/-_.:" for c in p.as_posix())
+print(p)
+PY
+)
 unit=ar-local-upgrade-rehearsal.service
 cat >"/etc/systemd/system/$unit" <<UNIT
 [Unit]
@@ -122,7 +140,14 @@ Group=rehearsal
 WorkingDirectory=$prod
 Environment=AR_LOCAL_PORTABLE_ROOT=$R
 Environment=AR_LOCAL_DATA_ROOT=$data
-ExecStart=/usr/bin/python3 -B $prod/cdr_dashboard_server.py --exports latest --runs $data/runs --host 127.0.0.1 --port 18808 --site-root $site/site --preload
+ExecStart=/usr/bin/python3 -B $prod/cdr_dashboard_server.py --exports $exports --runs $data/runs --host 127.0.0.1 --port 18808 --site-root $site/site --preload
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictSUIDSGID=true
 Restart=no
 KillMode=control-group
 TimeoutStopSec=45s
@@ -137,9 +162,10 @@ done
 curl -fsS --max-time 5 http://127.0.0.1:18808/api/latest -o /dev/null
 systemctl is-active "$unit"
 # Build exact immutable plan from actual source and local baseline output.
-"${owner[@]}" /usr/bin/python3 -B - "$R" "$ctrl" "$src" "$prod" "$data" "$previous" "$target" "$site_src" "$site" "$site_previous" "$site_target" "$unit" <<'PY'
-import datetime, hashlib, json, os, pathlib, sys
-R,ctrl,src,prod,data,previous,target,site_src,site,site_previous,site_target,unit=sys.argv[1:]
+install -d -o root -g root -m 0755 /etc/ar-local-upgrade-rehearsal
+/usr/bin/python3 -B - "$R" "$ctrl" "$src" "$prod" "$data" "$previous" "$target" "$site_src" "$site" "$site_previous" "$site_target" "$unit" "$orchestrator" "$orchestration_commit" <<'PY'
+import datetime, hashlib, json, os, pathlib, subprocess, sys
+R,ctrl,src,prod,data,previous,target,site_src,site,site_previous,site_target,unit,orchestrator,controller_commit=sys.argv[1:]
 base=pathlib.Path(data)/"rehearsal-baseline-payload"
 manifest=base/"manifest.json"
 raw=manifest.read_bytes()
@@ -153,9 +179,21 @@ core_hash=hashlib.sha256(core.read_bytes()).hexdigest()
 assert core_hash == entry["sha256"] and core.stat().st_size == entry["bytes"]
 fragment=pathlib.Path("/etc/systemd/system")/unit
 def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
-plan={"schema":"ar-local-pi-upgrade-plan-v1","mode":"rehearsal","rehearsal_root":R,"operation_root":str(pathlib.Path(ctrl)/"transaction"),"source_repository":src,"production_root":prod,"data_root":data,"previous_commit":previous,"target_commit":target,"site":{"source_repository":site_src,"production_root":site,"previous_commit":site_previous,"target_commit":site_target},"qualification":{"kind":"retained-source","manifest":str(manifest),"manifest_sha256":digest(manifest),"core":str(core),"core_sha256":core_hash},"service":{"unit":unit,"fragment_sha256":digest(fragment),"health_url":"http://127.0.0.1:18808/"},"deadline_utc":(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=18)).isoformat()}
-path=pathlib.Path(ctrl)/"approved-plan.json"
+doc=pathlib.Path(orchestrator)/"docs/PI_INGEST_PAYLOAD_RECOVERY_RUNBOOK.md"
+assert doc.is_file() and not doc.is_symlink()
+body=doc.read_bytes()
+controlled="a512b7424de16dabf7d0b71db00539b4b0b653d1239749bceda6b27e05bd7ada"
+canonical=body.decode("utf-8").replace("\r\n","\n").replace("\r","\n")
+assert canonical.count(controlled)==2 and hashlib.sha256(canonical.replace(controlled,"PLAN_SHA256_PENDING").encode()).hexdigest()==controlled
+git=["/usr/sbin/runuser","-u","rehearsal","--","/usr/bin/env","-i","PATH=/usr/bin:/bin","HOME=/nonexistent","GIT_NO_LAZY_FETCH=1","GIT_NO_REPLACE_OBJECTS=1","GIT_CONFIG_NOSYSTEM=1","GIT_CONFIG_GLOBAL=/dev/null","/usr/bin/git","-c","core.hooksPath=/dev/null","-c","protocol.allow=never","--no-optional-locks","-C",orchestrator]
+assert subprocess.check_output(git+["rev-parse","HEAD"],timeout=5,text=True).strip()==controller_commit
+containing=subprocess.check_output(git+["log","-1","--format=%H","--","docs/PI_INGEST_PAYLOAD_RECOVERY_RUNBOOK.md"],timeout=5,text=True).strip()
+assert len(containing)==40 and all(c in "0123456789abcdef" for c in containing)
+record={"document_id":"ARL-OPS-001","document_version":"1.5","document_containing_commit":containing,"controlled_plan_sha256":controlled,"raw_file_sha256":hashlib.sha256(body).hexdigest(),"operator":"rehearsal"}
+plan={"schema":"ar-local-pi-upgrade-plan-v1","mode":"rehearsal","rehearsal_root":R,"operation_root":str(pathlib.Path(ctrl)/"transaction"),"source_repository":src,"production_root":prod,"data_root":data,"previous_commit":previous,"target_commit":target,"site":{"source_repository":site_src,"production_root":site,"previous_commit":site_previous,"target_commit":site_target},"qualification":{"kind":"retained-source","manifest":str(manifest),"manifest_sha256":digest(manifest),"core":str(core),"core_sha256":core_hash,"provenance":{"kind":"retained-predecessor-build","source_commit":previous,"manifest_sha256":digest(manifest),"core_sha256":core_hash}},"record":record,"service":{"unit":unit,"fragment_sha256":digest(fragment),"health_url":"http://127.0.0.1:18808/"},"deadline_utc":(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=18)).isoformat()}
+path=pathlib.Path("/etc/ar-local-upgrade-rehearsal/approved-plan.json")
 fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
+os.fchmod(fd,0o444)
 with os.fdopen(fd,"w") as f:
  json.dump(plan,f,sort_keys=True,separators=(",",":"));f.flush();os.fsync(f.fileno())
 print(json.dumps({"actual_plan_sha256":digest(path),"qualification":"retained-source","previous":previous,"target":target},sort_keys=True))
@@ -163,6 +201,6 @@ PY
 # One reviewed real transaction command. Native queue is actual, not a mock.
 # The same tools/pi_upgrade/pi_upgrade.py is the proposed live operator entry.
 cd "$orchestrator"
-"${owner[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 1200 -- /usr/bin/python3 -B "$orchestrator/tools/pi_upgrade/pi_upgrade.py" --plan "$ctrl/approved-plan.json"
+"${owner[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --resource host --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 1200 -- /usr/bin/python3 -B "$orchestrator/tools/pi_upgrade/pi_upgrade.py" --plan /etc/ar-local-upgrade-rehearsal/approved-plan.json
 "${owner[@]}" /usr/bin/python3 /usr/local/lib/shared-pi-queue/pi_shared_queue.py status
 systemctl show "$unit" --property=ActiveState,SubState,MainPID
