@@ -80,6 +80,8 @@ def canary_scope(plan,source,operation):
         'window_authorization':plan.get('window_authorization'),'dispositions':plan.get('dispositions'),
         'controlled':plan['controlled'],'owner_scope_authorization':plan['owner_scope_authorization'],
         'interpreter':interpreter_binding()}
+    if plan.get('verified_cache'):
+        value['verified_cache']=plan['verified_cache']
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
 def selected_canary(plan,source,operation,plan_path):
@@ -139,9 +141,12 @@ def fresh_canary_worker(path):
         need(reviewed==source/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'
              and D.source_files(source).get(reviewed.relative_to(source).as_posix())==disposition['sha256'],'historical disposition is not exact reviewed source')
     ref=plan.get('window_authorization') or {}
+    cache=plan.get('verified_cache') or {}
+    if cache:
+        checked(cache)
     args=argparse.Namespace(source=source,production=PRODUCTION,data_root=DATA,operation=operation,python=Path(sys.executable),
         expected_commit=plan['target_commit'],local_only=True,dispositions=Path(plan['dispositions']['path']) if plan.get('dispositions') else None,
-        verified_cache=None,verified_cache_sha256=None,pressure_profile='legacy',hosted_quality=True,canary_minutes=90,
+        verified_cache=Path(cache['path']) if cache else None,verified_cache_sha256=cache.get('sha256'),pressure_profile='legacy',hosted_quality=True,canary_minutes=90,
         window_authorization=Path(ref['path']) if ref else None,window_authorization_sha256=ref.get('sha256'))
     end=time.monotonic()+5900
     try:D.canary(args)

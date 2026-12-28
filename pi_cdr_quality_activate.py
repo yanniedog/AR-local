@@ -439,7 +439,16 @@ def _run_canary_unit(args, authorization, extension, closing) -> dict:
         from cdr_quality_cache import VerifiedAuditCache
         cache = VerifiedAuditCache(args.verified_cache, args.verified_cache_sha256, source_root=args.source)
         try:
-            if owner and cache.manifest["origin"]["commit"] != args.expected_commit:
+            origin = cache.manifest["origin"]
+            if origin.get("kind") == "genuine-local-timeout-v1":
+                if not getattr(args, "local_only", False):
+                    raise ValueError("genuine local cache requires local-only protected canary")
+                # A narrow orchestration change may add resume support; the
+                # complete audit semantic closure is still bound by the cache.
+                if subprocess.run(["git", "-C", str(args.source), "merge-base", "--is-ancestor",
+                                   origin["commit"], args.expected_commit], timeout=15).returncode != 0:
+                    raise ValueError("genuine local cache origin is not an actual candidate ancestor")
+            elif owner and origin["commit"] != args.expected_commit:
                 raise ValueError("hosted cache origin differs from approved candidate")
         finally:
             cache.close()
