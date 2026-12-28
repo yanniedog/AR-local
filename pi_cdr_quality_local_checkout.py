@@ -195,8 +195,53 @@ def untracked_paths(repo,guard,*,owner=None):
     for name in rows:release.relative(name)
     guard();return set(rows)
 
+LOCK_NAMES=('index.lock','HEAD.lock')
+
+def checkout_locks_absent(repo):
+    if any(os.path.lexists(repo/'.git'/name) for name in LOCK_NAMES):
+        raise ValueError('actual local Git checkout lock present; exact recovery required')
+
+def checkout_root_identity(repo):
+    result=[]
+    for path in (repo,repo/'.git'):
+        st=path.lstat()
+        if path.resolve()!=path or not stat.S_ISDIR(st.st_mode):raise ValueError('actual fixed Git directory identity differs')
+        result.append([st.st_dev,st.st_ino])
+    return result
+
+def record_checkout_intent(context,backend,repo,commit,label,*,phase='checkout',owner=None,guard=None):
+    from pi_ci_resources import members
+    if repo not in (PRODUCTION,SITE) or release.canonical(repo)!=repo:
+        raise ValueError('fixed canonical local checkout intent root required')
+    guard=backend.guard if guard is None else guard
+    guard();pi=local_checkout_owner(owner)
+    if not re.fullmatch(r'[a-z0-9-]+',label) or not re.fullmatch(r'[0-9a-f]{40}',commit) or phase not in ('checkout','restore'):
+        raise ValueError('exact checkout lock intent identity differs')
+    if members(backend.binding['cgroup'])-set(backend.monitor.excluded):
+        raise ValueError('actual checkout worker scope is not empty before intent')
+    checkout_locks_absent(repo);identity=checkout_root_identity(repo)
+    marker=context['work']/(label+'-intent.json')
+    manifest_sha=context.get('manifest_sha256')
+    if owner is None and (not isinstance(manifest_sha,str) or not re.fullmatch(r'[0-9a-f]{64}',manifest_sha)):
+        raise ValueError('sealed ordinary checkout manifest identity required')
+    value={'schema':'ar-local-checkout-lock-intent-v2','repo':str(repo),'commit':commit,'phase':phase,'manifest_sha256':manifest_sha,
+           'locks_absent':list(LOCK_NAMES),'absent_at_ns':time.time_ns(),'root_identity':identity,
+           'uid':pi.pw_uid,'gid':pi.pw_gid,'cgroup':backend.binding['cgroup'],
+           'owner_pid':backend.binding['owner_pid'],'owner_ticks':backend.binding['owner_ticks'],
+           'boot_id':Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+    private_write(marker,value);checkout_locks_absent(repo);guard()
+    return marker
+
+def finish_checkout_intent(marker,backend,repo,guard):
+    from pi_ci_resources import members
+    guard();checkout_locks_absent(repo)
+    if members(backend.binding['cgroup'])-set(backend.monitor.excluded):
+        raise ValueError('actual checkout worker scope not closed')
+    private_write(marker.with_name(marker.name.replace('-intent.json','-complete.json')),
+                  {'intent_sha256':release.sha(marker),'locks_absent':list(LOCK_NAMES)})
+
 def local_readback(repo,commit,expected,guard,*,owner=None):
-    guard()
+    guard();checkout_locks_absent(repo)
     if command(local_git_args(repo,'rev-parse','--show-toplevel',owner=owner),timeout=10).stdout.strip()!=str(repo):
         raise ValueError('actual local repository root differs')
     if command(local_git_args(repo,'rev-parse','HEAD',owner=owner),timeout=10).stdout.strip()!=commit:
@@ -215,7 +260,7 @@ def local_readback(repo,commit,expected,guard,*,owner=None):
             raise ValueError('actual local tracked source bytes/mode differ')
         actual.add(name)
     if actual!=set(expected):raise ValueError('actual local tracked source inventory differs')
-    local_clean(repo,guard,owner=owner)
+    local_clean(repo,guard,owner=owner);checkout_locks_absent(repo)
 
 def local_checkout(context,backend,repo,which,commit,label,*,rollback=False,owner=None):
     guard=backend.rollback_guard if rollback else backend.guard
@@ -227,15 +272,14 @@ def local_checkout(context,backend,repo,which,commit,label,*,rollback=False,owne
     monitored_worker(local_git_args(repo,'fetch','--no-tags','--no-write-fetch-head',bundle,'HEAD',file_transport=True,owner=owner),
                      backend.binding,guard,context['work']/(label+'-fetch.log'),backend.monitor,timeout=300)
     local_clean(repo,guard,owner=owner)
-    if os.path.lexists(repo/'.git/index.lock'):raise ValueError('local Git index lock appeared before checkout')
-    private_write(context['work']/(label+'-checkout-intent.json'),
-                  {'repo':str(repo),'commit':commit,'index_lock_absent_at_ns':time.time_ns()})
+    marker=record_checkout_intent(context,backend,repo,commit,label+'-checkout',owner=owner,guard=guard)
     monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',commit,owner=owner),
                      backend.binding,guard,context['work']/(label+'-checkout.log'),backend.monitor,timeout=300)
+    finish_checkout_intent(marker,backend,repo,guard)
 
 def local_switch_paths(repo,old_files,new_files):
     """Prove new tracked names cannot overwrite or later misidentify owner files."""
-    if os.path.lexists(repo/'.git/index.lock'):raise ValueError('local Git index lock must be absent before switching')
+    checkout_locks_absent(repo)
     old=set(old_files);new=set(new_files);union=old|new
     for name in union:
         release.relative(name)
@@ -263,25 +307,86 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
     guard()
     from pi_ci_resources import members
     pi=local_checkout_owner(owner)
-    intent=private_read(context['work']/('forward-'+prefix+'-checkout-intent.json'))
-    if (set(intent)!={'repo','commit','index_lock_absent_at_ns'} or intent['repo']!=str(repo) or intent['commit']!=target
-            or type(intent['index_lock_absent_at_ns']) is not int or not 0<intent['index_lock_absent_at_ns']<=time.time_ns()
-            or members(backend.binding['cgroup'])-set(backend.monitor.excluded)):
+    if members(backend.binding['cgroup'])-set(backend.monitor.excluded):
         raise ValueError('actual interrupted checkout ownership not proved; retain admission')
+    fixed_identity=checkout_root_identity(repo);boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    expected_fields=set('schema repo commit phase manifest_sha256 locks_absent absent_at_ns root_identity uid gid cgroup owner_pid owner_ticks boot_id'.split())
+    def validate_intent(path,commit,phase):
+        value=private_read(path)
+        if (set(value)!=expected_fields or value['schema']!='ar-local-checkout-lock-intent-v2'
+                or value['repo']!=str(repo) or value['commit']!=commit or value['phase']!=phase
+                or value['locks_absent']!=list(LOCK_NAMES) or value['root_identity']!=fixed_identity
+                or (value['uid'],value['gid'])!=(pi.pw_uid,pi.pw_gid)
+                or value['manifest_sha256']!=context.get('manifest_sha256')
+                or (owner is None and (not isinstance(value['manifest_sha256'],str) or not re.fullmatch(r'[0-9a-f]{64}',value['manifest_sha256'])))
+                or not isinstance(value['cgroup'],str) or not value['cgroup'].startswith('/system.slice/')
+                or type(value['absent_at_ns']) is not int or not 0<value['absent_at_ns']<=time.time_ns()
+                or type(value['owner_pid']) is not int or value['owner_pid']<=0
+                or type(value['owner_ticks']) is not int or value['owner_ticks']<=0
+                or not isinstance(value['boot_id'],str) or not re.fullmatch(r'[0-9a-f-]{36}',value['boot_id'])):
+            raise ValueError('durable checkout intent ownership differs; retain admission')
+        if value['cgroup']!=backend.binding['cgroup']:
+            # Ordinary recovery runs under a fresh native queue invocation.
+            # The core must prove the exact prior recorded scope belongs to
+            # THIS manifest/operation and is terminal; no generic fallback.
+            authorize=context.get('authorize_prior_checkout_scope')
+            if owner is not None or not callable(authorize) or authorize(value) is not True:
+                raise ValueError('prior exact checkout native scope authority unavailable')
+        elif (value['boot_id'],value['owner_pid'],value['owner_ticks'])!=(boot,backend.binding['owner_pid'],backend.binding['owner_ticks']):
+            raise ValueError('same native checkout scope owner/boot identity differs')
+        complete=path.with_name(path.name.replace('-intent.json','-complete.json'))
+        if os.path.lexists(complete) and private_read(complete)!={'intent_sha256':release.sha(path),'locks_absent':list(LOCK_NAMES)}:
+            raise ValueError('durable checkout completion differs')
+        return value,os.path.lexists(complete)
+    forward=context['work']/('forward-'+prefix+'-checkout-intent.json')
+    original,forward_complete=validate_intent(forward,target,'checkout')
+    intents=[(original['absent_at_ns'],original,forward_complete)]
+    # Only exact inverse/recovery labels for this repository, never an
+    # arbitrary Git reference or unrelated prior checkout. The native-only
+    # rehearsal uses its fixed real-interruption label.
+    pattern=rf'(?:inverse-{re.escape(prefix)}|recovery-[0-9a-f]{{32}}-{re.escape(prefix)})-(checkout|restore|head)-intent\.json'
+    if owner is not None:pattern=rf'(?:inverse-{re.escape(prefix)}|recovery-[0-9a-f]{{32}}-{re.escape(prefix)}|real-interruption)-(checkout|restore|head)-intent\.json'
+    for path in context['work'].glob('*-intent.json'):
+        if not re.fullmatch(pattern,path.name):continue
+        kind=path.name.removesuffix('-intent.json').rsplit('-',1)[1]
+        value,completed=validate_intent(path,previous,'restore' if kind=='restore' else 'checkout')
+        if value['absent_at_ns']<=original['absent_at_ns']:raise ValueError('inverse intent predates original forward checkout')
+        intents.append((value['absent_at_ns'],value,completed))
+    intents.sort(key=lambda item:item[0])
+    if len({x[0] for x in intents})!=len(intents):raise ValueError('ambiguous durable checkout intent order')
+    _,latest,completed=intents[-1]
     allowed_untracked=set(new_files)-set(old_files)
     if untracked_paths(repo,guard,owner=owner)-allowed_untracked:
         raise ValueError('unapproved nonignored untracked files; no blind rollback')
-    lock=repo/'.git/index.lock'
-    if os.path.lexists(lock):
-        # Only a lock created after the durable exact checkout intent, with
-        # the native observer proving no owned worker remains, may be removed.
-        info=lock.lstat()
-        if (lock.resolve()!=lock or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
-                or info.st_uid!=pi.pw_uid or info.st_ctime_ns<intent['index_lock_absent_at_ns']):
-            raise ValueError('local Git index lock ownership ambiguous; retain admission')
+    def lock_identity(info):
+        return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_mode,info.st_uid,info.st_gid,info.st_nlink)
+    for name in LOCK_NAMES:
+        lock=repo/'.git'/name
+        if not os.path.lexists(lock):continue
+        guard();info=lock.lstat()
+        if (completed or (name=='HEAD.lock' and latest['phase']!='checkout')
+                or lock.resolve()!=lock or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+                or (info.st_uid,info.st_gid)!=(pi.pw_uid,pi.pw_gid)
+                or stat.S_IMODE(info.st_mode)&0o7022 or not info.st_mode&0o200
+                or info.st_ctime_ns<latest['absent_at_ns'] or checkout_root_identity(repo)!=fixed_identity
+                or members(backend.binding['cgroup'])-set(backend.monitor.excluded)):
+            raise ValueError('local Git checkout lock ownership ambiguous; retain admission')
+        if name=='HEAD.lock':
+            # A detached ref update writes only its exact intended commit plus LF.
+            # A genuine interrupted write can leave an exact byte prefix.
+            if info.st_size>41:raise ValueError('unapproved HEAD lock length')
+            fd=os.open(lock,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+            with os.fdopen(fd,'rb') as stream:
+                if lock_identity(os.fstat(stream.fileno()))!=lock_identity(info):raise ValueError('HEAD lock identity changed')
+                body=stream.read(info.st_size+1)
+                if len(body)!=info.st_size or lock_identity(os.fstat(stream.fileno()))!=lock_identity(info):
+                    raise ValueError('HEAD lock changed during bounded read')
+            if not (latest['commit']+'\n').encode('ascii').startswith(body):raise ValueError('unapproved HEAD lock bytes')
+        if lock_identity(lock.lstat())!=lock_identity(info):raise ValueError('actual local Git lock changed before removal')
         monitored_worker(ordinary_argv(owner,['/usr/bin/rm','--',str(lock)]),backend.binding,guard,
-                         context['work']/(label+'-index-lock.log'),backend.monitor,timeout=10)
+                         context['work']/(label+'-'+name.replace('.','-')+'.log'),backend.monitor,timeout=10)
         if os.path.lexists(lock):raise ValueError('local Git lock closure failed')
+    checkout_locks_absent(repo)
     old=local_tree_entries(repo,previous,old_files,owner=owner);new=local_tree_entries(repo,target,new_files,owner=owner)
     rows=command(local_git_args(repo,'ls-files','--stage','-z',owner=owner),timeout=30).stdout.split(chr(0))
     if rows.pop()!='':raise ValueError('partial local index inventory truncated')
@@ -379,9 +484,13 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
         raise ValueError('untracked source remains before exact inverse')
     restore=sorted(name for name in changed if name in old or name in index)
     if restore:
+        marker=record_checkout_intent(context,backend,repo,previous,label+'-restore',phase='restore',owner=owner,guard=guard)
         monitored_worker(local_git_args(repo,'restore','--source='+previous,'--staged','--worktree','--',*restore,owner=owner),
                          backend.binding,guard,context['work']/(label+'-restore.log'),backend.monitor,timeout=300)
+        finish_checkout_intent(marker,backend,repo,guard)
     if command(local_git_args(repo,'rev-parse','HEAD',owner=owner),timeout=10).stdout.strip()!=previous:
+        marker=record_checkout_intent(context,backend,repo,previous,label+'-head',owner=owner,guard=guard)
         monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',previous,owner=owner),
                          backend.binding,guard,context['work']/(label+'-head.log'),backend.monitor,timeout=300)
+        finish_checkout_intent(marker,backend,repo,guard)
     local_readback(repo,previous,old_files,guard,owner=owner)

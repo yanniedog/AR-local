@@ -101,7 +101,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "6fcf4ad4950dd9559d4b260763afd45905c4a68a",
+      "sha": "0305fa12ed096166ec0ef76dafb08004093fda8a",
       "status": "added",
       "type": "blob"
     },
@@ -133,7 +133,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "b90bb34cef081244fe00a9d3126832ca13fbde5f",
+      "sha": "af57772c0055b069913991ef38cfce3455b1e7ca",
       "status": "added",
       "type": "blob"
     },
@@ -141,7 +141,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "bd4aacbf7668bddbb2fd3ef8a15c406514048267",
+      "sha": "44718925170cf2488a44ddc9d4f69ae64f0905d3",
       "status": "added",
       "type": "blob"
     },
@@ -149,7 +149,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "1072f8f99b4cb389cbe475abdb81af1a50f12081",
+      "sha": "1694c7f7ee5c2ecffe058c27255e7bc94795d640",
       "status": "added",
       "type": "blob"
     },
@@ -229,7 +229,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "87db8f4b66773ea57f78d1b18bd258ee161501bd",
+      "sha": "a56c1f81e81ff6e5d7ca1b154ab4886b91a15d21",
       "status": "added",
       "type": "blob"
     },
@@ -260,7 +260,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "6fcf4ad4950dd9559d4b260763afd45905c4a68a"
+      "sha": "0305fa12ed096166ec0ef76dafb08004093fda8a"
     },
     "genuine_app.py": {
       "mode": "100644",
@@ -280,12 +280,12 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "pi_cdr_quality_local_checkout.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "b90bb34cef081244fe00a9d3126832ca13fbde5f"
+      "sha": "af57772c0055b069913991ef38cfce3455b1e7ca"
     },
     "pi_cdr_quality_local_upgrade.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "bd4aacbf7668bddbb2fd3ef8a15c406514048267"
+      "sha": "44718925170cf2488a44ddc9d4f69ae64f0905d3"
     },
     "ar_local_backup_policy.py": {"mode":"100644","type":"blob","sha":"2dacd407522edae302f2cf81b0d8364c1099149b"},
     "ar_local_ingest_schedule.py": {"mode":"100644","type":"blob","sha":"ddaa1263ef16405e60d09acdf75ad32bccd4e275"},
@@ -360,7 +360,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "tools/pi_upgrade/rehearse-local-checkout.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "87db8f4b66773ea57f78d1b18bd258ee161501bd"
+      "sha": "a56c1f81e81ff6e5d7ca1b154ab4886b91a15d21"
     },
     "tools/pi_upgrade/retained_source.py": {
       "mode": "100644",

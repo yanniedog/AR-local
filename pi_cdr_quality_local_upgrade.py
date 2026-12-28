@@ -273,9 +273,19 @@ def retain_manual(work,role,ownership=None):
                 temporary.unlink()
     return receipt
 
+def terminal_path(work):
+    original=work/'result.json';recovered=work/'recovery-result.json'
+    if recovered.exists():
+        intent=private_read(work/'finalization-inverse-intent.json')
+        initial=private_read(original);inverse=private_read(recovered)
+        need(initial.get('result')=='PASS' and intent.get('original_terminal_sha256')==sha(original)
+             and inverse.get('result')=='RECOVERED','retained finalization inverse lineage differs')
+        return recovered
+    return original
+
 def clear_manual(work,role):
     local_idle_scope()
-    terminal=work/'result.json';need(terminal.is_file(),'durable terminal required before lease release')
+    terminal=terminal_path(work);need(terminal.is_file(),'durable terminal required before lease release')
     with FileLock(recovery_lock_path(LOCK)):
         lease(role,work);current=lock_record();receipt=manual_record(work,current)
         release=work/('manual-release-'+receipt['nonce']+'.json')
@@ -349,8 +359,31 @@ def validate_action(manifest,source,site_source,operation):
     verify_recovery(manifest,operation)
 
 
-def context_for(manifest,work):
-    return {'work':work,'operation':Path(manifest['operation_root']),'expires_at':manifest['expires_at'],'sealed':{'evidence':{'local_recovery':manifest['code_recovery']}}}
+def context_for(manifest,work,manifest_sha256):
+    context={'work':work,'operation':Path(manifest['operation_root']),'manifest_sha256':manifest_sha256,'expires_at':manifest['expires_at'],'sealed':{'evidence':{'local_recovery':manifest['code_recovery']}}}
+    context['authorize_prior_checkout_scope']=lambda value:authorize_prior_checkout_scope(context,value)
+    return context
+
+def authorize_prior_checkout_scope(context,value):
+    group=value['cgroup'];unit=group.rsplit('/',1)[-1]
+    need(re.fullmatch(UNIT_RE,unit) and group=='/system.slice/'+unit,'prior checkout unit identity differs')
+    path=context['operation']/('queue-attempt-'+unit.removesuffix('.service')+'.json')
+    row=private_read(path);binding=row['binding']
+    need(row.get('schema')=='ar-local-owner-queue-attempt-v1' and row.get('manifest_sha256')==context['manifest_sha256']
+         and row.get('action') in ('upgrade-local-worker','recover-local') and binding.get('unit')==unit
+         and all(binding.get(k)==value.get(k) for k in ('cgroup','owner_pid','owner_ticks','boot_id')),
+         'prior checkout marker is not the exact admitted queue invocation')
+    state=native_terminal(unit)
+    need(state.get('LoadState')=='not-found' or state.get('InvocationID')==binding.get('invocation_id'),
+         'actual prior queue invocation identity differs')
+    claims=private_read(QUEUE_STATE)
+    need(isinstance(claims.get('jobs'),list) and not any(j.get('unit')==unit for j in claims['jobs']),
+         'actual prior queue claim still retained')
+    if binding['boot_id']==boot():
+        try:alive=ticks(binding['owner_pid'])==binding['owner_ticks']
+        except (FileNotFoundError,ProcessLookupError):alive=False
+        need(not alive,'actual prior queue owner remains alive')
+    return True
 
 def restore_pair(manifest,context,role):
     old,new=manifest['maps']['producer_predecessor'],manifest['maps']['producer_candidate']
@@ -421,7 +454,8 @@ def terminal_record(manifest,result,target,site,work,*,daily):
             'candidate_code_sha':manifest['target_commit'],'controlled':manifest['controlled'],
             'operator':manifest['operator'],'started_at':manifest['created_at'],'completed_at':datetime.now(timezone.utc).isoformat(),
             'command':manifest['command'],'queue':queue,'evidence':{'canary':manifest['canary'],'ci':manifest['ci'],'app':manifest['app'],
-                'rollback':manifest['code_recovery'],'authority':manifest['owner_scope_authorization'],'failures':failures,'service_commands':commands,'queue_records':queue_records},
+                'rollback':manifest['code_recovery'],'authority':manifest['owner_scope_authorization'],'failures':failures,'service_commands':commands,'queue_records':queue_records,
+                'unconfirmed_forward_inverse':record(work/'finalization-inverse-intent.json') if (work/'finalization-inverse-intent.json').exists() else None},
             'deviations':manifest['deviations'],'daily_timer_state':daily,
             'operational_status':'HEALTHY_DASHBOARD_DAILY_TIMER' if daily=='active' else 'HOLD_DAILY_TIMER_UNAVAILABLE',
             'protected_data':'UNCHANGED' if result!='NO_MUTATION' else 'NO_MUTATION_AUTHORIZED',
@@ -431,9 +465,11 @@ def activation_worker(path,recover=False):
     manifest,manifest_sha=bound_file(path,'ar-local-owner-local-activation-v1');commits(manifest)
     local_checkout_owner()
     actual_queue_binding(idle=True)
-    source,site_source,operation=plan_paths(manifest);need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');work=operation/'transaction';context=context_for(manifest,work)
-    terminal=work/'result.json';intent=work/'intent.json'
+    source,site_source,operation=plan_paths(manifest);need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');work=operation/'transaction';context=context_for(manifest,work,manifest_sha)
+    terminal=terminal_path(work);intent=work/'intent.json'
     queue_attempt(operation,manifest_sha,'recover-local' if recover else 'upgrade-local-worker')
+    if recover and terminal.exists() and private_read(terminal).get('result')=='PASS' and not (work/'native-forward-success.json').exists():
+        return finalize_unconfirmed_forward(manifest,context,terminal,path)
     if recover and not terminal.exists() and not (work/'mutation-started.json').exists():
         # If no actual manually retained lease was ever published, the sealed
         # predecessor can be proven under the ordinary lock and terminalized.
@@ -525,6 +561,49 @@ def activation_worker(path,recover=False):
         private_write(terminal,terminal_record(manifest,'PASS',manifest['target_commit'],manifest['site_target_commit'],work,daily=D.active(DAILY_TIMER)))
         clear_manual(work,role);return private_read(terminal)
 
+def finalize_unconfirmed_forward(manifest,context,original,manifest_path):
+    work=context['work'];role='quality-local-recovery'
+    need(original==work/'result.json' and private_read(original).get('result')=='PASS'
+         and not (work/'native-forward-success.json').exists(),'unconfirmed forward finalization identity differs')
+    observed=private_read(work/'intent.json')
+    need(observed.get('manifest')==str(manifest_path) and observed.get('previous_commit')==manifest['previous_commit']
+         and observed.get('site_previous_commit')==manifest['site_previous_commit']
+         and (work/'mutation-started.json').is_file() and (work/'switch-intent.json').is_file(),
+         'actual original forward intent unavailable')
+    macro=observed['macro'];timers=observed['timers']
+    final=work/'finalization-inverse-intent.json';value={'schema':'ar-local-unconfirmed-forward-inverse-v1',
+        'original_terminal_sha256':sha(original),'reason':'Original durable worker result exists; native successful invocation receipt absent',
+        'previous':manifest['previous_commit'],'site_previous':manifest['site_previous_commit']}
+    if final.exists():need(private_read(final)==value,'retained finalization inverse intent differs')
+    current=None
+    try:current=lock_record()
+    except FileNotFoundError:pass
+    retained=False
+    if current is not None and current['values'].get('recovery')=='manual':
+        manual_record(work,current);retained=True
+    if not retained:
+        leases=[private_read(p) for p in work.glob('manual-lease-*.json')]
+        releases=[private_read(p) for p in work.glob('manual-release-*.json')]
+        need(any(r.get('terminal_sha256')==sha(original) and any(r.get('lease')==l.get('new') for l in leases) for r in releases),
+             'original manual release evidence unavailable; no fresh inverse inferred')
+    context_lock=recovery_lease(work,role) if retained else production_lock(LOCK,role)
+    with context_lock as owner,macro_lock():
+        # A released forward can only be inversed when the exact originally
+        # protected observation/macro is still unchanged and both proved
+        # original code sides are still present. Never touch advanced data.
+        protected(manifest,macro);verify_recovery(manifest,context['operation'])
+        if not retained:
+            need(not (work/'recovery-result.json').exists(),'recovery terminal already present')
+            local_readback(PRODUCTION,manifest['target_commit'],manifest['maps']['producer_candidate'],lambda:lease(role))
+            local_readback(SITE,manifest['site_target_commit'],manifest['maps']['site_candidate'],lambda:lease(role))
+            need(D.active('ar-local-dashboard.service')=='active','actual forward dashboard no longer healthy')
+            if not final.exists():private_write(final,value)
+            retain_manual(work,role,owner)
+        elif not final.exists():private_write(final,value)
+        # Never overwrite or relabel the original worker PASS. Persist a
+        # distinct exact inverse result and release the new retained lease.
+        return recover_under_lease(manifest,context,role,macro,timers,work/'recovery-result.json')
+
 def recover_under_lease(manifest,context,role,macro,timers,terminal):
     work=context['work'];lease(role,work);protected(manifest,macro)
     if (work/'switch-intent.json').exists():
@@ -570,7 +649,7 @@ def native_terminal(unit):
     return values
 
 def terminal_admission(work,unit,*,record_forward=False):
-    terminal=work/'result.json'
+    terminal=terminal_path(work)
     if not terminal.exists():return None
     result=private_read(terminal)
     native_state=native_terminal(unit)
@@ -585,6 +664,12 @@ def terminal_admission(work,unit,*,record_forward=False):
         if any(owner.get('new',{}).get('inode')==inode for owner in leases):return None
     except FileNotFoundError:
         pass
+    # A missing forward-success record never becomes PASS. If the old unit
+    # is closed and release is proved, the standard new queue admission can
+    # reconcile any stale old claim before a recovery-only attempt.
+    if result.get('result')=='PASS' and not record_forward and not (work/'native-forward-success.json').exists():
+        need(matching,'actual manual release journal does not bind original worker terminal')
+        return None
     claim=private_read(QUEUE_STATE)
     need(isinstance(claim.get('jobs'),list) and not any(j.get('unit')==unit for j in claim['jobs']),'actual terminal queue claim still retained')
     if result.get('result')=='NO_MUTATION':
@@ -598,7 +683,7 @@ def terminal_admission(work,unit,*,record_forward=False):
         if record_forward and not invocation.exists():
             need(result.get('queue',{}).get('unit')==unit and native_state.get('ActiveState')=='inactive','actual successful native unit did not finish inactive')
             private_write(invocation,{**expected,'native_state':native_state})
-        need(invocation.exists(),'actual successful forward native invocation receipt missing; no PASS inferred')
+        if not invocation.exists():return None  # Exact controlled inverse, never infer successful forward.
         observed=private_read(invocation)
         need(all(observed.get(k)==v for k,v in expected.items()) and observed.get('native_state',{}).get('ActiveState')=='inactive'
              and observed.get('native_state',{}).get('MainPID')=='0','actual forward invocation receipt differs')
@@ -710,7 +795,7 @@ def dispatch(command,path):
                   'controlled':control,'deviations':deviations,'command':[sys.executable,'-B',str(source/'pi_cdr_quality_activate.py'),'upgrade-local','--plan',str(path)]}
         body=(json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode();digest=hashlib.sha256(body).hexdigest()
         manifest_path=operation/('local-activation-'+digest+'.json');private_write(manifest_path,manifest)
-    work=operation/'transaction';terminal=work/'result.json'
+    work=operation/'transaction';terminal=terminal_path(work)
     prior=latest_attempt(operation,manifest_path)
     if prior:native_terminal(prior['binding']['unit'])
     if terminal.exists():

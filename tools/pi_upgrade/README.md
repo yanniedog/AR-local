@@ -43,7 +43,11 @@ same operator command submits one recovery-only task after the original unit
 and cgroup have closed. The exact durable manual lease protects collection
 across that transition. If the operator process itself is lost, a later
 invocation resumes the retained inverse before checking moving remote main;
-it never retries a switch. An interrupted pre-mutation intent is terminalized
+it never retries a switch. If the original worker wrote PASS and released its
+lease but the native-success receipt was never durably recorded, it verifies
+the still-exact protected observation and paired target, then writes a distinct
+immutable inverse result under a fresh admitted lease. It never infers original
+native success or rewrites the worker's terminal. Advanced/ambiguous data HOLD. An interrupted pre-mutation intent is terminalized
 without claiming an update. The natural daily timer must be active before
 forward mutation and is never stopped; only the two existing coordination
 timers are stopped and restored.
