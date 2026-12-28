@@ -13,6 +13,18 @@ repo=$(realpath "$REHEARSAL_SOURCE")
 test "$repo" = "$(realpath "$RUNNER_TEMP/ar-rehearsal-source")"
 test "$(git -C "$repo" rev-parse HEAD)" = "$GITHUB_SHA"
 start=$(date +%s)
+# Actions hard cap is 140 minutes; this host admits each whole remaining phase
+# within 135 minutes, reserving real timeout grace, seal and terminal cleanup.
+host_deadline=$((start+135*60))
+capture_budget=3600
+capture_grace=120
+seal_reserve=60
+transfer_budget=$((5*60+20+8*60+20))
+guest_timeout=$((35*60))
+guest_grace=15
+close_reserve=60
+latest_get_start=$((host_deadline-capture_budget-capture_grace-seal_reserve-transfer_budget-guest_timeout-guest_grace-close_reserve))
+printf 'rehearsal independent budgets host_seconds=8100 capture_seconds=%s capture_grace=%s seal_reserve=%s transfer_seconds=%s guest_seconds=%s guest_grace=%s cleanup_reserve=%s\n' "$capture_budget" "$capture_grace" "$seal_reserve" "$transfer_budget" "$guest_timeout" "$guest_grace" "$close_reserve"
 root=$(mktemp -d "$RUNNER_TEMP/ar-arm64-rehearsal.XXXXXXXX")
 qpid=
 cleanup() {
@@ -148,11 +160,15 @@ printf 'capture admission host_free=%s host_required=%s guest_free=%s guest_requ
 test "$host_free" -ge "$host_needed" && test "$guest_free" -ge "$guest_needed"
 # The guest boot/kernel preflight remains exact. Acquire once on native ARM now;
 # the idle TCG guest does not perform the network/parse baseline acquisition.
-elapsed=$(( $(date +%s)-start ))
-capture_budget=$((85*60-elapsed-30*60-120))
-test "$capture_budget" -ge 600
-capture_budget=$((capture_budget<40*60?capture_budget:40*60))
-bash "$repo/tools/pi_upgrade/native-acquire.sh" "$repo" "$BASELINE_COMMIT" "$QUEUE_COMMIT" "$root" "$capture_budget"
+now=$(date +%s)
+printf 'native independent admission setup_elapsed_seconds=%s latest_get_start=%s setup_headroom_seconds=%s\n' "$((now-start))" "$latest_get_start" "$((latest_get_start-now))"
+test "$now" -le "$latest_get_start" || { echo "HOLD: host setup left insufficient complete independent budgets before GET" >&2; exit 2; }
+bash "$repo/tools/pi_upgrade/native-acquire.sh" "$repo" "$BASELINE_COMMIT" "$QUEUE_COMMIT" "$root" "$capture_budget" "$latest_get_start"
+now=$(date +%s)
+remaining=$((host_deadline-now))
+required=$((transfer_budget+guest_timeout+guest_grace+close_reserve))
+printf 'capture terminal budget elapsed_seconds=%s host_remaining_seconds=%s required_transfer_guest_cleanup_seconds=%s\n' "$((now-start))" "$remaining" "$required"
+test "$remaining" -ge "$required" || { echo "HOLD: insufficient complete transfer and guest/rollback reserve after capture; do not transfer" >&2; exit 2; }
 receipt="$root/native-capture-inventory.json"
 capture_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
 capture_bytes=$(python3 -B - "$receipt" <<'PYBYTES'
@@ -180,11 +196,12 @@ post_host_free=$(df -PB1 "$root" | awk 'NR==2 {print $4}')
 post_guest_free=$(ssh "${ssh_args[@]}" rehearsal@127.0.0.1 "df -PB1 /home/rehearsal | awk 'NR==2 {print \$4}'")
 printf 'capture post-stream reserves host_free=%s guest_free=%s required_each=%s\n' "$post_host_free" "$post_guest_free" "$reserve"
 test "$post_host_free" -ge "$reserve" && test "$post_guest_free" -ge "$reserve"
-# Original native queue transaction has its own 18m plan and 20m job;
-# allow setup/readback while staying within this 90m Actions job.
-elapsed=$(( $(date +%s)-start ))
-remaining=$(( 85*60-elapsed-15 ))
-test "$remaining" -ge "$((25*60))"
-guest_timeout=$((remaining<35*60?remaining:35*60))
+# The original native transaction keeps its 18m plan and 20m job.
+# Never silently shorten the complete guest/rollback allowance.
+now=$(date +%s)
+remaining=$((host_deadline-now))
+required=$((guest_timeout+guest_grace+close_reserve))
+printf 'guest independent admission elapsed_seconds=%s host_remaining_seconds=%s required_guest_cleanup_seconds=%s\n' "$((now-start))" "$remaining" "$required"
+test "$remaining" -ge "$required" || { echo "HOLD: insufficient complete guest and rollback reserve; do not launch transaction" >&2; exit 2; }
 timeout --signal=TERM --kill-after=15s "$guest_timeout" ssh "${ssh_args[@]}" rehearsal@127.0.0.1 \
   "sudo -n bash /home/rehearsal/guest-rehearsal.sh '$BASELINE_COMMIT' '$TARGET_COMMIT' '$QUEUE_COMMIT' '$SITE_PREVIOUS' '$SITE_TARGET' '$CONTROLLER_COMMIT' '$capture_sha'"

@@ -2,10 +2,10 @@
 # Fresh standard public ARM runner only. No Pi, credentials, publication or upload.
 set -euo pipefail
 umask 077
-test "$#" = 5
-repo=$1; previous=$2; queue_commit=$3; out=$4; capture_budget=$5
-[[ "$capture_budget" =~ ^[0-9]+$ ]]
-test "$capture_budget" -ge 600 && test "$capture_budget" -le 2400
+test "$#" = 6
+repo=$1; previous=$2; queue_commit=$3; out=$4; capture_budget=$5; latest_get_start=$6
+[[ "$capture_budget" =~ ^[0-9]+$ && "$latest_get_start" =~ ^[0-9]+$ ]]
+test "$capture_budget" -eq 3600
 test "${GITHUB_ACTIONS:-}" = true
 test "${GITHUB_REPOSITORY:-}" = yanniedog/AR-local
 test "${GITHUB_REF:-}" = refs/heads/rehearsal/pi-arm64-20261228
@@ -110,7 +110,10 @@ free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
 needed=$((2*capture_limit+reserve))
 printf 'native immediate pre-GET storage free_bytes=%s required_bytes=%s logical_limit=%s reserve=%s\n' "$free" "$needed" "$capture_limit" "$reserve"
 test "$free" -ge "$needed"
-timeout --signal=TERM --kill-after=120s "$capture_budget" "${clean[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 2400 -- "${clean[@]}" "$producer_python" -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8 &
+now=$(date +%s)
+printf 'native independent budget capture_seconds=%s external_grace_seconds=120 latest_get_start=%s actual_get_start=%s headroom_seconds=%s\n' "$capture_budget" "$latest_get_start" "$now" "$((latest_get_start-now))"
+test "$now" -le "$latest_get_start" || { echo "HOLD: actual setup exhausted complete independent capture/transfer/guest reserve before GET" >&2; exit 2; }
+timeout --signal=TERM --kill-after=120s "$capture_budget" "${clean[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime "$capture_budget" -- "${clean[@]}" "$producer_python" -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8 &
 capture_pid=$!
 verify_capture_terminal() {
   local units
