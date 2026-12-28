@@ -2,9 +2,11 @@
 # Only within the ephemeral Debian ARM64 QEMU guest constructed by the workflow.
 set -euo pipefail
 umask 077
-test "$#" = 6
+test "$#" = 7
 previous=$1; target=$2; queue_commit=$3; site_previous=$4; site_target=$5; orchestration_commit=$6
-for commit in "$@"; do [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; done
+capture_sha=$7
+for commit in "$previous" "$target" "$queue_commit" "$site_previous" "$site_target" "$orchestration_commit"; do [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; done
+[[ "$capture_sha" =~ ^[0-9a-f]{64}$ ]]
 test "$(id -u)" = 0
 test "$(uname -m)" = aarch64
 test "$(cat /proc/1/comm)" = systemd
@@ -31,7 +33,7 @@ site_src=$ctrl/site-source
 site=$R/australianrates
 data=$R/data
 owner=(runuser -u rehearsal -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/rehearsal LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 TZ=Australia/Hobart AR_LOCAL_PORTABLE_ROOT="$R" AR_LOCAL_DATA_ROOT="$data")
-install -d -o rehearsal -g rehearsal -m 0700 "$R" "$ctrl" "$data" "$data/runs" "$data/state"
+install -d -o rehearsal -g rehearsal -m 0700 "$R" "$ctrl"
 test -f /home/rehearsal/source.bundle && test ! -L /home/rehearsal/source.bundle
 "${owner[@]}" git init --bare "$bundle_store"
 "${owner[@]}" git --git-dir="$bundle_store" bundle verify /home/rehearsal/source.bundle
@@ -73,14 +75,22 @@ chown root:root /usr/local/bin/pi-shared-task
 chmod 0755 /usr/local/bin/pi-shared-task
 install -d -o rehearsal -g rehearsal -m 0700 /var/lib/shared-pi-queue
 cd "$prod"
-# One genuine baseline collection against public banking Product APIs. No
-# publication, credentials, production timers, synthetic banks or test fixtures.
-"${owner[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 2400 -- /usr/bin/python3 -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8
+# One actual complete native-runner baseline captured against public Product APIs.
+# No second bank GET; complete verified original raw/SQLite/ledger tree is reused.
+capture=/home/rehearsal/native-capture
+receipt=/home/rehearsal/native-capture-inventory.json
+test -d "$capture" && test ! -L "$capture"
+test ! -e "$data" && test ! -L "$data"
+test "$(stat -Lc '%d' "$capture")" = "$(stat -Lc '%d' "$R")"
+test "$(sha256sum "$receipt" | cut -d' ' -f1)" = "$capture_sha"
+mv -T "$capture" "$data"
+test "$(df -PB1 "$data" | awk 'NR==2 {print $4}')" -ge 3221225472
+"${owner[@]}" /usr/bin/python3 -B /home/rehearsal/capture-inventory.py verify "$data" "$receipt" "$capture_sha"
 # Baseline payload generation and exact selected-data binding are provided by
 # the existing production canary helper, never inferred from a public-only core.
 # No network/publish flags are passed.
 install -d -o rehearsal -g rehearsal -m 0700 "$data/rehearsal-baseline-payload"
-"${owner[@]}" /usr/bin/python3 -B - "$data" "$data/rehearsal-baseline-payload" <<'PY'
+"${owner[@]}" /usr/bin/python3 -B - "$data" "$data/rehearsal-baseline-payload" "$receipt" <<'PY'
 import json, sys
 from pathlib import Path
 import os
@@ -88,7 +98,7 @@ from pi_cdr_quality_activate import current_state, _selection_budget, _selected_
 from cdr_observation_selection import load_pointer_observation
 from app_payload_observation_gate import contract_coverage
 from app_payload_build import build_payload
-data, output = map(Path, sys.argv[1:])
+data, output, transfer_receipt = map(Path, sys.argv[1:])
 date, generation, exports = current_state(data)
 budget = _selection_budget()
 pointer = _selected_pointer(data, budget)
@@ -96,6 +106,8 @@ selected = load_pointer_observation(data / "state", pointer, budget=budget)
 contract = selected["contract"]
 identity = {k: contract[k] for k in ("generation_id", "observation_date", "observation_state", "contract_digest", "source_path")}
 assert selected["export_root"] == exports and identity["generation_id"] == generation and identity["observation_date"] == date
+received=json.loads(transfer_receipt.read_bytes())["selected"]
+assert received=={**identity,"ledger_event_digest":selected["event"]["event_digest"]}, "native capture selected source differs"
 coverage = contract_coverage(contract)
 require_canary_register(coverage)
 # Actual local production publisher function, no audit row fabricated or claimed,
