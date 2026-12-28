@@ -364,7 +364,7 @@ export function renderIssue(items, cfg, notes = [], pending = [], awaitingRedRef
   const lines = ['Maintained by `.github/workflows/pr-closeout-monitor.yml`. Clear an item with a merged follow-up PR that links it, a green re-run, or a trusted disposition reply.', ''];
   for (const n of notes) lines.push(`> ${n}`);
   if (notes.length) lines.push('');
-  if (!items.length) lines.push('All merged and closed PRs in scope are clear.');
+  if (!items.length) lines.push(notes.length || pending.length ? 'No outstanding findings recorded; audit incomplete.' : 'All merged and closed PRs in scope are clear.');
   else {
     const overdue = items.filter((i) => i.overdue).length;
     lines.push(`**${items.length}** item(s) on **${groups.size}** PR(s); **${overdue}** overdue without follow-up.`, '',
@@ -375,10 +375,10 @@ export function renderIssue(items, cfg, notes = [], pending = [], awaitingRedRef
       const total = late.reduce((s, i) => s + (i.count || 1), 0);
       const links = late.slice(0, 3).map((i, k) => `[${k + 1}](${i.url})`).join(' ');
       const fu = [...new Set(list.filter((i) => i.followUp).map((i) => `#${i.followUp.by} ${i.followUp.state}`))].join(', ');
-      return `| [#${pr}](${prUrl(pr)}) | ${red ? esc(red.detail, 160) : ''} | ${late.length ? `${total} (${esc(late[0].author, 30)}) ${links}${late.length > 3 ? ' …' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : awaitingRedRefresh.has(pr) ? 'check refresh pending' : 'in grace')} |`;
+      return `| [#${pr}](${prUrl(pr)}) | ${red ? esc(red.detail, 160) : ''} | ${late.length ? `${total} (${esc(late[0].author, 30)}) ${links}${late.length > 3 ? ' â€¦' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : awaitingRedRefresh.has(pr) ? 'check refresh pending' : 'in grace')} |`;
     });
     lines.push(...rows.slice(0, 250));
-    if (rows.length > 250) lines.push('', `…and ${rows.length - 250} more PRs (see the run summary).`);
+    if (rows.length > 250) lines.push('', `â€¦and ${rows.length - 250} more PRs (see the run summary).`);
   }
   if (pending.length) lines.push('', `${pending.length} PR(s) queued for the next run (budget or incomplete read).`);
   lines.push('', `<!-- closeout-state:v3:${encodeState(items, pending)} -->`);
@@ -465,15 +465,31 @@ const RUNS_QUERY = `query($id:ID!,$after:String!){rateLimit{remaining} node(id:$
 
 export async function fetchPr(cfg, n, warn, query = graphql) {
   let pr = null, after = null;
-  do {
+  const threadCursors = new Set();
+  while (true) {
     const data = await query(PR_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
-    const page = data.repository?.issueOrPullRequest;
-    if (!page || page.__typename !== 'PullRequest') return null;
+    const page = data?.repository?.issueOrPullRequest;
+    if (page === null || page?.__typename === 'Issue') {
+      if (!pr) return null;
+      throw new Error(`PR disappeared during review thread pagination; not evaluated, previous items kept`);
+    }
+    if (page?.__typename !== 'PullRequest' || page.number !== n || (pr && page.headRefOid !== pr.headRefOid)) {
+      throw new Error(`PR identity changed during review thread read; not evaluated, previous items kept`);
+    }
+    const info = page.reviewThreads?.pageInfo;
+    if (typeof info?.hasNextPage !== 'boolean' || !Array.isArray(page.reviewThreads.nodes)) {
+      throw new Error(`incomplete review thread response; not evaluated, previous items kept`);
+    }
     if (!pr) pr = page;
     else pr.reviewThreads.nodes.push(...page.reviewThreads.nodes);
-    after = page.reviewThreads.pageInfo.hasNextPage ? page.reviewThreads.pageInfo.endCursor : null;
-  } while (after);
-  if (pr.reviewThreads.nodes.some((t) => t.comments.pageInfo.hasNextPage)) warn(`#${n}: a review thread has over 100 comments; later ones were not read`);
+    if (!info.hasNextPage) break;
+    after = info.endCursor;
+    if (typeof after !== 'string' || !after || threadCursors.has(after)) {
+      throw new Error(`incomplete review thread pagination; not evaluated, previous items kept`);
+    }
+    threadCursors.add(after);
+  }
+  if (pr.reviewThreads.nodes.some((t) => t.comments.pageInfo.hasNextPage)) throw new Error(`a review thread has over 100 comments; not evaluated, previous items kept`);
   for (const conn of Object.keys(PAGE_FIELDS)) {
     let info = pr[conn].pageInfo;
     for (let guard = 0; info.hasPreviousPage && guard < 20; guard += 1) {
@@ -548,10 +564,13 @@ async function main() {
   const { items: prior, pending: priorPending } = decodeState(issue?.body);
 
   let queue;
+  // A missing GraphQL PR must never clear a known actual carried/pending PR.
+  const knownPrs = new Set([...prior.map((i) => i.pr), ...priorPending]);
   if (cfg.prNumber) queue = [cfg.prNumber];
   else {
     const since = new Date(Date.now() - cfg.lookbackHours * 3600e3).toISOString();
     const set = new Set((await closedPrsSince(cfg, since)).map((p) => p.number));
+    for (const n of set) knownPrs.add(n);
     if (cfg.refreshCarried) for (const i of prior) set.add(i.pr);
     else for (const n of carriedRedRefreshPrs(prior)) set.add(n);
     // Resume PRs a budget-limited run left unaudited before new work.
@@ -576,7 +595,7 @@ async function main() {
     try {
       const pr = await fetchPr(cfg, n, warn);
       if (!pr) {
-        if (prior.some((i) => i.pr === n && i.kind === 'red')) throw new Error('could not read carried red PR');
+        if (knownPrs.has(n)) throw new Error('could not read known carried, pending or closed PR; previous findings kept');
         checked.add(n); continue;
       }
       if (pr.state === 'OPEN') { checked.add(n); continue; }
@@ -618,7 +637,7 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body.replace(STATE_RE, '')}\n`);
 
   if (!cfg.dryRun) {
-    const dirty = items.length > 0 || pending.length > 0;
+    const dirty = items.length > 0 || pending.length > 0 || problems.length > 0;
     if (issue) {
       const state = dirty ? 'open' : 'closed';
       if (issue.body !== body || issue.state !== state) {
@@ -631,7 +650,7 @@ async function main() {
   }
 
   console.log(`Outstanding ${items.length}; overdue ${items.filter((i) => i.overdue).length} (newly ${newlyOverdue.length}); read problems ${problems.length}.`);
-  if (!cfg.dryRun && (newlyOverdue.length || problems.length)) process.exitCode = 1;
+  if (problems.length || (!cfg.dryRun && newlyOverdue.length)) process.exitCode = 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -1,6 +1,6 @@
 /** Trusted, event-driven publisher for the single required merge check. */
 import { spawnSync } from 'node:child_process';
-import { classifyThreads, fetchPullRequestThreads } from './gh-pr-review-threads.mjs';
+import { readOpenFeedback, mergedFeedbackViolations } from './pr-merged-feedback.mjs';
 import { githubApi, productPrIdentity, readApiPages, readProductCi } from './pr-product-ci.mjs';
 
 export const REQUIRED_GATE_NAME = 'bot-feedback-gate';
@@ -129,7 +129,7 @@ export function retirePriorEventGate(event, eventName, {
 
 export function publishRequiredGate(prNumber, {
   repository, api = githubApi, write = writeCheck, productReader = readProductCi,
-  threadReader = fetchPullRequestThreads, now = () => new Date().toISOString(), detailsUrl,
+  threadReader = readOpenFeedback, now = () => new Date().toISOString(), detailsUrl,
 } = {}) {
   validateRepository(repository);
   validPrNumber(prNumber);
@@ -157,13 +157,12 @@ export function publishRequiredGate(prNumber, {
     // Establish the newer pending requirement before retiring older snapshots.
     // Otherwise cancelling the sole current check could briefly release merge.
     retirePendingEvaluations(prNumber, initial.head.sha, { prefix, api, write, now, beforeId: created.id });
-    const [owner, name] = repository.split('/');
-    const threads = threadReader(owner, name, prNumber).threads;
-    if (!Array.isArray(threads)) throw new Error('Review threads unavailable');
+    const threads = threadReader(repository, prNumber, {headSha:initial.head.sha,baseRef:initial.base.ref});
+    if (!Array.isArray(threads)) throw new Error('Exact-head complete review threads unavailable');
     // Review pagination can take time. Read product runs afterwards so a rerun
     // started during feedback collection cannot reuse an earlier green result.
     const product = productReader(prNumber, { repository, api, expectedHeadSha: initial.head.sha });
-    outcome = combineRequiredGate(product, classifyThreads(threads));
+    outcome = combineRequiredGate(product, mergedFeedbackViolations(threads));
     const current = api(prPath);
     if (!samePr(initial, current)) {
       const abandoned = current.state !== 'open' || current.head?.sha !== initial.head.sha;

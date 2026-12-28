@@ -24,6 +24,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: read
 
 jobs:
   closeout-contract:
@@ -39,4 +43,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: npm run pr:automation:verify
+      - name: Actual exact-head closeout contract (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run pr:automation:verify
