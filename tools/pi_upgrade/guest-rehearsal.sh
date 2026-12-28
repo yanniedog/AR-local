@@ -21,7 +21,7 @@ printf 'Actual guest architecture=%s kernel=%s systemd=%s virtualization=%s\n' "
 test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
 cloud-init status --wait
 apt-get update
-apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-zstandard python3-pil python3-cryptography tzdata bubblewrap
+apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-referencing python3-zstandard python3-pil python3-cryptography tzdata bubblewrap
 R=/srv/ar-local
 prod=$R/AR-local
 bundle_store=$R/rehearsal-source.git
@@ -75,6 +75,18 @@ chown root:root /usr/local/bin/pi-shared-task
 chmod 0755 /usr/local/bin/pi-shared-task
 install -d -o rehearsal -g rehearsal -m 0700 /var/lib/shared-pi-queue
 cd "$prod"
+# Verify actual Debian system-Python imports and schema support before consuming captured baseline.
+"${owner[@]}" /usr/bin/python3 -B - <<'PYIMPORT'
+import inspect
+import cdr_daily, cdr_outputs, cdr_clean_export, app_payload_build, pi_cdr_quality_activate
+from cdr_domain.contract_validation import load_schemas, _registry, contract_sha256
+from jsonschema import Draft202012Validator
+schemas=load_schemas()
+assert "registry" in inspect.signature(Draft202012Validator).parameters
+for schema in schemas.values(): Draft202012Validator.check_schema(schema)
+_registry(schemas)
+print("guest production import preflight PASS", "contract_sha256="+contract_sha256(),flush=True)
+PYIMPORT
 # One actual complete native-runner baseline captured against public Product APIs.
 # No second bank GET; complete verified original raw/SQLite/ledger tree is reused.
 capture=/home/rehearsal/native-capture
