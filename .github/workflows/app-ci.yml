@@ -85,7 +85,51 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      legacy: ${{ steps.route.outputs.legacy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: route
+        name: Exact actual changed paths and required product route
+        env:
+          BASE_COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import {execFileSync} from 'node:child_process';
+          import {appendFileSync} from 'node:fs';
+          import {getApplicableProductCi,requestsGenuinePiRoute,requestsGenuinePiBootstrap} from './scripts/lib/pr-product-ci-policy.mjs';
+          const {BASE_COMMIT:base,HEAD_COMMIT:head,GITHUB_OUTPUT:output}=process.env;
+          if(!/^[0-9a-f]{40}$/.test(base||'')||!(/^[0-9a-f]{40}$/.test(head||''))||!output)throw new Error('Exact event commits unavailable');
+          const raw=execFileSync('git',['diff','--name-status','-z','--find-renames',base,head],{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024}).split('\0');
+          if(raw.pop()!==''||!raw.length)throw new Error('No complete changed-file inventory');
+          const files=[];
+          for(let i=0;i<raw.length;){const status=raw[i++],first=raw[i++];if(!/^(?:A|D|M|T|R[0-9]+|C[0-9]+)$/.test(status)||!first)throw new Error('Invalid changed-file inventory');
+            const renamed=/^[RC]/.test(status),filename=renamed?raw[i++]:first;if(!filename)throw new Error('Missing changed-file path');
+            const code=status[0],record={filename,status:({A:'added',D:'removed',M:'modified',T:'type_changed',R:'renamed',C:'copied'})[code],...(renamed?{previous_filename:first}:{})};if(code!=='D')record.sha=execFileSync('git',['rev-parse',`${head}:${filename}`],{encoding:'utf8',timeout:5000}).trim();files.push(record);}
+          let evidence;
+          if(requestsGenuinePiRoute(files)){
+            execFileSync('git',['merge-base','--is-ancestor',base,head],{timeout:10000});
+            const readTree=commit=>{const rows=execFileSync('git',['ls-tree','-r','-z',commit],{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024}).split('\0');if(rows.pop()!=='')throw new Error('Incomplete actual Git tree');return rows.map(row=>{const i=row.indexOf('\t'),[mode,type,sha]=row.slice(0,i).split(' ');if(i<0||!mode||!type||!sha)throw new Error('Actual tree entry malformed');return {mode,type,sha,path:row.slice(i+1)};});};
+            evidence={ancestor:true,baseSha:base,headSha:head,tree:readTree(head)};
+            if(requestsGenuinePiBootstrap(files))evidence.baseTree=readTree(base);
+          }
+          const required=getApplicableProductCi(files,evidence);const legacy=required.some(w=>w.name==='app-ci');
+          appendFileSync(output,`legacy=${legacy}\n`);console.log(JSON.stringify({actual_base:base,actual_head:head,changed_files:files.length,required:required.map(w=>w.name),legacy_app_ci:legacy}));
+          JS
+
   process-liveness-windows:
+    needs: scope
+    if: needs.scope.outputs.legacy == 'true'
     name: process liveness (Windows)
     runs-on: windows-latest
     steps:
@@ -99,6 +143,8 @@ jobs:
         run: python -m pytest tests/test_process_liveness_no_signals.py -q
 
   payload:
+    needs: scope
+    if: needs.scope.outputs.legacy == 'true'
     name: payload builder (pytest)
     # The qualified Python 3.13.5 build exists on 24.04, not the moving 26.04 image.
     runs-on: ubuntu-24.04
@@ -166,6 +212,8 @@ jobs:
           if-no-files-found: error
 
   dispatcher-windows:
+    needs: scope
+    if: needs.scope.outputs.legacy == 'true'
     name: dispatcher contract (Windows PowerShell 5.1)
     runs-on: windows-latest
     steps:

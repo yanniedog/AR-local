@@ -32,7 +32,7 @@ def completed_checks(document: dict, commit: str) -> dict:
     return result
 
 
-def producer_checks(value: dict, target: str) -> None:
+def producer_review_checks(value: dict, target: str, *, runtime_checks: set) -> None:
     proof = value["evidence"]
     pr = raw(proof["pull_request"])
     head = merged_pr(pr, "yanniedog/AR-local", target)
@@ -59,7 +59,7 @@ def producer_checks(value: dict, target: str) -> None:
         checks[row["context"]] = "SUCCESS" if row.get("state") == "success" else "PENDING_OR_FAILED"
     # Product CI is substantive for this runtime-changing deployment even when
     # repository branch protection only makes the universal gate required.
-    required.update({"payload builder (pytest)", "process liveness (Windows)"})
+    required.update(runtime_checks)
     if set(value["required_checks"]) != required or any(checks.get(name) != "SUCCESS" for name in required):
         raise ValueError("raw exact-head checks do not satisfy effective protection and producer CI")
     document = raw(proof["review_threads"])
@@ -71,6 +71,11 @@ def producer_checks(value: dict, target: str) -> None:
             or any(row.get("isResolved") is not True for row in threads["nodes"])):
         raise ValueError("raw complete review threads do not prove exact-head closure")
 
+
+def producer_checks(value: dict, target: str) -> None:
+    # Legacy D-027 remains unchanged. Genuine owner-local policy must call
+    # producer_review_checks with the actual protected checks and real ARM receipt.
+    producer_review_checks(value, target, runtime_checks={"payload builder (pytest)", "process liveness (Windows)"})
 
 def app_checks(value: dict, canary: dict) -> None:
     from pi_cdr_quality_activate_evidence import checked, read
@@ -91,6 +96,13 @@ def app_checks(value: dict, canary: dict) -> None:
         assertions = suite.get("assertionResults") or []
         if suite.get("status") != "passed" or len(assertions) < minimum or any(row.get("status") != "passed" for row in assertions):
             raise ValueError("Jest lacks completed revision preservation, rejection and accounting cases")
+    private_app_payload_checks(value, canary)
+
+
+def private_app_payload_checks(value: dict, canary: dict) -> None:
+    """Real private app acquisition/asset verification, independent of test counts."""
+    from pi_cdr_quality_activate_evidence import checked, read
+    app_commit = value["app_commit"]
     audit = raw(value["headless_audit"])
     manifest_path = checked(canary["candidate_manifest"])
     manifest = read(manifest_path)
@@ -113,3 +125,4 @@ def app_checks(value: dict, canary: dict) -> None:
         observed = audit["assets"][name]
         if observed.get("status") != "PASS" or any(observed.get(k) != descriptor[k] for k in ("sha256", "bytes")):
             raise ValueError("app audit did not verify every candidate asset")
+
