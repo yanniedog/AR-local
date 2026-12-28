@@ -167,7 +167,7 @@ def status() -> dict:
 def load_runtime():
     """Import only the complete root-owned, independently approved installed closure."""
     profile = json.loads(trusted_bytes(RUNTIME))
-    expected = {name + '.py' for name in (*RUNTIME_MODULES, 'pi_ci_worker')}
+    expected = {name + '.py' for name in (*RUNTIME_MODULES, 'pi_ci_worker','genuine_source_binding','genuine_app','pi_cdr_quality_activate_checks')}
     if (profile.get('schema') != 'ar-local-ci-runtime-v1' or set(profile.get('modules', {})) != expected
             or profile.get('queue_contract') != 'ci-retained-v1' or not profile.get('queue_files')):
         raise ValueError('complete commissioned immutable activation profile is unavailable')
@@ -199,10 +199,10 @@ def check_plan(plan_id):
     module = load_runtime()['pi_ci_activate']
     context = module.plan_context(plan_id)
     module.require_code_only_profile(context)
-    return dict(result='APPROVED_PLAN', plan=plan_id, target_commit=context['plan']['target_commit'],
-                manager_watchdogs=module.require_manager_watchdogs_off(),
-                canary_manifest_sha256=context['plan']['canary_manifest_sha256'],
-                canary_release_tag=context['plan']['canary_release_tag'], mutated=False)
+    result=dict(result='APPROVED_PLAN', plan=plan_id,target_commit=context['plan']['target_commit'],manager_watchdogs=module.require_manager_watchdogs_off(),mutated=False)
+    if context['plan']['scope']=='activate-immutable-d027g':result.update(qualification_sha256=context['plan']['qualification_sha256'],site_target_commit=context['plan']['site_target_commit'])
+    else:result.update(canary_manifest_sha256=context['plan']['canary_manifest_sha256'],canary_release_tag=context['plan']['canary_release_tag'])
+    return result
 
 
 def activation_argv(plan_id: str) -> list[str]:
@@ -234,9 +234,16 @@ def activation_argv(plan_id: str) -> list[str]:
             '/usr/bin/sudo', '-n', '--', '/usr/bin/python3', '-I', CONTROL, '--worker', plan_id]
 
 
-def activate(plan_id: str) -> dict:
-    module = load_runtime()['pi_ci_activate']
-    context = module.plan_context(plan_id)
+def activate(plan_id: str, *, module=None, context=None) -> dict:
+    # Internal owner entry can pass the exact already validated installed module
+    # and context; untrusted request grammar still only permits a fixed plan ID.
+    if (module is None) != (context is None):
+        raise ValueError('incomplete internal activation context')
+    if module is None:
+        module = load_runtime()['pi_ci_activate']
+        context = module.plan_context(plan_id)
+    if context['id'] != plan_id:
+        raise ValueError('activation context differs from fixed plan ID')
     module.require_code_only_profile(context)
     plan = context['plan']
     module.require_manager_watchdogs_off()
@@ -252,7 +259,7 @@ def activate(plan_id: str) -> dict:
     start = argv[argv.index('--') + 1:]
     authority = {'schema': 'ar-local-ci-authority-v1', 'plan': plan_id,
         'unit': 'ar-local-ci-activate-' + plan_id + '.service', 'expires_at': plan['expires_at'],
-        'target_commit': plan['target_commit'], 'scope': 'activate-immutable-d027',
+        'target_commit': plan['target_commit'], 'scope': plan['scope'],
         'runtime_profile_sha256': plan['runtime_profile_sha256'], 'adapter_sha256': plan['adapter_sha256'],
         'control_sha256': hashlib.sha256(trusted_bytes(Path(CONTROL))).hexdigest(),
         'queue_argv_sha256': hashlib.sha256(json.dumps(start, separators=(',', ':')).encode()).hexdigest()}
@@ -289,7 +296,134 @@ def login_main(argv: list[str]) -> int:
     return response.returncode
 
 
+def prepare_genuine_intent(intent_id: str) -> tuple:
+    """Construct one protected plan from the exact already-authorised intent.
+
+    No candidate code import, arbitrary command, plan values from stdin, or
+    additional human approval. The root-protected intent binds actual evidence
+    and the existing immutable release inputs. Any failure leaves custody.
+    """
+    if os.geteuid()!=0 or os.environ.get('SUDO_USER')!='pi' or not HEX64.fullmatch(intent_id):raise ValueError('fixed ordinary owner genuine intent required')
+    body=trusted_bytes(PLANS/(intent_id+'.genuine-intent.json'));require_digest(body,intent_id);intent=json.loads(body)
+    fields={'schema','target_commit','previous_commit','site_target_commit','site_previous_commit','expires_at','files'}
+    local=intent.get('schema')=='ar-local-ci-local-intent-v1'
+    names={'recovery','release','previous','site-release','site-previous'}
+    if local:fields.add('evidence')
+    else:names|={'activation','qualification'}
+    if (set(intent)!=fields or intent['schema'] not in ('ar-local-ci-genuine-intent-v1','ar-local-ci-local-intent-v1')
+            or set(intent['files'])!=names or any(not HEX40.fullmatch(str(intent[k])) for k in ('target_commit','previous_commit','site_target_commit','site_previous_commit'))):
+        raise ValueError('invalid fixed root-approved genuine intent')
+    files={};digests={}
+    for name in names:
+        ref=intent['files'][name]
+        if set(ref)!={'path','sha256'}:raise ValueError('fixed genuine intent reference malformed')
+        files[name]=trusted_bytes(Path(ref['path']),limit=64*1024*1024);require_digest(files[name],ref['sha256']);digests[name]=ref['sha256']
+    module=load_runtime()['pi_ci_activate']
+    if local:
+        # The owner need not manually create/seal another activation manifest.
+        # Derive it once from actual exact root-approved genuine receipts.
+        refs=intent['evidence']
+        required={'source_binding','resources','producer_review','app_acceptance','arm_rehearsal','local_recovery'}
+        if not isinstance(refs,dict) or set(refs)!=required or refs['local_recovery']!=intent['files']['recovery']:
+            raise ValueError('explicit local genuine evidence inventory differs')
+        for ref in refs.values():
+            if set(ref)!={'path','sha256'}:raise ValueError('invalid exact local evidence reference')
+            require_digest(trusted_bytes(Path(ref['path']),limit=64*1024*1024),ref['sha256'])
+        binding=json.loads(trusted_bytes(Path(refs['source_binding']['path']),limit=64*1024*1024))
+        if (binding.get('schema')!='ar-local-genuine-source-binding-v1'
+                or binding.get('target_commit')!=intent['target_commit'] or binding.get('previous_commit')!=intent['previous_commit']
+                or not binding.get('generation_id')):
+            raise ValueError('actual local selected source identity differs')
+        site=json.loads(files['site-release'])
+        if site.get('commit')!=intent['site_target_commit'] or not isinstance(site.get('files'),dict):
+            raise ValueError('exact local website release descriptor differs')
+        metadata={k:intent[k] for k in ('target_commit','previous_commit','site_target_commit','site_previous_commit')}
+        now=datetime.now(timezone.utc)
+        expiry=datetime.fromisoformat(intent['expires_at'])
+        if expiry.tzinfo is None or not 0<(expiry-now).total_seconds()<=21600:
+            raise ValueError('invalid local intent lifetime')
+        sealed={'schema':'ar-local-quality-genuine-activation-v1','authority':'D-027G','qualification_profile':'local-only-v1',
+                **metadata,'created_at':now.isoformat(),'expires_at':expiry.isoformat(),
+                'source_generation_id':binding['generation_id'],'verifier_interpreter':binding['python'],
+                'site_source_files':{name:row['sha256'] for name,row in site['files'].items() if not name.startswith('.git/')},
+                **{k:binding[k] for k in ('source_root','production_root','data_root','operation_root','source_files','protected_files','publication_controls','rollback_contract')},
+                'evidence':refs,'backup':{'status':'UNVERIFIED','reason':'independent Drive/data restoration not inferred from exact code rollback'}}
+        qualification={'schema':'ar-local-d027g-local-root-qualification-v1',**metadata,'evidence':refs}
+        for name,value in (('activation',sealed),('qualification',qualification)):
+            files[name]=(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode()
+            digests[name]=hashlib.sha256(files[name]).hexdigest()
+    else:
+        sealed=json.loads(files['activation']);qualification=json.loads(files['qualification'])
+    profile=trusted_bytes(RUNTIME);adapter=trusted_bytes(ADAPTER)
+    plan={'schema_version':3,'scope':'activate-immutable-d027g','intent_sha256':intent_id,**{k:intent[k] for k in ('target_commit','previous_commit','site_target_commit','site_previous_commit','expires_at')},'sealed_manifest_sha256':digests['activation'],'recovery_approval_sha256':digests['recovery'],'qualification_sha256':digests['qualification'],'release_manifest_sha256':digests['release'],'predecessor_manifest_sha256':digests['previous'],'site_release_manifest_sha256':digests['site-release'],'site_predecessor_manifest_sha256':digests['site-previous'],'runtime_profile_sha256':hashlib.sha256(profile).hexdigest(),'adapter_sha256':hashlib.sha256(adapter).hexdigest()}
+    if module.qualification_profile(sealed,qualification)=='local-only-v1':
+        module.validate_local_recovery_approval(plan,sealed,qualification,json.loads(files['recovery']))
+    else:validate_recovery(files['recovery'])
+    module.validate_genuine_qualification(plan,sealed,qualification)
+    if sealed.get('authority')!='D-027G' or sealed.get('schema')!='ar-local-quality-genuine-activation-v1':raise ValueError('not a distinct genuine seal')
+    module.check_profile(json.loads(profile))
+    module.require_code_only_profile({'profile':json.loads(profile)})
+    # One root-owned machine-generated plan, immutable files and digest.
+    plan_body=(json.dumps(plan,sort_keys=True,separators=(',',':'))+'\n').encode();plan_id=hashlib.sha256(plan_body).hexdigest()
+    suffix={'activation':'.activation.json','recovery':'.recovery.json','qualification':'.qualification.json','release':'.release.json','previous':'.previous.json','site-release':'.site-release.json','site-previous':'.site-previous.json'}
+    require_root_path(PLANS,directory=True)
+    def create(path,data):
+        fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
+        with os.fdopen(fd,'wb') as f:f.write(data);f.flush();os.fsync(f.fileno())
+    for name in sorted(files):create(PLANS/(plan_id+suffix[name]),files[name])
+    create(PLANS/(plan_id+'.json'),plan_body)
+    context=module.plan_context(plan_id)
+    # Fixed owner stage root derived from the sealed existing operation. Root
+    # stage_input reads exact descriptor bytes without executing candidate code.
+    input_root=Path(sealed['operation_root'])/'release-input'
+    if input_root.resolve()!=input_root or not input_root.is_dir() or any(x.is_symlink() for x in (input_root,*input_root.parents)):raise ValueError('fixed release input missing')
+    root_parent=context['stage'].parent;require_root_path(root_parent.parent,directory=True);root_parent.mkdir(mode=0o700)
+    import time
+    deadline=time.monotonic()+1200
+    def guard():
+        if time.monotonic()>=deadline:raise RuntimeError('bounded genuine root staging deadline reached')
+    release=load_runtime()['pi_ci_release']
+    release.stage_input(input_root/'producer',context['stage'],context['release'],guard)
+    site=context['site']
+    if plan['site_previous_commit']!=plan['site_target_commit']:release.stage_input(input_root/'website',site['stage'],site['release'],guard,project='website')
+    return module,context
+
+
+def owner_activate(plan_id: str, *, prepared=None) -> dict:
+    """Fixed local owner entry; existing protected root plan is still sole authority.
+
+    This cannot admit an old D-027 plan or self-certify a rehearsal result.
+    Until the genuine plan validator and coordinated site transaction are
+    commissioned, plan_context deliberately refuses the new scope.
+    """
+    if os.geteuid() != 0 or os.environ.get('SUDO_USER') != 'pi' or not HEX64.fullmatch(plan_id):
+        raise ValueError('ordinary Pi owner fixed genuine plan entry required')
+    if prepared is None:
+        module=load_runtime()['pi_ci_activate'];context=module.plan_context(plan_id)
+    else:
+        module,context=prepared
+        if context['id']!=plan_id:raise ValueError('genuine prepared plan identity differs')
+    if context['plan'].get('scope') != 'activate-immutable-d027g' or context['sealed'].get('authority') != 'D-027G':
+        raise ValueError('distinct root-approved genuine plan required; no legacy activation')
+    # Existing activate() consumes the fixed claim and runs the existing retained
+    # queue, trusted root transaction and independent stop-post finalizer.
+    result = activate(plan_id, module=module, context=context)
+    if result.get('result') != 'WORKER_COMPLETED' or result.get('plan') != plan_id:
+        raise ValueError('root completion unavailable; do not retry consumed plan')
+    snapshot = status()
+    if (snapshot.get('result') != 'OBSERVED' or snapshot.get('last_plan') != plan_id
+            or snapshot.get('acceptance') != 'POST_SWITCH_D027G_VERIFIED'
+            or snapshot.get('commit') != context['plan']['target_commit']
+            or snapshot.get('site_commit') != context['plan']['site_target_commit']
+            or snapshot.get('qualification_profile') != context['sealed'].get('qualification_profile','full-public-v1')
+            or (context['sealed'].get('qualification_profile')=='local-only-v1' and snapshot.get('local_tracked_source_verified') is not True)):
+        raise ValueError('genuine producer/website terminal proof unavailable; never retry')
+    return dict(snapshot,intent_sha256=context['plan']['intent_sha256'])
+
+
 def control_main() -> int:
+    if os.geteuid()==0 and len(sys.argv)==3 and sys.argv[1]=='--owner-activate-intent':
+        prepared=prepare_genuine_intent(sys.argv[2]);print(json.dumps(owner_activate(prepared[1]['id'],prepared=prepared),sort_keys=True),flush=True);return 0
     if (os.geteuid() == 0 and len(sys.argv) == 4 and sys.argv[1] == '--stage'
             and HEX64.fullmatch(sys.argv[2])):
         modules = load_runtime()

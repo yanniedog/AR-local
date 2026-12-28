@@ -224,7 +224,7 @@ def _ci_closure(value):
 def _ci_approval(unit, plan, *, current=False, now=None):
     value = root_json(CI_STATE / 'authority' / (plan + '.json'))
     if (value.get('schema') != 'ar-local-ci-authority-v1' or value.get('plan') != plan
-            or value.get('unit') != unit or value.get('scope') != 'activate-immutable-d027'
+            or value.get('unit') != unit or value.get('scope') not in ('activate-immutable-d027','activate-immutable-d027g')
             or not re.fullmatch('[0-9a-f]{40}', str(value.get('target_commit', '')))
             or not _hashes(value, ('runtime_profile_sha256', 'adapter_sha256', 'control_sha256', 'queue_argv_sha256'))
             or value['queue_argv_sha256'] != _argv_sha(ci_start(plan))):

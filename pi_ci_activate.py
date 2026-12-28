@@ -25,6 +25,7 @@ PLANS = Path('/etc/ar-local/ci-plans')
 STATE = Path('/var/lib/ar-local-ci')
 RUNTIME = Path('/etc/ar-local/ci-runtime.json')
 PRODUCTION = Path('/srv/ar-local/AR-local')
+SITE = Path('/srv/ar-local/australianrates')
 DATA = Path('/srv/ar-local/data')
 QUEUE = Path('/usr/local/lib/shared-pi-queue')
 ARCHIVE_PIN = Path('/etc/systemd/system/ar-local-daily.service.d/zzz-archive-readback-20261024.conf')
@@ -81,6 +82,23 @@ def hidden_from_activation(path):
     return any(root == c or root in c.parents for root in HIDDEN_FROM_ACTIVATION for c in candidates)
 
 
+def worker_evidence_access(path):
+    """Exact root-owned evidence must remain visible to ordinary pi in bwrap."""
+    import pwd
+    path=release.protected(path)
+    hidden=tuple(Path(p) for p in ('/run','/tmp','/home','/root','/etc/ar-local','/var/lib/ar-local-drive-backup/credentials'))
+    if any(root==path or root in path.parents for root in hidden):
+        raise ValueError('genuine evidence lies under a hidden verifier mount')
+    gid=pwd.getpwnam('pi').pw_gid
+    for entry in (*reversed(path.parents),path):
+        info=entry.lstat()
+        bit=(0o040 if entry==path else 0o010) if info.st_gid==gid else (0o004 if entry==path else 0o001)
+        # POSIX selects the matching primary group class, otherwise other.
+        # No chmod, chown, or privileged read on pi's behalf.
+        if not info.st_mode & bit:
+            raise ValueError('genuine evidence is not readable/traversable by the ordinary verifier')
+
+
 def plan_context(plan_id, *, now=None, allow_expired=False):
     if not release.HEX.fullmatch(plan_id):
         raise ValueError('invalid plan ID')
@@ -89,17 +107,21 @@ def plan_context(plan_id, *, now=None, allow_expired=False):
               'sealed_manifest_sha256', 'recovery_approval_sha256', 'adapter_sha256',
               'runtime_profile_sha256', 'release_manifest_sha256', 'predecessor_manifest_sha256',
               'canary_manifest_sha256', 'canary_release_tag'}
-    if (set(plan) != fields or type(plan['schema_version']) is not int or plan['schema_version'] != 2
-            or plan['scope'] != 'activate-immutable-d027'
+    genuine=plan.get('scope')=='activate-immutable-d027g'
+    if genuine:
+        fields=(fields-{'canary_manifest_sha256','canary_release_tag'})|{'qualification_sha256','intent_sha256','site_target_commit','site_previous_commit','site_release_manifest_sha256','site_predecessor_manifest_sha256'}
+    if (set(plan) != fields or type(plan['schema_version']) is not int or plan['schema_version'] != (3 if genuine else 2)
+            or plan['scope'] not in ('activate-immutable-d027','activate-immutable-d027g')
             or any(not release.COMMIT.fullmatch(str(plan[k])) for k in ('target_commit', 'previous_commit'))
-            or not re.fullmatch('[A-Za-z0-9._-]+', str(plan['canary_release_tag']))):
+            or (genuine and (not release.HEX.fullmatch(str(plan['intent_sha256'])) or any(not release.COMMIT.fullmatch(str(plan[k])) for k in ('site_target_commit','site_previous_commit'))))
+            or (not genuine and not re.fullmatch('[A-Za-z0-9._-]+', str(plan['canary_release_tag'])))):
         raise ValueError('invalid immutable deployment approval')
     expiry = datetime.fromisoformat(plan['expires_at'])
     current = now or datetime.now(timezone.utc)
     if expiry.utcoffset() is None or not allow_expired and not 0 < (expiry - current).total_seconds() <= 21600:
         raise ValueError('deployment approval expired or exceeds six hours')
     sealed = release.read(PLANS / (plan_id + '.activation.json'), plan['sealed_manifest_sha256'])
-    if (sealed.get('authority') != 'D-027' or sealed.get('target_commit') != plan['target_commit']
+    if (sealed.get('authority') != ('D-027G' if genuine else 'D-027') or (genuine and sealed.get('schema')!='ar-local-quality-genuine-activation-v1') or sealed.get('target_commit') != plan['target_commit']
             or sealed.get('previous_commit') != plan['previous_commit']
             or sealed.get('production_root') != str(PRODUCTION) or sealed.get('data_root') != str(DATA)
             or datetime.fromisoformat(sealed['expires_at']) < expiry):
@@ -108,26 +130,31 @@ def plan_context(plan_id, *, now=None, allow_expired=False):
     if profile.get('schema') != 'ar-local-ci-runtime-v1' or set(profile.get('unit_properties', {})) != set(PROFILE_UNITS):
         raise ValueError('complete fixed runtime profile is required')
     approval = release.read(PLANS / (plan_id + '.recovery.json'), plan['recovery_approval_sha256'])
-    expected_evidence = {'raw_archive', 'system_image', 'restore_proof', 'boot_structure_proof'}
-    if (type(approval.get('schema_version')) is not int or approval['schema_version'] != 1
-            or approval.get('result') != 'PASS' or set(approval.get('evidence', {})) != expected_evidence):
-        raise ValueError('accepted offsite recovery approval is required')
-    for evidence in approval['evidence'].values():
-        # The activation unit runs with ProtectHome=yes: /home, /root and
-        # /run/user are empty there. Refuse such evidence here, where `check`
-        # also runs, so it never fails after the one-shot plan is consumed.
-        if hidden_from_activation(Path(evidence['path'])):
-            raise ValueError('recovery evidence must be outside /home, /root and /run/user')
-        release.read(Path(evidence['path']), evidence['sha256'])
-    canary = release.read(PLANS / (plan_id + '.canary-acceptance.json'), plan['canary_manifest_sha256'])
-    gates = {'preservation_restore', 'historical_integrity', 'shadow_ingest', 'producer_contracts',
-             'stable_app_compatibility', 'candidate_emulator_matrix', 'candidate_device_matrix', 'public_candidate_bytes'}
-    if (canary.get('target_commit') != plan['target_commit'] or canary.get('status') != 'passed'
-            or canary.get('repository') != 'yanniedog/AR-local' or type(canary.get('schema_version')) is not int
-            or canary['schema_version'] != 1
-            or set(canary.get('acceptance_gates', {})) != gates
-            or any(result is not True for result in canary['acceptance_gates'].values())):
-        raise ValueError('root-approved public canary identity differs')
+    qualification=release.read(PLANS/(plan_id+'.qualification.json'),plan['qualification_sha256']) if genuine else None
+    local=bool(genuine and qualification_profile(sealed,qualification)=='local-only-v1')
+    if local:
+        validate_local_recovery_approval(plan,sealed,qualification,approval)
+    else:
+        expected_evidence = {'raw_archive', 'system_image', 'restore_proof', 'boot_structure_proof'}
+        if (type(approval.get('schema_version')) is not int or approval['schema_version'] != 1
+                or approval.get('result') != 'PASS' or set(approval.get('evidence', {})) != expected_evidence):
+            raise ValueError('accepted offsite recovery approval is required')
+        for evidence in approval['evidence'].values():
+            if hidden_from_activation(Path(evidence['path'])):
+                raise ValueError('recovery evidence must be outside /home, /root and /run/user')
+            release.read(Path(evidence['path']), evidence['sha256'])
+    if genuine:
+        validate_genuine_qualification(plan,sealed,qualification)
+    else:
+        canary = release.read(PLANS / (plan_id + '.canary-acceptance.json'), plan['canary_manifest_sha256'])
+        gates = {'preservation_restore', 'historical_integrity', 'shadow_ingest', 'producer_contracts',
+                 'stable_app_compatibility', 'candidate_emulator_matrix', 'candidate_device_matrix', 'public_candidate_bytes'}
+        if (canary.get('target_commit') != plan['target_commit'] or canary.get('status') != 'passed'
+                or canary.get('repository') != 'yanniedog/AR-local' or type(canary.get('schema_version')) is not int
+                or canary['schema_version'] != 1
+                or set(canary.get('acceptance_gates', {})) != gates
+                or any(result is not True for result in canary['acceptance_gates'].values())):
+            raise ValueError('root-approved public canary identity differs')
     descriptor = release.read(PLANS / (plan_id + '.release.json'), plan['release_manifest_sha256'])
     release.descriptor(descriptor, plan['target_commit'], sealed['source_files'])
     previous = release.read(PLANS / (plan_id + '.previous.json'), plan['predecessor_manifest_sha256'])
@@ -138,9 +165,109 @@ def plan_context(plan_id, *, now=None, allow_expired=False):
         raise ValueError('root coordinator differs from approved source')
     # Resolve the verifier interpreter before any plan state is consumed.
     approved_interpreter(sealed)
-    return dict(id=plan_id, plan=plan, sealed=sealed, profile=profile, release=descriptor, previous=previous,
+    result=dict(id=plan_id, plan=plan, sealed=sealed, profile=profile, release=descriptor, previous=previous,
                 stage=STATE / 'staging' / plan_id / 'tree', work=STATE / 'transactions' / plan_id,
                 exchanged=STATE / 'releases' / plan_id)
+    if genuine:
+        site_release=release.read(PLANS/(plan_id+'.site-release.json'),plan['site_release_manifest_sha256'])
+        release.descriptor(site_release,plan['site_target_commit'],sealed['site_source_files'],project='website')
+        site_previous=release.read(PLANS/(plan_id+'.site-previous.json'),plan['site_predecessor_manifest_sha256'])
+        if set(site_previous)!={'schema','commit','source_files'} or site_previous['schema']!='ar-local-ci-predecessor-v1' or site_previous['commit']!=plan['site_previous_commit'] or not site_previous['source_files']:
+            raise ValueError('root-approved website predecessor source inventory required')
+        result['site']={'stage':STATE/'staging'/plan_id/'site-tree','exchanged':STATE/'releases'/(plan_id+'-website'),'release':site_release,'previous':site_previous}
+        fixed_site(result)
+    return result
+
+
+def qualification_profile(sealed,qualification):
+    """Owner-authorized local-only D027G is disjoint from full-public D027G."""
+    schema=qualification.get('schema')
+    if schema=='ar-local-d027g-local-root-qualification-v1':
+        if sealed.get('qualification_profile')!='local-only-v1':
+            raise ValueError('explicit local-only root qualification is required')
+        return 'local-only-v1'
+    if schema=='ar-local-d027g-root-qualification-v1' and sealed.get('qualification_profile','full-public-v1')=='full-public-v1':
+        return 'full-public-v1'
+    raise ValueError('unrecognized or mixed genuine qualification profile')
+
+
+def validate_local_recovery_approval(plan,sealed,qualification,approval):
+    """Root binds actual local recovery evidence; semantic restore uses ordinary worker."""
+    if qualification_profile(sealed,qualification)!='local-only-v1':
+        raise ValueError('local recovery cannot replace full public recovery')
+    ref=qualification['evidence']['local_recovery']
+    if (ref.get('sha256')!=plan['recovery_approval_sha256']
+            or approval!=release.read(Path(ref['path']),ref['sha256'])
+            or approval.get('schema')!='ar-local-local-code-rollback-v1'
+            or any(approval.get(k)!=plan[k] for k in ('target_commit','previous_commit','site_previous_commit'))
+            or approval.get('generation_id')!=sealed.get('source_generation_id')
+            or set(approval.get('evidence',{}))!={'producer_candidate','producer_predecessor','site_candidate','site_predecessor'}):
+        raise ValueError('exact owner-approved local code-rollback binding missing')
+    for entry in approval['evidence'].values():
+        if set(entry)!={'path','sha256'} or not release.HEX.fullmatch(str(entry['sha256'])):
+            raise ValueError('invalid local recovery evidence reference')
+        path=release.protected(Path(entry['path']));worker_evidence_access(path)
+        if release.sha(path)!=entry['sha256']:raise ValueError('local recovery evidence digest differs')
+
+
+def validate_genuine_qualification(plan,sealed,qualification):
+    """Root validates exact protected evidence references, no candidate imports.
+
+    Semantic source/resource and private app checks run once in the existing
+    ordinary pre-switch worker. A real ARM rehearsal is scoped evidence, not
+    permission to deploy or a substitute for live source/recovery/app proof.
+    """
+    if (set(qualification)!={'schema','target_commit','previous_commit','site_target_commit','site_previous_commit','evidence'}
+            or any(qualification.get(k)!=plan[k] or sealed.get(k)!=plan[k] for k in ('target_commit','previous_commit','site_target_commit','site_previous_commit'))):
+        raise ValueError('genuine root qualification identity differs')
+    selected_profile=qualification_profile(sealed,qualification)
+    required={'source_binding','resources','producer_review','app_acceptance','arm_rehearsal'}
+    required.add('local_recovery' if selected_profile=='local-only-v1' else 'unchanged_canary_gates')
+    refs=qualification['evidence']
+    if set(refs)!=required or not required<=set(sealed.get('evidence',{})) or any(refs[k]!=sealed['evidence'][k] for k in required):
+        raise ValueError('actual genuine qualification evidence references incomplete')
+    for name,entry in refs.items():
+        if not isinstance(entry,dict) or set(entry)!={'path','sha256'}:raise ValueError('invalid genuine evidence reference')
+        path=release.protected(Path(entry['path']))
+        if hidden_from_activation(path) or not release.HEX.fullmatch(str(entry['sha256'])) or release.sha(path)!=entry['sha256']:
+            raise ValueError('root-approved genuine evidence digest differs')
+        if name!='arm_rehearsal':worker_evidence_access(path)
+    arm=release.read(Path(refs['arm_rehearsal']['path']),refs['arm_rehearsal']['sha256'])
+    validate_arm_rehearsal(plan,arm)
+    # The root plan also retains existing off-device recovery approval; no
+    # replacement by local code bundles or an ARM receipt is permitted here.
+
+
+def validate_arm_rehearsal(plan,arm):
+    # Exact corrected shared controller schema (PR #1365 202571ad). A genuine
+    # rehearsal PASS is intentionally not a full live qualification or app proof.
+    if (arm.get('schema')!='ar-local-pi-upgrade-result-v1' or arm.get('result')!='PASS' or arm.get('mode')!='rehearsal'
+            or arm.get('candidate_code_sha')!=plan['target_commit'] or arm.get('original_source_audit') is not True
+            or any(arm.get(k) is not False for k in ('full_live_qualification','live_deployment_authority','app_native_financial','off_device_recovery'))):
+        raise ValueError('actual complete scoped ARM source/transaction rehearsal missing')
+    rows=arm['events'];events={row['phase']:row for row in rows}
+    # Controller phase names are unique for its normal transaction; ambiguity
+    # or a recovery-only receipt does not qualify the forward and inverse.
+    required=('preflight','native-queue-bound','ar-local-staged','genuine-published-core','genuine-retained-source','incumbent-ready','exchange-intent','exchange-ar-local','candidate-ready','real-inverse-restored','cleanup')
+    ordered=[row['phase'] for row in rows]
+    if any(ordered.count(k)!=1 for k in required) or [ordered.index(k) for k in required]!=sorted(ordered.index(k) for k in required):
+        raise ValueError('actual ARM transaction evidence absent, ambiguous or unordered')
+    ar=events['ar-local-staged'];retained=events['genuine-retained-source'];published=events['genuine-published-core']
+    if (events['preflight'].get('architecture') not in ('aarch64','arm64') or ar['previous']['commit']!=plan['previous_commit'] or ar['candidate']['commit']!=plan['target_commit']
+            or retained.get('status')!='PASS_GENUINE_RETAINED_SOURCE' or retained.get('target_commit')!=plan['target_commit']
+            or retained.get('run_date')!=published.get('run_date') or retained.get('source_observation')!=published.get('source_observation')
+            or retained.get('section_rate_digests')!={k:v['rate_digest'] for k,v in published['sections'].items()}
+            or not release.HEX.fullmatch(str(retained.get('banks_sha256','')))):
+        raise ValueError('actual ARM source/identity evidence does not bind exact plan')
+    for name,commit in (('incumbent-ready',plan['previous_commit']),('candidate-ready',plan['target_commit']),('real-inverse-restored',plan['previous_commit'])):
+        observed=events[name]
+        if observed.get('commit')!=commit or observed.get('actual_dashboard_verified') is not True or observed.get('run_date')!=retained['run_date'] or observed.get('banks_sha256')!=retained['banks_sha256']:
+            raise ValueError('actual ARM dashboard verification differs')
+    if plan['site_previous_commit']==plan['site_target_commit']:
+        if ordered.count('website-unchanged')!=1 or events['website-unchanged']['identity']['commit']!=plan['site_target_commit'] or 'exchange-website' in events:raise ValueError('ARM website no-op differs')
+    elif (ordered.count('website-staged')!=1 or events['website-staged']['previous']['commit']!=plan['site_previous_commit'] or events['website-staged']['candidate']['commit']!=plan['site_target_commit']
+            or ordered.count('exchange-website')!=1 or not ordered.index('exchange-intent')<ordered.index('exchange-website')<ordered.index('exchange-ar-local')):
+        raise ValueError('ARM changed website transaction differs')
 
 
 def check_profile(profile):
@@ -430,7 +557,10 @@ class Native:
                 '--ro-bind', str(self.context['stage']), str(original_source),
                 '--ro-bind', str(readable['sealed']), '/sealed.json',
                 '--ro-bind', str(readable['previous']), '/previous.json',
-                '--ro-bind', str(LIB / 'pi_ci_worker.py'), '/worker.py', '--bind', str(work), '/work',
+                '--ro-bind', str(LIB / 'pi_ci_worker.py'), '/worker.py',
+                '--ro-bind', str(LIB/'genuine_source_binding.py'), '/genuine_source_binding.py',
+                '--ro-bind', str(LIB/'genuine_app.py'), '/genuine_app.py',
+                '--ro-bind', str(LIB/'pi_cdr_quality_activate_checks.py'), '/genuine_checks.py', '--bind', str(work), '/work',
                 '--ro-bind', str(namespace), '/namespace.json',
                 '--tmpfs', '/etc/ar-local', '--tmpfs', '/var/lib/ar-local-drive-backup/credentials',
                 '--clearenv']
@@ -468,9 +598,14 @@ def approved_interpreter(sealed):
     run under the recorded path, and that binary must still hash to the
     recorded digest; a prepared environment is supported, a swap is not.
     """
-    proof = json.loads((Path(sealed['operation_root']) / 'pytest-suite.json').read_bytes(),
-                       object_pairs_hook=release.unique)
-    python = proof.get('python') or {}
+    if sealed.get('authority') == 'D-027G' and sealed.get('schema') == 'ar-local-quality-genuine-activation-v1':
+        # This value is permitted only from the distinct root-approved genuine
+        # manifest, bound to the actual source worker receipt by its validator.
+        python = sealed.get('verifier_interpreter') or {}
+    else:
+        proof = json.loads((Path(sealed['operation_root']) / 'pytest-suite.json').read_bytes(),
+                           object_pairs_hook=release.unique)
+        python = proof.get('python') or {}
     path, digest = python.get('path'), python.get('sha256')
     if (not isinstance(path, str) or not path.startswith('/') or '..' in Path(path).parts
             or not isinstance(digest, str) or not release.HEX.fullmatch(digest)):
@@ -486,8 +621,379 @@ def approved_interpreter(sealed):
     return path
 
 
+def fixed_site(context):
+    """Optional site participant, only from a separately root-approved genuine plan.
+
+    The legacy root plan never supplies this. A genuine plan constructor must
+    bind exact root-owned descriptor, previous inventory and fixed stage paths.
+    No arbitrary path from an operator or candidate is admitted.
+    """
+    site = context.get('site')
+    if site is None:
+        if context['plan'].get('scope') == 'activate-immutable-d027g':
+            raise ValueError('genuine plan must bind the website revision')
+        return None
+    plan = context['plan']; pid = context['id']
+    if (plan.get('scope') != 'activate-immutable-d027g' or set(site) != {'stage','exchanged','release','previous'}
+            or site['stage'] != STATE/'staging'/pid/'site-tree' or site['exchanged'] != STATE/'releases'/(pid+'-website')
+            or site['release']['commit'] != plan['site_target_commit'] or site['previous']['commit'] != plan['site_previous_commit']):
+        raise ValueError('fixed website participant differs from root plan')
+    native=context['profile'].get('unit_native',{}).get('ar-local-dashboard.service',{}).get('ExecStartEx')
+    commands=execution_definition(native)
+    if len(commands)!=1 or commands[0][1].count('--site-root')!=1:
+        raise ValueError('genuine dashboard profile must bind the fixed site root')
+    args=commands[0][1];index=args.index('--site-root')
+    if index+1>=len(args) or args[index+1]!=str(SITE/'site'):
+        raise ValueError('genuine dashboard profile site root differs')
+    code = {k:v['sha256'] for k,v in site['release']['files'].items() if not k.startswith('.git/')}
+    release.descriptor(site['release'], plan['site_target_commit'], code, project='website')
+    if not site['previous'].get('source_files'):
+        raise ValueError('website predecessor inventory absent')
+    return site
+
+
+def check_site_predecessor(site, path, guard):
+    # Root never executes website Git/candidate code. The complete approved
+    # regular-file inventory and actual HEAD are checked, not merely a subset.
+    root=release.canonical(path);metadata=root/'.git'
+    if metadata.resolve()!=metadata or not metadata.is_dir():raise ValueError('website Git metadata not actual directory')
+    def text_file(file,limit=65536):
+        if file.resolve()!=file or not file.is_file() or file.is_symlink() or file.stat().st_nlink!=1:raise ValueError('website Git metadata not regular')
+        with file.open('rb') as stream:raw=stream.read(limit+1)
+        if len(raw)>limit:raise ValueError('website Git metadata exceeds bound')
+        return raw.decode('ascii').strip()
+    head=text_file(metadata/'HEAD')
+    if head.startswith('ref: '):
+        ref=head[5:]
+        if not re.fullmatch(r'refs/heads/[A-Za-z0-9_.-]+',ref) or '..' in ref:raise ValueError('website HEAD ref unsupported')
+        refpath=metadata/ref
+        if refpath.exists():head=text_file(refpath)
+        else:
+            rows=[line.split(' ',1)[0] for line in text_file(metadata/'packed-refs',4*1024*1024).splitlines() if line.endswith(' '+ref)]
+            if len(rows)!=1:raise ValueError('website packed HEAD ref ambiguous')
+            head=rows[0]
+    if head!=site['previous']['commit']:raise ValueError('website predecessor HEAD differs')
+    expected=site['previous']['source_files'];observed=set()
+    expected_dirs={str(parent) for name in expected for parent in Path(name).parents if str(parent)!='.'}
+    for folder,dirs,names in os.walk(root,followlinks=False):
+        here=Path(folder)
+        if here==root and '.git' in dirs:dirs.remove('.git')
+        for name in dirs:
+            item=here/name
+            if item.relative_to(root).as_posix() not in expected_dirs or item.resolve()!=item or not item.is_dir():raise ValueError('website extra or linked directory')
+        for name in names:
+            item=here/name;rel=item.relative_to(root).as_posix();release.relative(rel);info=item.lstat()
+            if rel not in expected or item.resolve()!=item or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or release.sha(item,guard)!=expected[rel]:raise ValueError('website predecessor changed or has extra code')
+            observed.add(rel);guard()
+    if observed!=set(expected):raise ValueError('website predecessor inventory incomplete')
+
+
+def site_swap_state(site, swap):
+    actual = release.identity(SITE)
+    if actual not in (swap['previous_identity'],swap['target_identity']):
+        raise ValueError('website directory identity ambiguous; retain admission')
+    return actual == swap['target_identity']
+
+
+
+def local_profile(context):
+    return context['sealed'].get('qualification_profile')=='local-only-v1'
+
+
+def local_git_args(repo,*args,file_transport=False):
+    import pwd
+    pi=pwd.getpwnam('pi')
+    if repo not in (PRODUCTION,SITE) or release.canonical(repo)!=repo:
+        raise ValueError('local checkout must be a fixed canonical production root')
+    return ['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
+            '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',
+            '--','/usr/bin/git','--no-replace-objects','--no-optional-locks','--literal-pathspecs',
+            '-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','protocol.allow=never',
+            '-c','protocol.file.allow='+('always' if file_transport else 'never'),'-C',str(repo),*map(str,args)]
+
+
+def local_readback(repo,commit,expected,guard):
+    guard()
+    if command(local_git_args(repo,'rev-parse','--show-toplevel'),timeout=10).stdout.strip()!=str(repo):
+        raise ValueError('actual local repository root differs')
+    if command(local_git_args(repo,'rev-parse','HEAD'),timeout=10).stdout.strip()!=commit:
+        raise ValueError('actual local code commit differs')
+    if command(local_git_args(repo,'status','--porcelain=v1','--untracked-files=no'),timeout=30).stdout:
+        raise ValueError('actual local tracked source is dirty')
+    rows=command(local_git_args(repo,'ls-files','--stage','-z'),timeout=30).stdout.split(chr(0))
+    if rows.pop()!='':raise ValueError('actual local tracked inventory truncated')
+    actual=set()
+    for row in rows:
+        metadata,name=row.split(chr(9),1);mode,oid,stage=metadata.split(' ')
+        release.relative(name);path=repo/name
+        info=path.lstat()
+        if (stage!='0' or mode not in ('100644','100755') or name in actual or name not in expected
+                or path.resolve()!=path or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+                or bool(info.st_mode&0o111)!=(mode=='100755') or release.sha(path,guard)!=expected[name]):
+            raise ValueError('actual local tracked source bytes/mode differ')
+        actual.add(name)
+    if actual!=set(expected):raise ValueError('actual local tracked source inventory differs')
+
+
+def local_macro_state(guard):
+    """Exact existing ignored runtime state stays in its original inode."""
+    directory=PRODUCTION/'state'
+    names={'local-macro.sqlite','macro-refresh-status.json','macro-refresh-status.lock'}
+    if directory.resolve()!=directory or not directory.is_dir() or {p.name for p in directory.iterdir()}!=names|{'pi-dashboard-dom.html'}:
+        raise ValueError('unexpected actual code-root runtime state; do not displace it')
+    result={}
+    for name in sorted(names):
+        p=directory/name;i=p.lstat()
+        before=(i.st_dev,i.st_ino,i.st_size,i.st_mtime_ns,i.st_mode,i.st_uid,i.st_nlink)
+        if p.resolve()!=p or not stat.S_ISREG(i.st_mode) or i.st_nlink!=1 or i.st_size>16*1024**2:
+            raise ValueError('actual local runtime state is not a bounded regular file')
+        digest=release.sha(p,guard);after=p.lstat()
+        if before!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_mode,after.st_uid,after.st_nlink):
+            raise ValueError('actual local runtime state changed during read')
+        result[name]={'device':i.st_dev,'inode':i.st_ino,'size':i.st_size,'mtime_ns':i.st_mtime_ns,
+                      'mode':stat.S_IMODE(i.st_mode),'uid':i.st_uid,'sha256':digest}
+    import pwd
+    pi=pwd.getpwnam('pi')
+    check="import sqlite3; from pathlib import Path; p=Path('/srv/ar-local/AR-local/state/local-macro.sqlite'); c=sqlite3.connect('file:'+str(p)+'?mode=ro&immutable=1',uri=True,timeout=2); r=c.execute('PRAGMA quick_check(1)').fetchone(); c.close(); raise SystemExit(0 if r==('ok',) else 2)"
+    command(['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}','--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all','--','/usr/bin/python3','-I','-B','-c',check],timeout=10)
+    guard()
+    return result
+
+
+def local_macro_lock():
+    """Existing persistent macro writer lock, never unlink or replace it."""
+    import fcntl
+    path=PRODUCTION/'state/macro-refresh-status.lock'
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        i=os.fstat(fd);p=path.lstat()
+        if not stat.S_ISREG(i.st_mode) or i.st_nlink!=1 or i.st_size!=1 or (i.st_dev,i.st_ino)!=(p.st_dev,p.st_ino):
+            raise ValueError('actual macro lock is not the existing persistent file')
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return fd
+    except BaseException:
+        os.close(fd);raise
+
+
+def local_checkout(context,backend,repo,which,commit,label,*,rollback=False):
+    guard=backend.rollback_guard if rollback else backend.guard
+    refs=release.read(Path(context['sealed']['evidence']['local_recovery']['path']),
+                      context['sealed']['evidence']['local_recovery']['sha256'])['evidence']
+    ref=refs[which];bundle=release.protected(Path(ref['path']))
+    if release.sha(bundle,guard)!=ref['sha256']:raise ValueError('approved local code bundle changed')
+    # Original D027 mechanism; no force, overwrite ignored, Git clean, root Git.
+    monitored_worker(local_git_args(repo,'fetch','--no-tags','--no-write-fetch-head',bundle,'HEAD',file_transport=True),
+                     backend.binding,guard,context['work']/(label+'-fetch.log'),backend.monitor,timeout=300)
+    if os.path.lexists(repo/'.git/index.lock'):raise ValueError('local Git index lock appeared before checkout')
+    release.write(context['work']/(label+'-checkout-intent.json'),
+                  {'repo':str(repo),'commit':commit,'index_lock_absent_at_ns':time.time_ns()})
+    monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',commit),
+                     backend.binding,guard,context['work']/(label+'-checkout.log'),backend.monitor,timeout=300)
+
+
+def local_switch_paths(repo,old_files,new_files):
+    """Prove new tracked names cannot overwrite or later misidentify owner files."""
+    if os.path.lexists(repo/'.git/index.lock'):raise ValueError('local Git index lock must be absent before switching')
+    old=set(old_files);new=set(new_files);union=old|new
+    for name in union:
+        release.relative(name)
+        path=repo/name
+        if path.resolve()!=path or any(str(parent.relative_to(repo)) in union for parent in path.parents if parent!=repo and repo in parent.parents):
+            raise ValueError('unsafe tracked path ancestry for code-only checkout')
+        if name in new-old and os.path.lexists(path):
+            raise ValueError('candidate new tracked name collides with existing local state')
+
+
+def local_tree_entries(repo,commit,expected):
+    rows=command(local_git_args(repo,'ls-tree','-r','-z',commit),timeout=30).stdout.split(chr(0))
+    if rows.pop()!='':raise ValueError('approved Git tree inventory truncated')
+    result={}
+    for row in rows:
+        meta,name=row.split(chr(9),1);mode,kind,oid=meta.split(' ')
+        release.relative(name)
+        if mode not in ('100644','100755') or kind!='blob' or name in result:raise ValueError('unsupported approved Git tree entry')
+        result[name]=(mode,oid)
+    if set(result)!=set(expected):raise ValueError('approved Git tree inventory differs')
+    return result
+
+
+def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,new_files,label):
+    """Restore only approved tracked paths when an interrupted checkout left a mixed tree."""
+    guard=backend.rollback_guard
+    guard()
+    lock=repo/'.git/index.lock'
+    if os.path.lexists(lock):
+        # Only an index lock created after our durable, named checkout intent
+        # may be removed, after the native observer proves no worker remains.
+        from pi_ci_resources import members
+        import pwd
+        pi=pwd.getpwnam('pi')
+        intent=release.read(context['work']/('forward-'+prefix+'-checkout-intent.json'))
+        info=lock.lstat()
+        if (intent.get('repo')!=str(repo) or intent.get('commit')!=target
+                or type(intent.get('index_lock_absent_at_ns')) is not int
+                or lock.resolve()!=lock or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+                or info.st_uid!=pi.pw_uid or info.st_ctime_ns<intent['index_lock_absent_at_ns']
+                or members(backend.binding['cgroup'])-set(backend.monitor.excluded)):
+            raise ValueError('local Git index lock ownership ambiguous; retain admission')
+        monitored_worker(['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
+                          '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',
+                          '--','/usr/bin/rm','--',str(lock)],backend.binding,guard,
+                         context['work']/(label+'-index-lock.log'),backend.monitor,timeout=10)
+        if os.path.lexists(lock):raise ValueError('local Git lock closure failed')
+    old=local_tree_entries(repo,previous,old_files);new=local_tree_entries(repo,target,new_files)
+    rows=command(local_git_args(repo,'ls-files','--stage','-z'),timeout=30).stdout.split(chr(0))
+    if rows.pop()!='':raise ValueError('partial local index inventory truncated')
+    index={}
+    for row in rows:
+        meta,name=row.split(chr(9),1);mode,oid,stage=meta.split(' ')
+        if stage!='0' or name in index or (mode,oid) not in (old.get(name),new.get(name)):
+            raise ValueError('unexpected local index entry; no blind rollback')
+        index[name]=(mode,oid)
+    changed={name for name in old.keys()|new.keys() if old.get(name)!=new.get(name)}
+    orphan=[]
+    for name in old.keys()|new.keys():
+        path=repo/name
+        guard()
+        if path.resolve()!=path:raise ValueError('local source path became unsafe')
+        if not os.path.lexists(path):
+            if name not in changed:raise ValueError('unchanged local source disappeared')
+            continue
+        info=path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise ValueError('unexpected local file kind; retain admission')
+        digest=release.sha(path,guard);mode='100755' if info.st_mode&0o111 else '100644'
+        choices={(files[name],tree[name][0]) for tree,files in ((old,old_files),(new,new_files)) if name in tree}
+        if (digest,mode) not in choices:raise ValueError('unapproved local source bytes; retain admission')
+        if name not in changed and index.get(name)!=old[name]:raise ValueError('unchanged local index differs')
+        if name not in old and name not in index:orphan.append(name)
+    # The durable switch intent follows the no-collision preflight. Only target-
+    # added exact candidate bytes absent from the index can be checkout leftovers.
+    import pwd
+    pi=pwd.getpwnam('pi')
+    for name in orphan:
+        guard();path=repo/name
+        if path.resolve()!=path or release.sha(path,guard)!=new_files[name]:
+            raise ValueError('orphaned candidate bytes changed')
+        monitored_worker(['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
+                          '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',
+                          '--','/usr/bin/rm','--',str(path)],backend.binding,guard,
+                         context['work']/(label+'-orphan-'+hashlib.sha256(name.encode()).hexdigest()+'.log'),backend.monitor,timeout=10)
+    restore=sorted(name for name in changed if name in old or name in index)
+    if restore:
+        monitored_worker(local_git_args(repo,'restore','--source='+previous,'--staged','--worktree','--',*restore),
+                         backend.binding,guard,context['work']/(label+'-restore.log'),backend.monitor,timeout=300)
+    if command(local_git_args(repo,'rev-parse','HEAD'),timeout=10).stdout.strip()!=previous:
+        monitored_worker(local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',previous),
+                         backend.binding,guard,context['work']/(label+'-head.log'),backend.monitor,timeout=300)
+    local_readback(repo,previous,old_files,guard)
+
+
+def local_inverse(context,backend,state,label):
+    plan=context['plan'];site=fixed_site(context)
+    backend.worker('rollback-check')
+    if local_macro_state(backend.rollback_guard)!=state:raise ValueError('local runtime state changed; no blind rollback')
+    backend.action('stop','ar-local-dashboard.service')
+    for repo,prefix,previous,target,old_files,new_files in (
+        (PRODUCTION,'producer',plan['previous_commit'],plan['target_commit'],context['previous']['source_files'],context['sealed']['source_files']),
+        (SITE,'site',plan['site_previous_commit'],plan['site_target_commit'],site['previous']['source_files'],context['sealed']['site_source_files'])):
+        current=command(local_git_args(repo,'rev-parse','HEAD'),timeout=10).stdout.strip()
+        if current not in (previous,target):raise ValueError('ambiguous actual local checkout; retain admission')
+        try:
+            local_readback(repo,current,old_files if current==previous else new_files,backend.rollback_guard)
+            if current==previous:local_switch_paths(repo,old_files,new_files)
+        except (ValueError,FileNotFoundError,subprocess.CalledProcessError):
+            if previous==target:raise
+            local_recover_partial(context,backend,repo,prefix,previous,target,old_files,new_files,label+'-'+prefix)
+        else:
+            if current==target and target!=previous:
+                local_checkout(context,backend,repo,prefix+'_predecessor',previous,label+'-'+prefix,rollback=True)
+                local_readback(repo,previous,old_files,backend.rollback_guard)
+        local_switch_paths(repo,old_files,new_files)
+    if local_macro_state(backend.rollback_guard)!=state:raise ValueError('local runtime state changed during rollback')
+    backend.action('start','ar-local-dashboard.service')
+    backend.worker('rollback')
+    if local_macro_state(backend.rollback_guard)!=state:raise ValueError('local runtime state changed during rollback smoke')
+
+
+
+def transaction_local(context,backend):
+    """Supported local D027 in-place checkout with durable paired recovery."""
+    work=context['work'];work.mkdir(mode=0o700);plan=context['plan'];site=fixed_site(context)
+    timers={u:backend.state(u) for u in TIMERS}
+    if any(v not in ('active','inactive') for v in timers.values()) or backend.state('ar-local-dashboard.service')!='active':
+        raise ValueError('ambiguous initial service/timer state')
+    accepted=STATE/'accepted/current.json'
+    prior=release.read(accepted) if accepted.exists() else None
+    release.write(work/'intent.json',{'plan':context['id'],'timers':timers,
+        'previous_identity':release.identity(PRODUCTION),'website_previous_identity':release.identity(SITE),
+        'binding':backend.binding,'previous_accepted':prior,'result':'RUNNING','local_checkout':True})
+    safe=True;stopped=False;attempted=False;fd=None
+    try:
+        backend.guard();check_profile(context['profile']);require_manager_watchdogs_off()
+        if backend.state('ar-local-daily.service')=='failed':raise RuntimeError('latest natural ingest failed')
+        release.verify_tree(context['stage'],context['release'],backend.guard)
+        if plan['site_previous_commit']!=plan['site_target_commit']:release.verify_tree(site['stage'],site['release'],backend.guard)
+        local_readback(PRODUCTION,plan['previous_commit'],context['previous']['source_files'],backend.guard)
+        local_readback(SITE,plan['site_previous_commit'],site['previous']['source_files'],backend.guard)
+        local_switch_paths(PRODUCTION,context['previous']['source_files'],context['sealed']['source_files'])
+        local_switch_paths(SITE,site['previous']['source_files'],context['sealed']['site_source_files'])
+        tracked_state='state/pi-dashboard-dom.html'
+        if (context['previous']['source_files'].get(tracked_state)!=context['sealed']['source_files'].get(tracked_state)
+                or any(name.startswith('state/') and name!=tracked_state for name in context['sealed']['source_files'])):
+            raise ValueError('candidate would alter actual preserved code-root runtime state')
+        for unit,state in timers.items():
+            if state=='active':backend.action('stop',unit)
+        if any(backend.state(unit) not in ('inactive','failed') for unit in IDLE) or backend.state('ar-local-daily.timer')!='active':
+            raise RuntimeError('collector coordination not idle and armed')
+        fd=local_macro_lock();state=local_macro_state(backend.guard)
+        release.write(work/'local-state-before.json',state)
+        backend.worker('pre')
+        local_switch_paths(PRODUCTION,context['previous']['source_files'],context['sealed']['source_files'])
+        local_switch_paths(SITE,site['previous']['source_files'],context['sealed']['site_source_files'])
+        release.write(work/'local-switch-intent.json',{'previous':plan['previous_commit'],'target':plan['target_commit'],
+            'site_previous':plan['site_previous_commit'],'site_target':plan['site_target_commit']})
+        stopped=True;backend.action('stop','ar-local-dashboard.service')
+        attempted=True;safe=False
+        if plan['site_previous_commit']!=plan['site_target_commit']:
+            local_checkout(context,backend,SITE,'site_candidate',plan['site_target_commit'],'forward-site')
+        local_checkout(context,backend,PRODUCTION,'producer_candidate',plan['target_commit'],'forward-producer')
+        local_readback(PRODUCTION,plan['target_commit'],context['sealed']['source_files'],backend.guard)
+        local_readback(SITE,plan['site_target_commit'],context['sealed']['site_source_files'],backend.guard)
+        if local_macro_state(backend.guard)!=state:raise ValueError('local runtime state changed during checkout')
+        backend.action('start','ar-local-dashboard.service');stopped=False
+        backend.worker('post')
+        if local_macro_state(backend.guard)!=state:raise ValueError('local runtime state changed during smoke')
+        require_manager_watchdogs_off()
+        safe=True;result={'result':'PASS','target_commit':plan['target_commit']}
+    except BaseException as error:
+        if attempted:
+            local_inverse(context,backend,state,'inverse')
+            safe=True;stopped=False;result={'result':'ROLLED_BACK','error_type':type(error).__name__}
+        else:
+            if stopped:backend.action('start','ar-local-dashboard.service')
+            result={'result':'FAILED_BEFORE_SWITCH','error_type':type(error).__name__}
+    finally:
+        try:
+            if not safe:raise RuntimeError('safe local restoration unproven; retain admission')
+            for unit,state in timers.items():
+                if state=='active':backend.action('start',unit)
+                if backend.state(unit)!=state:raise RuntimeError('coordination restoration incomplete')
+        finally:
+            if fd is not None:os.close(fd)
+    result.update(schema='ar-local-ci-terminal-v1',plan=context['id'],binding=backend.binding,
+                  restored_timers=True,qualification_profile='local-only-v1',
+                  backup='INDEPENDENT_DRIVE_RESTORE_UNVERIFIED')
+    if result['result']=='PASS':
+        result['accepted_release_sha256']=accept_release(context)
+        result['accepted_website_sha256']=hashlib.sha256((json.dumps(site['release'],sort_keys=True,separators=(',',':'))+'\n').encode()).hexdigest()
+    release.write(work/'terminal.json',result)
+    return result
+
+
 def transaction(context, backend):
-    """Functional transaction, also exercised with an in-process fault backend."""
+    """Functional transaction; distinct owner-local code-only uses in-place checkout."""
+    if local_profile(context):return transaction_local(context,backend)
     work = context['work']; work.mkdir(mode=0o700)
     timers = {unit: backend.state(unit) for unit in TIMERS}
     if any(state not in ('active', 'inactive') for state in timers.values()):
@@ -495,14 +1001,19 @@ def transaction(context, backend):
     if backend.state('ar-local-dashboard.service') != 'active':
         raise ValueError('accepted dashboard must be active before deployment')
     old = release.identity(PRODUCTION)
+    site = fixed_site(context)
+    site_changed = site is not None and site['release']['commit'] != site['previous']['commit']
+    site_old = release.identity(SITE) if site is not None else None
     accepted = STATE / 'accepted/current.json'
     prior_accepted = release.read(accepted) if accepted.exists() else None
     release.write(work / 'intent.json', {'plan': context['id'], 'timers': timers, 'previous_identity': old,
-                  'binding': backend.binding, 'previous_accepted': prior_accepted, 'result': 'RUNNING'})
+                  'binding': backend.binding, 'previous_accepted': prior_accepted, 'result': 'RUNNING',
+                  **({'website_previous_identity':site_old} if site is not None else {})})
     switched = False
     switch_intended = False
     dashboard_stopped = False
     restoration_safe = True
+    website_intended = False; website_switched = False; website_swap = None
     try:
         backend.guard(); check_profile(context['profile'])
         if backend.state('ar-local-daily.service') == 'failed':
@@ -511,6 +1022,10 @@ def transaction(context, backend):
             raise RuntimeError('latest natural ingest failed; deployment needs a successful run')
         release.protected(PRODUCTION.parent, directory=True)
         release.verify_tree(context['stage'], context['release'], backend.guard)
+        if site is not None:
+            check_site_predecessor(site,SITE,backend.guard)
+            if site_changed: release.verify_tree(site['stage'],site['release'],backend.guard)
+            else: release.verify_tree(SITE,site['release'],backend.guard)
         require_manager_watchdogs_off()
         for unit, state in timers.items():
             if state == 'active': backend.action('stop', unit)
@@ -521,17 +1036,25 @@ def transaction(context, backend):
         backend.worker('pre')
         new = release.materialize(context['stage'], context['exchanged'], context['release'], backend.guard)
         release.write(work / 'exchange-intent.json', {'previous_identity': old, 'target_identity': new})
+        if site_changed:
+            site_new=release.materialize(site['stage'],site['exchanged'],site['release'],backend.guard)
+            website_swap={'previous_identity':site_old,'target_identity':site_new}
+            release.write(work/'website-exchange-intent.json',website_swap)
         # Record intent first: if the stop succeeds but its trailing readback
         # raises, restoration must still restart the dashboard.
         dashboard_stopped = True
         backend.action('stop', 'ar-local-dashboard.service')
         backend.guard()
         require_manager_watchdogs_off()
-        switch_intended = True
         restoration_safe = False
+        if site_changed:
+            website_intended=True
+            release.exchange(SITE,site['exchanged'],site_old,website_swap['target_identity']);website_switched=True
+        switch_intended = True
         release.exchange(PRODUCTION, context['exchanged'], old, new); switched = True
         backend.action('start', 'ar-local-dashboard.service'); dashboard_stopped = False
         backend.worker('post')
+        if site is not None:release.verify_tree(SITE,site['release'],backend.guard)
         require_manager_watchdogs_off()
         restoration_safe = True
         result = {'result': 'PASS', 'target_commit': context['plan']['target_commit']}
@@ -541,13 +1064,20 @@ def transaction(context, backend):
             if actual not in (old, new):
                 raise RuntimeError('release exchange state is ambiguous; retain admission') from error
             switched = actual == new
-            restoration_safe = not switched
-        if switched:
+            restoration_safe = not switched and not website_switched
+        if website_intended:
+            website_switched=site_swap_state(site,website_swap)
+            restoration_safe=not switched and not website_switched
+        if switched or website_switched:
             backend.worker('rollback-check')
             backend.action('stop', 'ar-local-dashboard.service')
-            release.exchange(PRODUCTION, context['exchanged'], new, old)
+            if switched:release.exchange(PRODUCTION, context['exchanged'], new, old)
+            if website_switched:
+                check_site_predecessor(site,site['exchanged'],backend.rollback_guard)
+                release.exchange(SITE,site['exchanged'],website_swap['target_identity'],website_swap['previous_identity'])
             backend.action('start', 'ar-local-dashboard.service'); dashboard_stopped = False
             backend.worker('rollback')
+            if site is not None:check_site_predecessor(site,SITE,backend.rollback_guard)
             restoration_safe = True
             result = {'result': 'ROLLED_BACK', 'error_type': type(error).__name__}
         else:
@@ -564,8 +1094,10 @@ def transaction(context, backend):
     result.update(schema='ar-local-ci-terminal-v1', plan=context['id'], binding=backend.binding,
                   restored_timers=True, previous_checkout='RETAINED_COMPLETE',
                   protected_data='UNCHANGED' if result['result'] in ('PASS', 'ROLLED_BACK') else 'NOT_MODIFIED_BY_COORDINATOR')
+    if site is not None:result['qualification_profile']=context['sealed'].get('qualification_profile','full-public-v1')
     if result['result'] == 'PASS':
         result['accepted_release_sha256'] = accept_release(context)
+        if site is not None:result['accepted_website_sha256']=hashlib.sha256((json.dumps(site['release'],sort_keys=True,separators=(',',':'))+'\n').encode()).hexdigest()
     release.write(work / 'terminal.json', result)
     return result
 
@@ -584,6 +1116,13 @@ def accept_release(context):
         release.write(path, context['release'])
     value = dict(schema='ar-local-ci-accepted-v1', commit=context['plan']['target_commit'],
                  release_sha256=digest, plan=context['id'], acceptance='POST_SWITCH_D027_VERIFIED')
+    site=fixed_site(context)
+    if site is not None:
+        site_body=(json.dumps(site['release'],sort_keys=True,separators=(',',':'))+'\n').encode()
+        site_digest=hashlib.sha256(site_body).hexdigest();site_path=directory/(site_digest+'.json')
+        if site_path.exists():release.read(site_path,site_digest)
+        else:release.write(site_path,site['release'])
+        value.update(site_commit=site['release']['commit'],website_release_sha256=site_digest,acceptance='POST_SWITCH_D027G_VERIFIED',qualification_profile=context['sealed'].get('qualification_profile','full-public-v1'))
     temporary = directory / (context['id'] + '.current.json')
     release.write(temporary, value)
     current = directory / 'current.json'
@@ -626,24 +1165,64 @@ def restore_accepted(context, intent):
     os.replace(temporary, current); release.sync_directory(current.parent)
 
 
+
+def restore_local_after_abort(context,intent,binding):
+    work=context['work'];backend=Native(context,binding,finalizing=True);fd=None
+    try:
+        if intent.get('local_checkout') is not True:raise ValueError('local recovery intent differs')
+        state_path=work/'local-state-before.json'
+        if (work/'local-switch-intent.json').exists():
+            state=release.read(state_path);fd=local_macro_lock()
+            local_inverse(context,backend,state,'abort-inverse')
+        else:
+            # No checkout was authorized yet; verify both actual original trees.
+            if state_path.exists():
+                state=release.read(state_path);fd=local_macro_lock()
+                if local_macro_state(backend.rollback_guard)!=state:raise ValueError('local runtime state changed')
+            local_readback(PRODUCTION,context['plan']['previous_commit'],context['previous']['source_files'],backend.rollback_guard)
+            local_readback(SITE,context['plan']['site_previous_commit'],fixed_site(context)['previous']['source_files'],backend.rollback_guard)
+            backend.action('start','ar-local-dashboard.service')
+        for unit,state in intent['timers'].items():
+            if unit not in TIMERS or state not in ('active','inactive'):raise ValueError('invalid local timer restoration state')
+            if state=='active':backend.action('start',unit)
+            if backend.state(unit)!=state:raise ValueError('independent local timer restoration incomplete')
+        result=dict(schema='ar-local-ci-terminal-v1',plan=context['id'],binding=binding,
+                    result='ABORTED_RESTORED',restored_timers=True,qualification_profile='local-only-v1',
+                    backup='INDEPENDENT_DRIVE_RESTORE_UNVERIFIED')
+    finally:
+        if fd is not None:os.close(fd)
+        resources=backend.monitor.close();release.write(work/'finalize-resources.json',resources)
+    if resources['result']!='PASS':raise RuntimeError('local restoration resource proof incomplete')
+    restore_accepted(context,intent)
+    return result
+
+
 def restore_after_abort(context, intent, binding):
+    if local_profile(context):return restore_local_after_abort(context,intent,binding)
     plan_id = context['id']; work = context['work']
     backend = Native(context, binding, finalizing=True)
     try:
         exchange_intent = work / 'exchange-intent.json'
-        if exchange_intent.exists():
-            swap = release.read(exchange_intent)
-            actual = release.identity(PRODUCTION)
-            if actual == swap['target_identity']:
-                backend.worker('rollback-check')
-                for name, digest in context['previous']['source_files'].items():
+        swap = release.read(exchange_intent) if exchange_intent.exists() else None
+        producer_restore=False
+        if swap is not None:
+            actual=release.identity(PRODUCTION)
+            if actual not in (swap['target_identity'],swap['previous_identity']):raise ValueError('ambiguous production inode; manual inspection required')
+            producer_restore=actual==swap['target_identity']
+        site=fixed_site(context);site_intent=work/'website-exchange-intent.json'
+        website_swap=release.read(site_intent) if site is not None and site_intent.exists() else None
+        website_restore=website_swap is not None and site_swap_state(site,website_swap)
+        if producer_restore or website_restore:
+            backend.worker('rollback-check')
+            if producer_restore:
+                for name,digest in context['previous']['source_files'].items():
                     release.relative(name)
-                    if release.sha(context['exchanged'] / name, backend.rollback_guard) != digest:
-                        raise ValueError('retained predecessor changed before emergency restoration')
-                backend.action('stop', 'ar-local-dashboard.service')
-                release.exchange(PRODUCTION, context['exchanged'], swap['target_identity'], swap['previous_identity'])
-            elif actual != swap['previous_identity']:
-                raise ValueError('ambiguous production inode; manual inspection required')
+                    if release.sha(context['exchanged']/name,backend.rollback_guard)!=digest:raise ValueError('retained predecessor changed before emergency restoration')
+            if website_restore:check_site_predecessor(site,site['exchanged'],backend.rollback_guard)
+            backend.action('stop','ar-local-dashboard.service')
+            if producer_restore:release.exchange(PRODUCTION,context['exchanged'],swap['target_identity'],swap['previous_identity'])
+            if website_restore:release.exchange(SITE,site['exchanged'],website_swap['target_identity'],website_swap['previous_identity'])
+        if site is not None:check_site_predecessor(site,SITE,backend.rollback_guard)
         backend.action('start', 'ar-local-dashboard.service')
         for unit, state in intent['timers'].items():
             if unit not in TIMERS or state not in ('active', 'inactive'):
@@ -681,15 +1260,36 @@ def finalize(plan_id):
             if retained.exists(): raise ValueError('ambiguous previous restoration attempt')
             terminal.rename(retained); release.sync_directory(work)
         release.write(terminal, result)
+    if result.get('result')=='PASS' and fixed_site(context) is not None and result.get('qualification_profile')!=context['sealed'].get('qualification_profile','full-public-v1'):
+        raise ValueError('independent terminal qualification profile differs')
     if (result.get('binding') != binding or result.get('plan') != plan_id
             or result.get('restored_timers') is not True or result.get('result') not in
             ('PASS', 'ROLLED_BACK', 'FAILED_BEFORE_SWITCH', 'ABORTED_RESTORED')):
         raise ValueError('terminal restoration proof is incomplete')
     expected_identity = intent['previous_identity']
-    if result['result'] == 'PASS':
+    if result['result'] == 'PASS' and not local_profile(context):
         expected_identity = release.read(work / 'exchange-intent.json')['target_identity']
     if release.identity(PRODUCTION) != expected_identity:
         raise ValueError('terminal production directory identity differs')
+    site=fixed_site(context)
+    if site is not None:
+        website_expected=intent['website_previous_identity']
+        if result['result']=='PASS' and not local_profile(context) and (work/'website-exchange-intent.json').exists():website_expected=release.read(work/'website-exchange-intent.json')['target_identity']
+        if release.identity(SITE)!=website_expected:raise ValueError('terminal website directory identity differs')
+    if local_profile(context):
+        deadline=time.monotonic()+75
+        def guard():
+            if time.monotonic()>=deadline:raise RuntimeError('local terminal readback deadline exceeded')
+        passed=result['result']=='PASS';plan=context['plan']
+        local_readback(PRODUCTION,plan['target_commit'] if passed else plan['previous_commit'],
+                       context['sealed']['source_files'] if passed else context['previous']['source_files'],guard)
+        local_readback(SITE,plan['site_target_commit'] if passed else plan['site_previous_commit'],
+                       context['sealed']['site_source_files'] if passed else site['previous']['source_files'],guard)
+        if (work/'local-state-before.json').exists():
+            fd=local_macro_lock()
+            try:
+                if local_macro_state(guard)!=release.read(work/'local-state-before.json'):raise ValueError('independent local runtime state readback differs')
+            finally:os.close(fd)
     for unit, state in intent['timers'].items():
         if unit not in TIMERS or properties(unit, ('ActiveState',))['ActiveState'] != state:
             raise ValueError('independent timer state readback differs')

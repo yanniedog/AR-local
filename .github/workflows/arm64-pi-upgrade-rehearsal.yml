@@ -1,0 +1,131 @@
+name: ARM64 Pi upgrade rehearsal
+
+on:
+  pull_request:
+    paths:
+      - 'pi_ci_access.py'
+      - 'pi_ci_activate.py'
+      - 'pi_ci_install.py'
+      - 'pi_ci_release.py'
+      - 'pi_ci_snapshot.py'
+      - 'pi_ci_worker.py'
+      - 'pi_shared_queue_post_hooks.py'
+      - 'pi_cdr_quality_activate_checks.py'
+      - 'genuine_app.py'
+      - 'genuine_source_binding.py'
+      - 'tools/pi_upgrade/**'
+      - '.github/workflows/arm64-pi-upgrade-rehearsal.yml'
+      - '.github/workflows/app-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'pi_ci_access.py'
+      - 'pi_ci_activate.py'
+      - 'pi_ci_install.py'
+      - 'pi_ci_release.py'
+      - 'pi_ci_snapshot.py'
+      - 'pi_ci_worker.py'
+      - 'pi_shared_queue_post_hooks.py'
+      - 'pi_cdr_quality_activate_checks.py'
+      - 'genuine_app.py'
+      - 'genuine_source_binding.py'
+      - 'tools/pi_upgrade/**'
+      - '.github/workflows/arm64-pi-upgrade-rehearsal.yml'
+      - '.github/workflows/app-ci.yml'
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Exact actual deployed predecessor commit
+        required: true
+        type: string
+      target:
+        description: Exact current target main commit
+        required: true
+        type: string
+      site_previous:
+        description: Exact actual website predecessor commit
+        required: true
+        type: string
+      site_target:
+        description: Exact actual website target commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ar-local-arm64-upgrade-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  genuine-rehearsal:
+    if: github.repository == 'yanniedog/AR-local' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      REHEARSAL_REVISION: root-approved-genuine-v4-native-baseline
+      BASELINE_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.previous || '868b2e56075426c59add6ce45184605ae78d96bf' }}
+      TARGET_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.target || github.event_name == 'pull_request' && github.event.pull_request.head.sha || (github.ref == 'refs/heads/main' && github.sha || '9c8f39365949cacbab1ff8efb3d7de07c94f18a4') }}
+      QUEUE_COMMIT: 0d2acdb235c3a19ea96ba980fbb9f3f16c04b1d7
+      SITE_PREVIOUS: ${{ github.event_name == 'workflow_dispatch' && inputs.site_previous || '9bacd1704a0d272ac81c1f9b3cc056eba12444ab' }}
+      SITE_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.site_target || 'd9f59c2e54c4cf9aacdee13face0629e3091e623' }}
+      CONTROLLER_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.target || github.event_name == 'pull_request' && github.event.pull_request.head.sha || (github.ref == 'refs/heads/main' && github.sha || '9c8f39365949cacbab1ff8efb3d7de07c94f18a4') }}
+    steps:
+      - name: Exact public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          for commit in "$GITHUB_SHA" "$BASELINE_COMMIT" "$TARGET_COMMIT" "$CONTROLLER_COMMIT" "$QUEUE_COMMIT" "$SITE_PREVIOUS" "$SITE_TARGET"; do [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; done
+          git init "$RUNNER_TEMP/ar-rehearsal-source"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" remote add origin https://github.com/yanniedog/AR-local.git
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" fetch --no-tags origin "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" checkout --detach "$GITHUB_SHA"
+          repo="$RUNNER_TEMP/ar-rehearsal-source"
+          test "$(git -C "$repo" rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C "$repo" fetch --no-tags origin "$BASELINE_COMMIT" "$TARGET_COMMIT" "$CONTROLLER_COMMIT"
+          git -C "$repo" merge-base --is-ancestor "$BASELINE_COMMIT" "$TARGET_COMMIT"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$(git -C "$repo" rev-parse HEAD^{tree})" = "$(git -C "$repo" rev-parse "$TARGET_COMMIT^{tree}")"
+          fi
+          test "$CONTROLLER_COMMIT" = "$TARGET_COMMIT"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then test "$TARGET_COMMIT" = "$GITHUB_SHA"; fi
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-arm64.sh)" = "$(printf '100644 blob f11dd0e677d1db1ff656e573f70e0486f17ccc2b\ttools/pi_upgrade/rehearse-arm64.sh')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/guest-rehearsal.sh)" = "$(printf '100644 blob 9932efdaf16415024a0cce01cf9d1d624261557a\ttools/pi_upgrade/guest-rehearsal.sh')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/native-acquire.sh)" = "$(printf '100644 blob 463d961fdfdbb9742f63f19f185d10f357b25b67\ttools/pi_upgrade/native-acquire.sh')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/capture-inventory.py)" = "$(printf '100644 blob c0f679c440ebfc3d9bbd99653bc428272a7be1de\ttools/pi_upgrade/capture-inventory.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/pi_upgrade.py)" = "$(printf '100644 blob 5cb8ff8c429cfa72db7f75e1e232e9419970952a\ttools/pi_upgrade/pi_upgrade.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/public_core.py)" = "$(printf '100644 blob 42ca329e9b743d417b2a068246b91a8d1b3ec79e\ttools/pi_upgrade/public_core.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearsal_service.py)" = "$(printf '100644 blob cb8cba0b79392998237696acd07dc559597eb0d9\ttools/pi_upgrade/rehearsal_service.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/retained_source.py)" = "$(printf '100644 blob 50344811c1b5635df583c5c0e2136af75fed8644\ttools/pi_upgrade/retained_source.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/sandbox_boundary.py)" = "$(printf '100644 blob 94770b765a3c9e1c03ca30dbc2626c1035eca52e\ttools/pi_upgrade/sandbox_boundary.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-local-checkout.py)" = "$(printf '100644 blob 286fe7af538b65f73d16fec27f75290716fc9d1a\ttools/pi_upgrade/rehearse-local-checkout.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_activate.py)" = "$(printf '100644 blob c02280804822de934226ad5d873730defa3b56ad\tpi_ci_activate.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_release.py)" = "$(printf '100644 blob fa86d5592f16d2b674bb5984b9ebade1274f3860\tpi_ci_release.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_resources.py)" = "$(printf '100644 blob 5f21ab7c238f78a10461e32126399de975ff7b4b\tpi_ci_resources.py')"
+
+      - name: Actual native in-place checkout and interruption recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true && test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$(uname -m)" = aarch64
+          if ! getent passwd pi >/dev/null; then
+            ! getent passwd 1000 >/dev/null
+            sudo -n useradd --uid 1000 --user-group --no-create-home --shell /usr/sbin/nologin pi
+          fi
+          test "$(id -u pi)" = 1000
+          sudo -n systemd-run --unit=ar-local-native-checkout-rehearsal --wait --collect --pipe \
+            --property=RuntimeMaxSec=330 --property=KillMode=control-group --property=CPUQuota=200% \
+            --property=MemoryMax=768M --setenv=GITHUB_ACTIONS=true --setenv=RUNNER_ENVIRONMENT=github-hosted \
+            /usr/bin/python3 -I -B "$RUNNER_TEMP/ar-rehearsal-source/tools/pi_upgrade/rehearse-local-checkout.py" \
+            --source "$RUNNER_TEMP/ar-rehearsal-source" --previous "$BASELINE_COMMIT" --target "$TARGET_COMMIT"
+          test ! -e /srv/ar-local && test ! -L /srv/ar-local
+          sudo -n test -s /srv/ar-local-native-checkout-rehearsal/receipt.json
+
+      - name: Boot genuine Debian ARM64 guest and rehearse
+        shell: bash
+        env:
+          REHEARSAL_SOURCE: ${{ runner.temp }}/ar-rehearsal-source
+        run: bash "$REHEARSAL_SOURCE/tools/pi_upgrade/rehearse-arm64.sh"

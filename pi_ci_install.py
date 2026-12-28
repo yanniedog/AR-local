@@ -15,7 +15,7 @@ import re
 import stat
 import sys
 
-MODULES = {'pi_ci_release.py', 'pi_ci_resources.py', 'pi_ci_activate.py', 'pi_ci_snapshot.py', 'pi_ci_worker.py', 'pi_ci_access.py'}
+MODULES = {'pi_ci_release.py', 'pi_ci_resources.py', 'pi_ci_activate.py', 'pi_ci_snapshot.py', 'pi_ci_worker.py', 'pi_ci_access.py', 'genuine_source_binding.py', 'genuine_app.py', 'pi_cdr_quality_activate_checks.py'}
 LIB = Path('/usr/local/lib/ar-local-ci')
 RUNTIME = Path('/etc/ar-local/ci-runtime.json')
 STATE = Path('/var/lib/ar-local-ci')

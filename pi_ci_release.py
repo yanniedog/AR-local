@@ -18,6 +18,7 @@ HEX = re.compile('[0-9a-f]{64}')
 COMMIT = re.compile('[0-9a-f]{40}')
 SAFE_GIT_CONFIG = (b'[core]\nrepositoryformatversion = 0\nbare = false\nfilemode = true\nhooksPath = /dev/null\nfsmonitor = false\n'
                    b'[remote "origin"]\nurl = https://github.com/yanniedog/AR-local.git\nfetch = +refs/heads/main:refs/remotes/origin/main\n')
+SAFE_SITE_GIT_CONFIG = SAFE_GIT_CONFIG.replace(b'/AR-local.git', b'/AustralianRates.git')
 
 
 def unique(pairs):
@@ -100,7 +101,9 @@ def identity(path):
     return [info.st_dev, info.st_ino]
 
 
-def descriptor(value, target, source_files):
+def descriptor(value, target, source_files, *, project="ar-local"):
+    if project not in ("ar-local", "website"):
+        raise ValueError("fixed release project required")
     if (not isinstance(value, dict) or set(value) != {'schema', 'commit', 'files'}
             or value['schema'] != 'ar-local-ci-release-v1' or value['commit'] != target
             or not COMMIT.fullmatch(target) or not isinstance(value['files'], dict)
@@ -125,7 +128,7 @@ def descriptor(value, target, source_files):
     if not {'.git/HEAD', '.git/config', '.git/index'} <= set(value['files']):
         raise ValueError('complete sanitized Git metadata is required')
     config = value['files']['.git/config']
-    if config['sha256'] != hashlib.sha256(SAFE_GIT_CONFIG).hexdigest():
+    if config['sha256'] != hashlib.sha256(SAFE_GIT_CONFIG if project == 'ar-local' else SAFE_SITE_GIT_CONFIG).hexdigest():
         raise ValueError('release Git configuration is not the fixed safe configuration')
     if value['files']['.git/HEAD']['sha256'] != hashlib.sha256((target + '\n').encode()).hexdigest():
         raise ValueError('release HEAD must be detached at the approved exact commit')
@@ -196,7 +199,7 @@ def exchange(first, second, expected_first, expected_second):
         raise RuntimeError('atomic release exchange identity readback failed')
 
 
-def stage_input(source, destination, value, guard):
+def stage_input(source, destination, value, guard, *, project="ar-local"):
     """Copy approved input bytes without executing Git/config/hooks as root.
 
     The caller obtains ``value`` from a separately hash-approved protected plan.
@@ -204,7 +207,7 @@ def stage_input(source, destination, value, guard):
     a path race can only cause rejection, never follow an outside symlink/FIFO.
     """
     descriptor(value, value['commit'], {name: row['sha256'] for name, row in value['files'].items()
-                                      if not name.startswith('.git/')})
+                                      if not name.startswith('.git/')}, project=project)
     source, destination = canonical(source), canonical(destination)
     protected(destination.parent, directory=True)
     if source == destination or source in destination.parents or destination in source.parents:

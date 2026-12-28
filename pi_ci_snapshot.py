@@ -7,8 +7,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pi_ci_release as release
-from pi_ci_activate import (PRODUCTION, STATE, RUNTIME, PROFILE_UNITS, MANAGER_WATCHDOGS_OFF,
-                            check_profile, properties, require_manager_watchdogs_off)
+from pi_ci_activate import (PRODUCTION, SITE, STATE, RUNTIME, PROFILE_UNITS, MANAGER_WATCHDOGS_OFF,
+                            check_profile, properties, require_manager_watchdogs_off, local_readback)
 
 
 class _AcceptancePending(ValueError):
@@ -74,8 +74,26 @@ def _observe(current, guard):
             or completed.get('accepted_release_sha256') != current['release_sha256']
             or completed.get('restored_timers') is not True):
         raise _AcceptancePending('independent terminal restoration proof is unavailable')
-    # No Git, hooks, configuration, imports or source execution occurs here.
-    release.verify_tree(PRODUCTION, descriptor, guard)
+    local=current.get('qualification_profile')=='local-only-v1'
+    code={name:row['sha256'] for name,row in descriptor['files'].items() if not name.startswith('.git/')}
+    if local:
+        local_readback(PRODUCTION,current['commit'],code,guard)
+    else:
+        # Full public immutable verification remains unchanged.
+        release.verify_tree(PRODUCTION,descriptor,guard)
+    website={}
+    if current.get('acceptance')=='POST_SWITCH_D027G_VERIFIED':
+        digest=current.get('website_release_sha256','')
+        if not release.HEX.fullmatch(digest) or completed.get('accepted_website_sha256')!=digest:raise ValueError('genuine website terminal receipt differs')
+        site_descriptor=release.read(STATE/'accepted'/(digest+'.json'),digest)
+        if site_descriptor.get('commit')!=current.get('site_commit'):raise ValueError('accepted website commit differs')
+        if local:
+            site_code={name:row['sha256'] for name,row in site_descriptor['files'].items() if not name.startswith('.git/')}
+            local_readback(SITE,current['site_commit'],site_code,guard)
+        else:release.verify_tree(SITE,site_descriptor,guard)
+        profile=current.get('qualification_profile','full-public-v1')
+        if profile not in ('full-public-v1','local-only-v1') or completed.get('qualification_profile','full-public-v1')!=profile:raise ValueError('accepted qualification profile differs')
+        website={'site_commit':current['site_commit'],'qualification_profile':profile}
     with ThreadPoolExecutor(max_workers=4) as pool:
         units = dict(zip(PROFILE_UNITS, pool.map(lambda unit: properties(
             unit, state_fields(unit)), PROFILE_UNITS)))
@@ -85,17 +103,17 @@ def _observe(current, guard):
     watchdogs = require_manager_watchdogs_off()
     guard()
     return dict(schema='ar-local-ci-snapshot-v1', result='OBSERVED', commit=current['commit'],
-                source_files_sha256=hashlib.sha256(canonical).hexdigest(), immutable_source_verified=True,
+                source_files_sha256=hashlib.sha256(canonical).hexdigest(), immutable_source_verified=not local, local_tracked_source_verified=local,
                 effective_profile_verified=True, units=units, manager_watchdogs=watchdogs,
                 acceptance=current.get('acceptance', 'NOT_ASSESSED'),
-                last_plan=current.get('plan'), public_payload='SEPARATE_HTTP_VERIFICATION_REQUIRED')
+                last_plan=current.get('plan'), public_payload='SEPARATE_HTTP_VERIFICATION_REQUIRED',**website)
 
 
-def check_snapshot(value, expected_commit):
+def check_snapshot(value, expected_commit, *, qualification_profile=None):
     """Client-side fail-closed transport validation; does not grant approval."""
     if (not isinstance(value, dict) or value.get('schema') != 'ar-local-ci-snapshot-v1'
             or value.get('result') != 'OBSERVED' or value.get('commit') != expected_commit
-            or value.get('immutable_source_verified') is not True
+            or (not (value.get('qualification_profile')=='local-only-v1' and value.get('immutable_source_verified') is False and value.get('local_tracked_source_verified') is True) if qualification_profile=='local-only-v1' else value.get('immutable_source_verified') is not True)
             or value.get('effective_profile_verified') is not True
             or value.get('manager_watchdogs') != MANAGER_WATCHDOGS_OFF
             or not release.HEX.fullmatch(str(value.get('source_files_sha256', '')))
