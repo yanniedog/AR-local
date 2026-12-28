@@ -172,6 +172,7 @@ from pathlib import Path
 from pi_cdr_quality_activate import current_state,_selection_budget,_selected_pointer,require_canary_register
 from cdr_observation_selection import load_pointer_observation
 from app_payload_observation_gate import contract_coverage
+from app_payload_build import build_payload
 from pi_daily_cdr_day_archive import progress_path
 from pi_daily_cdr_day_archive_ingest import generation_progress, load_day_archive_env
 data,out=map(Path,sys.argv[1:])
@@ -181,16 +182,38 @@ date,generation,exports=current_state(data)
 budget=_selection_budget();pointer=_selected_pointer(data,budget)
 selected=load_pointer_observation(data/'state',pointer,budget=budget);contract=selected['contract']
 assert selected['export_root']==exports and contract['generation_id']==generation and contract['observation_date']==date
-require_canary_register(contract_coverage(contract))
+coverage=contract_coverage(contract)
+require_canary_register(coverage)
 load_day_archive_env()
 archive=generation_progress(progress_path(Path(os.environ['AR_LOCAL_DAY_ARCHIVE_SPOOL']))).get(f'{date}#{generation}')
 assert archive and archive.get('result')=='PASS' and archive.get('generation_id')==generation and isinstance(archive.get('sha256'),str) and len(archive['sha256'])==64
 print("native genuine local archive PASS", "generation="+generation, "sha256="+archive['sha256'], flush=True)
-value={k:contract[k] for k in ('generation_id','observation_date','observation_state','contract_digest','source_path')}
-value['ledger_event_digest']=selected['event']['event_digest']
+identity={k:contract[k] for k in ('generation_id','observation_date','observation_state','contract_digest','source_path')}
+# Build the genuine exact predecessor baseline once, on the native host
+# after full selected-contract verification. All generated files enter the
+# same frozen inventory and are independently byte-verified in the guest.
+output=data/'rehearsal-baseline-payload'
+output.mkdir(mode=0o700)
+manifest=build_payload(exports,output,contract_coverage=coverage,source_observation=identity)
+assert (output/'manifest.json').is_file() and manifest.get('source_observation')==identity
+x={'baseline_generation':generation,'run_date':date,'manifest':str(output/'manifest.json'),'export_root':str(exports)}
+marker=output/'selected-export.json'
+fd=os.open(marker,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
+with os.fdopen(fd,'w') as f:
+ json.dump(x,f,sort_keys=True);f.flush();os.fsync(f.fileno())
+print("native genuine predecessor baseline build PASS",json.dumps(x,sort_keys=True),flush=True)
+value={**identity,'ledger_event_digest':selected['event']['event_digest']}
 with out.open('x') as f:
  json.dump(value,f,sort_keys=True);f.flush();os.fsync(f.fileno())
 PY
+# The baseline publisher output is part of the transferred data, not extra
+# unmetered storage. Recheck both owned trees after it is fully durable.
+data_bytes=$(du -sb --count-links -- "$data" | cut -f1)
+archive_bytes=$(du -sb --count-links -- "$archive_root" | cut -f1)
+free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
+bytes=$((data_bytes+archive_bytes))
+printf 'native frozen capture+baseline+archive storage data_bytes=%s archive_bytes=%s logical_total=%s host_free=%s cap=%s reserve=%s\n' "$data_bytes" "$archive_bytes" "$bytes" "$free" "$capture_limit" "$reserve"
+test "$bytes" -le "$capture_limit" && test "$free" -ge "$reserve" || { echo "HOLD: completed native baseline storage bound" >&2; exit 2; }
 test -z "$(git -C "$prod" status --porcelain --untracked-files=all)"
 sudo -n mount --bind "$data" "$data"
 sudo -n mount -o remount,bind,ro "$data"

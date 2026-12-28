@@ -98,40 +98,37 @@ test "$(sha256sum "$receipt" | cut -d' ' -f1)" = "$capture_sha"
 mv -T "$capture" "$data"
 test "$(df -PB1 "$data" | awk 'NR==2 {print $4}')" -ge 3221225472
 "${owner[@]}" /usr/bin/python3 -B /home/rehearsal/capture-inventory.py verify "$data" "$receipt" "$capture_sha"
-# Baseline payload generation and exact selected-data binding are provided by
-# the existing production canary helper, never inferred from a public-only core.
-# No network/publish flags are passed.
-install -d -o rehearsal -g rehearsal -m 0700 "$data/rehearsal-baseline-payload"
+# The exact genuine predecessor selection and publisher build ran on the
+# native ARM host and every resulting file was just byte-verified above.
+# Bind the same selected pointer/marker and manifest locally in the guest;
+# do not duplicate slow predecessor cryptographic/semantic validation. The
+# unchanged controller independently audits the candidate's actual source
+# and rebuilds/reconciles the financial payload before any exchange.
 "${owner[@]}" /usr/bin/python3 -B - "$data" "$data/rehearsal-baseline-payload" "$receipt" <<'PY'
-import json, sys
+import json, os, stat, sys
 from pathlib import Path
-import os
-from pi_cdr_quality_activate import current_state, _selection_budget, _selected_pointer, require_canary_register
-from cdr_observation_selection import load_pointer_observation
-from app_payload_observation_gate import contract_coverage
-from app_payload_build import build_payload
-data, output, transfer_receipt = map(Path, sys.argv[1:])
-date, generation, exports = current_state(data)
-budget = _selection_budget()
-pointer = _selected_pointer(data, budget)
-selected = load_pointer_observation(data / "state", pointer, budget=budget)
-contract = selected["contract"]
-identity = {k: contract[k] for k in ("generation_id", "observation_date", "observation_state", "contract_digest", "source_path")}
-assert selected["export_root"] == exports and identity["generation_id"] == generation and identity["observation_date"] == date
+from pi_cdr_quality_activate import current_state, _selection_budget, _selected_pointer
+from cdr_observation_selection import safe_child, read_json
+data,output,transfer_receipt=map(Path,sys.argv[1:])
+date,generation,exports=current_state(data)
 received=json.loads(transfer_receipt.read_bytes())["selected"]
-assert received=={**identity,"ledger_event_digest":selected["event"]["event_digest"]}, "native capture selected source differs"
-coverage = contract_coverage(contract)
-require_canary_register(coverage)
-# Actual local production publisher function, no audit row fabricated or claimed,
-# no release publication, no credentials, and no raw private source data.
-manifest = build_payload(exports, output, contract_coverage=coverage, source_observation=identity)
-assert (output / "manifest.json").is_file() and manifest.get("source_observation")
-x={"baseline_generation":generation,"run_date":date,"manifest":str(output/"manifest.json"),"export_root":str(exports)}
-marker=output/"selected-export.json"
-fd=os.open(marker,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
-with os.fdopen(fd,"w") as f:
- json.dump(x,f,sort_keys=True);f.flush();os.fsync(f.fileno())
-print(json.dumps(x,sort_keys=True))
+keys=("generation_id","observation_date","observation_state","contract_digest","source_path")
+identity={k:received[k] for k in keys}
+assert identity["generation_id"]==generation and identity["observation_date"]==date
+pointer=_selected_pointer(data,_selection_budget())
+assert pointer.get("generation_id")==generation and pointer.get("observation_date")==date and pointer.get("observation_state")==identity["observation_state"]
+assert pointer.get("export_path")==identity["source_path"] and pointer.get("ledger_event_digest")==received["ledger_event_digest"]
+assert safe_child(data,identity["source_path"])==exports
+completion=read_json(safe_child(data/"state",pointer.get("marker_path")),budget=_selection_budget(),max_bytes=65536)
+assert completion.get("generation_id")==generation and completion.get("run_date")==date and completion.get("observation_state")==identity["observation_state"]
+assert completion.get("ledger_state")=="finalized" and completion.get("finalization_schema_version")==2 and completion.get("ledger_event_digest")==received["ledger_event_digest"] and completion.get("export_contract_digest")==identity["contract_digest"]
+marker=output/"selected-export.json";manifest_path=output/"manifest.json"
+assert output.resolve()==output and output.is_dir() and output.stat().st_uid==os.geteuid()
+assert marker.is_file() and not marker.is_symlink() and marker.stat().st_uid==os.geteuid() and stat.S_IMODE(marker.stat().st_mode)==0o400 and marker.stat().st_size<8192
+assert manifest_path.is_file() and not manifest_path.is_symlink() and manifest_path.stat().st_size<=2*1024*1024
+x=json.loads(marker.read_bytes());manifest=json.loads(manifest_path.read_bytes())
+assert x=={"baseline_generation":generation,"run_date":date,"manifest":str(manifest_path),"export_root":str(exports)} and manifest.get("source_observation")==identity
+print("guest exact native predecessor bytes and pointer binding PASS",json.dumps(x,sort_keys=True),flush=True)
 PY
 # Keep underlying genuine data read-only for all subsequent qualification and
 # transaction work. This is a real guest VFS mount, not a fake flag or fixture.
