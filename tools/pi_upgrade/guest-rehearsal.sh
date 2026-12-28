@@ -179,13 +179,78 @@ TimeoutStopSec=45s
 UNIT
 chmod 0644 "/etc/systemd/system/$unit"
 systemctl daemon-reload
-systemctl start "$unit"
+# Bounded, public-safe service diagnostics; never emit raw journal messages.
+# Preserve the existing exact preload argv, readiness polls and terminal exit.
+readiness_diagnostics() {
+  local phase="$1" status="$2" elapsed="$3"
+  /usr/bin/timeout --kill-after=1s 8s /usr/bin/python3 -B - "$unit" "$phase" "$status" "$elapsed" <<'PYDIAG' || printf 'dashboard readiness diagnostic unavailable\n'
+import collections, hashlib, json, re, subprocess, sys
+unit,phase,status,elapsed=sys.argv[1:]
+fields=("LoadState","ActiveState","SubState","MainPID","Result","ExecMainCode","ExecMainStatus","NRestarts")
+out={"phase":phase,"exit":int(status),"elapsed_seconds":int(elapsed)}
+try:
+    raw=subprocess.check_output(["/usr/bin/systemctl","show","--all","--property="+",".join(fields),"--",unit],timeout=2)
+    pairs=dict(line.split("=",1) for line in raw.decode().splitlines() if "=" in line)
+    out["systemd"]={k:pairs[k] for k in fields if k in pairs and re.fullmatch(r"[A-Za-z0-9_-]{0,40}",pairs[k])}
+except (OSError,ValueError,subprocess.SubprocessError) as exc:
+    out["systemd_unavailable"]=type(exc).__name__
+p=None
+try:
+    p=subprocess.Popen(["/usr/bin/journalctl","--no-pager","--quiet","--unit="+unit,"--lines=24","--output=json","--output-fields=MESSAGE,PRIORITY"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    raw=p.stdout.read(65537)
+    if len(raw)>65536:
+        p.kill();p.wait(timeout=1)
+        out["journal_unavailable"]="byte_bound"
+    else:
+        rc=p.wait(timeout=1)
+        if rc:out["journal_unavailable"]="exit_"+str(rc)
+        else:
+            classes=collections.Counter()
+            for line in raw.splitlines():
+                row=json.loads(line);msg=row.get("MESSAGE","")
+                if not isinstance(msg,str):classes["nontext"]+=1;continue
+                if msg.startswith("Local CDR dashboard:"):classes["listener_announced"]+=1
+                elif msg.startswith("Dashboard exports:"):classes["exports_announced"]+=1
+                elif msg.startswith("Site static root:"):classes["site_announced"]+=1
+                elif "Traceback (most recent call last)" in msg:classes["traceback"]+=1
+                else:
+                    found=re.search(r"(?m)^(PermissionError|FileNotFoundError|ModuleNotFoundError|ImportError|OSError|ValueError|RuntimeError|TypeError|AssertionError|sqlite3\.OperationalError|sqlite3\.DatabaseError):",msg)
+                    classes[found.group(1) if found else "other"]+=1
+            out["journal"]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest(),"classes":dict(sorted(classes.items()))}
+except (OSError,ValueError,subprocess.SubprocessError) as exc:
+    out["journal_unavailable"]=type(exc).__name__
+finally:
+    if p is not None:
+        if p.poll() is None:p.kill();p.wait(timeout=1)
+        if p.stdout is not None:p.stdout.close()
+print("dashboard readiness diagnostics",json.dumps(out,sort_keys=True),flush=True)
+PYDIAG
+}
+readiness_start=$SECONDS
+if systemctl start "$unit"; then
+  :
+else
+  readiness_status=$?
+  readiness_diagnostics start_failed "$readiness_status" "$((SECONDS-readiness_start))"
+  exit "$readiness_status"
+fi
 for _ in $(seq 1 30); do
   if curl -fsS --max-time 2 http://127.0.0.1:18808/api/latest -o /dev/null; then break; fi
   sleep 1
 done
-curl -fsS --max-time 5 http://127.0.0.1:18808/api/latest -o /dev/null
-systemctl is-active "$unit"
+if curl -fsS --max-time 5 http://127.0.0.1:18808/api/latest -o /dev/null; then
+  if systemctl is-active "$unit"; then
+    readiness_diagnostics ready 0 "$((SECONDS-readiness_start))"
+  else
+    readiness_status=$?
+    readiness_diagnostics service_inactive "$readiness_status" "$((SECONDS-readiness_start))"
+    exit "$readiness_status"
+  fi
+else
+  readiness_status=$?
+  readiness_diagnostics readiness_failed "$readiness_status" "$((SECONDS-readiness_start))"
+  exit "$readiness_status"
+fi
 # Build exact immutable plan from actual source and local baseline output.
 install -d -o root -g root -m 0755 /etc/ar-local-upgrade-rehearsal
 /usr/bin/python3 -B - "$R" "$ctrl" "$src" "$prod" "$data" "$previous" "$target" "$site_src" "$site" "$site_previous" "$site_target" "$unit" "$orchestrator" "$orchestration_commit" <<'PY'

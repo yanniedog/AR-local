@@ -20,14 +20,14 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 140
     env:
-      REHEARSAL_REVISION: root-approved-genuine-v12-signed-node-full-current
+      REHEARSAL_REVISION: root-approved-genuine-v12-signed-node-full-current-readiness-diagnostics
       REHEARSAL_PREFLIGHT_ONLY: "0"
       BASELINE_COMMIT: 868b2e56075426c59add6ce45184605ae78d96bf
-      TARGET_COMMIT: fed05653acafbafef97147be2131e515d4a6c2b4
+      TARGET_COMMIT: edd71529ee9cd65231beecaf54f895a21792164a
       QUEUE_COMMIT: 0d2acdb235c3a19ea96ba980fbb9f3f16c04b1d7
       SITE_PREVIOUS: 9bacd1704a0d272ac81c1f9b3cc056eba12444ab
       SITE_TARGET: d9f59c2e54c4cf9aacdee13face0629e3091e623
-      CONTROLLER_COMMIT: fed05653acafbafef97147be2131e515d4a6c2b4
+      CONTROLLER_COMMIT: edd71529ee9cd65231beecaf54f895a21792164a
     steps:
       - name: Exact public source
         shell: bash
