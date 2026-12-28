@@ -1,0 +1,868 @@
+{
+  "actual_http_receipt": "09C90603CA66AA569DEDD571AB4ADC1D1ACA4C0BF3D98AB7594614FE7262CBCD",
+  "actual_prior_cross_asset_requests": [
+    {
+      "path": "/ar-utils-40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75.js?v=ad6f03f323",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/ar-utils-40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75.js?v=f06ad07ad5",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/site/ar-utils-40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75.js?v=ad6f03f323",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/site/ar-utils-40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75.js?v=f06ad07ad5",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/ar-utils-f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4.js?v=40df535461",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/ar-utils-f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4.js?v=ad6f03f323",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/site/ar-utils-f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4.js?v=40df535461",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/site/ar-utils-f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4.js?v=ad6f03f323",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js?v=40df535461",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js?v=f06ad07ad5",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js?v=40df535461",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    },
+    {
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js?v=f06ad07ad5",
+      "scope": "real distinct genuine digest stamp refusal",
+      "status": 400
+    }
+  ],
+  "assets": [
+    {
+      "blob": "11a1b25c1dffd0e160ad2f2c7cf94fd8d2f66b15",
+      "bytes": 13020,
+      "commit": "044e17316df80c73d342481a85f0e11fbad25112",
+      "name": "ar-utils-40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75.js",
+      "original_path": "site/ar-utils.js",
+      "sha256": "40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75"
+    },
+    {
+      "blob": "19a0dd466b5e00881574df919c682857acb67484",
+      "bytes": 13282,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "name": "ar-utils-f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4.js",
+      "original_path": "site/ar-utils.js",
+      "sha256": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4"
+    },
+    {
+      "blob": "7b704be242ae8023845c1fa52de6bbbeecb64c63",
+      "bytes": 13892,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "name": "ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "original_path": "site/ar-utils.js",
+      "sha256": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613"
+    }
+  ],
+  "candidate_module_sha256": "c1a018ee0235fa560e20a73f3ef0ce3ed33def6bec5d2591d7c14039edb3ed81",
+  "candidate_server_sha256": "a443a06707be757c8c6e2a489359e46f71f92da00103a39873e15522f85cc38b",
+  "direct_paths": [
+    "/ar-utils-40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75.js",
+    "/site/ar-utils-40df5354614b23dbbc5bbcfcfd7b3e50574767f77104094b9b4aa5b7908dfc75.js",
+    "/ar-utils-f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4.js",
+    "/site/ar-utils-f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4.js",
+    "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+    "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js"
+  ],
+  "exact_target_tree": "7cae4a93bad4ee8bebe8e7c3316fd411ffd766b8",
+  "expected_html_rows": [
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/404.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/404.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/about/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/about/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/changes/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=40df535461",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/changes/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=40df535461",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/changes/week/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=40df535461",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/changes/week/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=40df535461",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/contact/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/contact/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/economic-data/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/economic-data/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/privacy/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/privacy/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/savings/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/savings/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/term-deposits/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/term-deposits/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/terms/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "f06ad07ad5c7a88a8b19c05642ff36baea5619676c1bd3a3b233f82aa5a38aa4",
+      "html": "site/terms/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=f06ad07ad5",
+      "scope": "incumbent_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/404.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/404.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/about/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/about/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/week/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/week/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/contact/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/contact/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/economic-data/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/economic-data/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/privacy/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/privacy/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/savings/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/savings/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/term-deposits/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/term-deposits/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/terms/index.html",
+      "path": "/site/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/terms/index.html",
+      "path": "/ar-utils.js",
+      "query": "v=ad6f03f323",
+      "scope": "main_actual_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/404.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/404.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/about/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/about/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/week/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/changes/week/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/contact/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/contact/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/economic-data/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/economic-data/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/privacy/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/privacy/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/savings/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/savings/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/term-deposits/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/term-deposits/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/terms/index.html",
+      "path": "/site/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    },
+    {
+      "actual_digest": "ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613",
+      "html": "site/terms/index.html",
+      "path": "/ar-utils-ad6f03f323f2f37f76a7370aed4d6b1a200fafd935f96a4ee0ad3769a06f5613.js",
+      "query": "v=ad6f03f323",
+      "scope": "v2_final_candidate_html"
+    }
+  ],
+  "html": [
+    {
+      "blob": "9ee799c39829ea52cb64af43570237b70e6801fb",
+      "bytes": 4149,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/404.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "e052b4fcc5c1147764144e6e6b63113e66a25a979834376ecc1f998cd0f19380"
+    },
+    {
+      "blob": "8509f5c814104b9e758caa1fa89f43ec3f93eefb",
+      "bytes": 7086,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/about/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "ba1149e9ed6e4e3616ca90bd24128d8e1d82d51b84cad64e24c541c9df7ab857"
+    },
+    {
+      "blob": "76d7ed9cee17114b0f5ea2254813e087586e3c79",
+      "bytes": 8104,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/changes/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "d80a04329fa54837e28e97bc76caeadf497a34f6b13b8d16667df87481878387"
+    },
+    {
+      "blob": "06807a8f91e85ebde965b99edbdf44dceb1c9c1c",
+      "bytes": 7243,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/changes/week/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "196a08cf9fd3e4135cfb0de7bc1f4f416604260bc7dfee75977604b15bfcd0c6"
+    },
+    {
+      "blob": "411d9f5097e296dfb91db013ff7060aa6b4c580d",
+      "bytes": 4720,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/contact/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "b7c92f3bea8b13fe76aab0e8974a5a0a12a08bf4ebddda0c98f73b50466cc7bf"
+    },
+    {
+      "blob": "8b7aefafd4d74538db75987d8096bea4cf27bb87",
+      "bytes": 18990,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/economic-data/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "f64c5085b600d65a3312b886e7d60a8a2d158633480c153730a4fc6f46be5a04"
+    },
+    {
+      "blob": "0c276f693360dad7f723befadf74fda3770f47e7",
+      "bytes": 11523,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "ecd45caf58f5c3e7e913418fd39f64375b7ddef8ad63b48c06d771a4a702089e"
+    },
+    {
+      "blob": "cdc0d263f2cf4737df0166f23b9ac3766375a033",
+      "bytes": 8387,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/privacy/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "0a260b0558df33114299c9e1a5ec4b3083e7b9bd4f30de06c5f2d7e5e8711f6a"
+    },
+    {
+      "blob": "84ed7c83e112c1f4ba03b42d7e7b0134a3667819",
+      "bytes": 9872,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/savings/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "1a114b8e805a27023e1f14392117d03f8a7ae0aab2dd80bd8c3b6939aa6b9983"
+    },
+    {
+      "blob": "ce912a5d01f1f0524115f3199526b0aae74e4656",
+      "bytes": 10009,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/term-deposits/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "473553e18afefbad21ffa53931f5c9f0954ed671342ffc1fa09226fb2feb8418"
+    },
+    {
+      "blob": "0f967465f67b48fdcc3b91f52991ade4e5c82927",
+      "bytes": 5476,
+      "candidate_source_receipt": null,
+      "commit": "9bacd1704a0d272ac81c1f9b3cc056eba12444ab",
+      "path": "site/terms/index.html",
+      "scope": "incumbent_actual_html",
+      "sha256": "0636c0e19fa56af6f8c3c53c5bda5681437c57f18008854f5bd83037458722c1"
+    },
+    {
+      "blob": "e1eeedbfb5764ad2047edc3ddc1707912d3d35fd",
+      "bytes": 4149,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/404.html",
+      "scope": "main_actual_html",
+      "sha256": "66df1ff2ef306111a26e529bc8e74f32837828401b2fc342e6ab47b74583d799"
+    },
+    {
+      "blob": "07df27f185753c4de21352392e107b1b4e9c55c2",
+      "bytes": 7086,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/about/index.html",
+      "scope": "main_actual_html",
+      "sha256": "1b29031183329fd42e57f58fa82a92888e9c0117dec5cbf36fb5912d05cda020"
+    },
+    {
+      "blob": "307c2aa583a903418259cecbd81a6bf46555e7be",
+      "bytes": 8104,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/changes/index.html",
+      "scope": "main_actual_html",
+      "sha256": "9cb92939de589ebb15f2359d61917e9deefbc240f6a861ed808ffb0a74a70a16"
+    },
+    {
+      "blob": "0ee59b8bdee730167627aa641a1bb47b116f2c77",
+      "bytes": 7243,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/changes/week/index.html",
+      "scope": "main_actual_html",
+      "sha256": "ace72cc21ae27f2695711b57d2d0efd4ab43fb06421a1dc016ed6c09d01314f4"
+    },
+    {
+      "blob": "8482550eff59a72112b1e6700dddd9cc45778d88",
+      "bytes": 4720,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/contact/index.html",
+      "scope": "main_actual_html",
+      "sha256": "d9f65cc6221ef443ef87611d76861011dc61f6c7d8a437bc2605902772567010"
+    },
+    {
+      "blob": "dc95d0fe2c44da30667e19b6480e62aaf3552fa8",
+      "bytes": 18990,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/economic-data/index.html",
+      "scope": "main_actual_html",
+      "sha256": "cc2d36b453a3b15aa077bf5f1422976ccf12b1c3cff027340157860dd176e359"
+    },
+    {
+      "blob": "e5de7dd59583113df2aa9b1c278afc062b3b6b2f",
+      "bytes": 11523,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/index.html",
+      "scope": "main_actual_html",
+      "sha256": "5b155afb9aef9c006363f8063ad9d02f27081a3a4f3f23d6d6ce08db12b89b72"
+    },
+    {
+      "blob": "59bcda8ab26ff440b7a3bb7917f4fb6ab4030aa2",
+      "bytes": 8387,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/privacy/index.html",
+      "scope": "main_actual_html",
+      "sha256": "c518573df9be3bd69fe7aab21146999a4c071570779d96566e5deda8b2dc616d"
+    },
+    {
+      "blob": "852f3b9ae663e7e5ddadebc477c3e5a192166a9d",
+      "bytes": 9872,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/savings/index.html",
+      "scope": "main_actual_html",
+      "sha256": "c449f90377dd0ec416ecc46486f738e2f6957ae33e8fe408311831daee98a79f"
+    },
+    {
+      "blob": "a60ec87b8d460455c06e81d7d2ab416bb540d98c",
+      "bytes": 10009,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/term-deposits/index.html",
+      "scope": "main_actual_html",
+      "sha256": "66bdc1a0ef881bb1d6531dce7a03b9beb62f180e86a89c2488af60f5658e8557"
+    },
+    {
+      "blob": "7a95bea4ab5b76f3e92d18deac496d8b660eced4",
+      "bytes": 5476,
+      "candidate_source_receipt": null,
+      "commit": "a43961067aaa684c6d105a6531a15e444c54bc84",
+      "path": "site/terms/index.html",
+      "scope": "main_actual_html",
+      "sha256": "0b53ef5d5182febdddedf349a90c31f94e99a413f4e94ef4808d83fe34b7e9ae"
+    },
+    {
+      "blob": null,
+      "bytes": 4214,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/404.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "f140479918452573e6aea98c7e76d4c9af1fc5991644b61c409536d2bcd6b17b"
+    },
+    {
+      "blob": null,
+      "bytes": 7151,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/about/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "0b8515fc3758841f6516bd597de8fe81031f98216999f6e931a33a7cbb498209"
+    },
+    {
+      "blob": null,
+      "bytes": 8169,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/changes/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "b654f0f21faf9d385099b122c72e95d87d86a8a1fb71bcd5544c252a8596f245"
+    },
+    {
+      "blob": null,
+      "bytes": 7308,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/changes/week/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "c8014969803a28d6eb652e385248368b520014cb8d2b812444080269d80baec3"
+    },
+    {
+      "blob": null,
+      "bytes": 4785,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/contact/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "36be41cb99e3636bfce3c033ddccce53dbea127c61856914ad13b8c8a8a67a99"
+    },
+    {
+      "blob": null,
+      "bytes": 19055,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/economic-data/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "689b0d39486c86e42e01dcddc3b2017bbd26af596841e904cab9ab1cf3e4fc97"
+    },
+    {
+      "blob": null,
+      "bytes": 11588,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "c0e1a8206bc29e968a83d972cc749c2a706cc373e560d3ff2953aa08c99f948a"
+    },
+    {
+      "blob": null,
+      "bytes": 8452,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/privacy/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "38d639f91ca9ceb309083b5454cfc029d78f93f359a04394e3b50461f0f89e71"
+    },
+    {
+      "blob": null,
+      "bytes": 9937,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/savings/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "2f4a8421dfa12533e8cce5fcc6d0aaf2a2a3a858823b11d28b9393007245f3b2"
+    },
+    {
+      "blob": null,
+      "bytes": 10074,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/term-deposits/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "2dc6be7c05a4211a4517d47cabee3b9b22de215298cbde1a4309501d0856711f"
+    },
+    {
+      "blob": null,
+      "bytes": 5541,
+      "candidate_source_receipt": "8C0C67BD2B6F7631A62E7C246E8088927B09D3987FD1786B648084ADFF0976E2",
+      "commit": null,
+      "path": "site/terms/index.html",
+      "scope": "v2_final_candidate_html",
+      "sha256": "0d263b8034adea2d101c0e1300003a28e842d80a6c6f359de687667bab2526f4"
+    }
+  ],
+  "native_scope_receipt": "6B82CABA157845F2F5B23FDB8034262B0938BE7F5403907C885DAD8C912CEEEE",
+  "original_review": "E24D308736A3EA9D1755C9B83505216415C4A4FFE2F63AE4E42A6CDB715E0E4F",
+  "version": "genuine-ar-utils-route-evidence-v1"
+}
