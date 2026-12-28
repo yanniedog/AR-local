@@ -69,7 +69,16 @@ const APP_CI_MIGRATION_PATH = '.github/workflows/app-ci.yml';
 export const GENUINE_PI_WORKFLOW = {
   name: 'ARM64 Pi upgrade rehearsal',
   path: '.github/workflows/arm64-pi-upgrade-rehearsal.yml',
-  paths: [...GENUINE_PI_PATHS, APP_CI_MIGRATION_PATH],
+  // Physical workflow triggers are deliberately narrower than the guarded
+  // dependency scope above. Dependency-only paths are NOT admitted: they
+  // fail closed in getApplicableProductCi before any app-ci is omitted.
+  paths: [
+    'pi_cdr_quality_activate.py', 'pi_cdr_quality_activate_checks.py',
+    'pi_cdr_quality_local_checkout.py', 'pi_cdr_quality_local_upgrade.py',
+    'pi_ci_release.py', 'pi_ci_resources.py', 'genuine_app.py',
+    'tools/pi_upgrade/**', '.github/workflows/arm64-pi-upgrade-rehearsal.yml',
+    APP_CI_MIGRATION_PATH,
+  ],
   jobs: ['genuine-rehearsal'],
 };
 PRODUCT_CI_WORKFLOWS.push(GENUINE_PI_WORKFLOW);
