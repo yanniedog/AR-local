@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
-      REHEARSAL_REVISION: root-approved-genuine-v3
+      REHEARSAL_REVISION: root-approved-genuine-v4-native-baseline
       BASELINE_COMMIT: 868b2e56075426c59add6ce45184605ae78d96bf
       TARGET_COMMIT: 9c8f39365949cacbab1ff8efb3d7de07c94f18a4
       QUEUE_COMMIT: 0d2acdb235c3a19ea96ba980fbb9f3f16c04b1d7
@@ -39,7 +39,7 @@ jobs:
           git -C "$RUNNER_TEMP/ar-rehearsal-source" fetch --no-tags origin "$GITHUB_SHA"
           git -C "$RUNNER_TEMP/ar-rehearsal-source" checkout --detach "$GITHUB_SHA"
           test "$(git -C "$RUNNER_TEMP/ar-rehearsal-source" rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Boot genuine Debian ARM64 guest and rehearse
+      - name: Native ARM capture and genuine Debian guest rehearsal
         shell: bash
         env:
           REHEARSAL_SOURCE: ${{ runner.temp }}/ar-rehearsal-source
