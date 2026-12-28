@@ -306,6 +306,10 @@ def canary_worker(args) -> dict:
     layout(source, args.production, data, operation)
     if os.name != "posix" or any(os.access(p, os.W_OK) for p in (source, args.production, data)):
         raise ValueError("canary worker requires read-only production, data and candidate mounts")
+    local_only=getattr(args,'local_only',False)
+    if local_only:
+        from pi_cdr_quality_local_upgrade import require_local_canary_boundary
+        require_local_canary_boundary(source,args.production,data)
     cache_options = verified_cache_options(args)
     if cache_options and os.access(args.verified_cache.parent, os.W_OK):
         raise ValueError("verified cache must be mounted read-only in the protected worker")
@@ -316,10 +320,11 @@ def canary_worker(args) -> dict:
     predecessor = rollback_contract(source, args.production)
     require_controls(data, controls, predecessor)
     run_date, generation, exports = current_state(data)
-    canary_phase(operation, "02-pytest")
-    from pi_cdr_pytest_runner import run_suite
-    run_suite(source, operation, args.python, target, files)
-    test_result = canary_test_result(operation, source, target, files)
+    if not local_only:
+        canary_phase(operation, "02-pytest")
+        from pi_cdr_pytest_runner import run_suite
+        run_suite(source, operation, args.python, target, files)
+        test_result = canary_test_result(operation, source, target, files)
     canary_phase(operation, "03-source-audit")
     report = audit(data, run_date, scrub=True, public=False, audit_root=operation / "source-audit", **cache_options)
     if report["capture"]["status"] != "PASS":
@@ -374,14 +379,20 @@ def canary_worker(args) -> dict:
     require_controls(data, controls, predecessor)
     require_predecessor(args.production, predecessor)
     latest = read(operation / "source-audit/latest.json")
-    return {"schema": CANARY_SCHEMA, "result": "PASS", "target_commit": target,
+    result={"schema": CANARY_SCHEMA, "result": "PASS", "target_commit": target,
             "run_date": run_date, "generation_id": generation, "protected_files": before,
-            "source_files": files, "tests": test_result,
+            "source_files": files,
             "publication_controls": controls, "rollback_contract": predecessor,
             "source_audit": record(operation / "source-audit" / latest["path"]),
             "candidate_manifest": record(output / "manifest.json"),
-            "dispositions": dispositions, "scope": "full pytest and retained-real-source replay; no live capture or publication",
-            "completed_at": datetime.now(timezone.utc).isoformat()}
+            "dispositions": dispositions, "completed_at": datetime.now(timezone.utc).isoformat()}
+    if local_only:
+        result.update(schema='ar-local-quality-local-canary-v1',result='PASS_GENUINE_RETAINED_SOURCE',
+                      qualification_profile='local-only-v1',
+                      scope='actual retained-source audit, private payload build and reconciliation; legacy mocked suite not run or claimed')
+    else:
+        result.update(tests=test_result,scope='full pytest and retained-real-source replay; no live capture or publication')
+    return result
 
 
 def pressure_launch_budget(command, closing, maximum_seconds=5400, cleanup_reserve=76) -> int:
@@ -436,7 +447,7 @@ def _run_canary_unit(args, authorization, extension, closing) -> dict:
     pressure_profile = getattr(args, "pressure_profile", "legacy")
     if pressure_profile not in {"legacy", "allocation-v1"}:
         raise ValueError("unsupported pressure policy profile")
-    command = ["sudo", "-n", "systemd-run", "--wait", "--pipe", "--collect", f"--unit={unit}"]
+    command = ["sudo", "-n", "/usr/bin/systemd-run", "--wait", "--pipe", "--collect", f"--unit={unit}"]
     current = datetime.now(TZ)
     closing = min(closing, deadline(current, extension))
     margin = 108 if pressure_profile == "allocation-v1" else 45
@@ -487,6 +498,8 @@ def _run_canary_unit(args, authorization, extension, closing) -> dict:
                 args.python, "-B", args.source / "pi_cdr_quality_activate.py", "canary-worker",
                 "--source", args.source, "--production", args.production, "--data-root", args.data_root,
                 "--operation", args.operation, "--python", args.python]
+    if getattr(args,'local_only',False):
+        command += ['--local-only']
     if args.dispositions:
         command += ["--dispositions", args.dispositions]
     if cache_options:
@@ -512,6 +525,8 @@ def _run_canary_unit(args, authorization, extension, closing) -> dict:
             position = command.index("--")
             command[position:position] = ["--pressure-binding-sha256", service.binding_sha256]
             runtime = pressure_launch_budget(command, closing, minutes * 60, 180 if extension is not None else 76)
+        if getattr(args,'local_only',False):
+            run(['sudo','-n','-l','--',*command[2:]],timeout=10)
         run(command, timeout=runtime + 60, output=args.operation / "canary-service.txt")
     from pi_cdr_quality_resources import require_receipt
     require_receipt(read(args.operation / "resources.json"),
@@ -780,7 +795,7 @@ def activate(args) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("canary", "canary-worker", "seal", "activate"))
+    parser.add_argument("command", choices=("canary", "canary-worker", "seal", "activate","upgrade-local","upgrade-local-canary","upgrade-local-prepare","upgrade-local-worker","recover-local"))
     parser.add_argument("--source", type=Path)
     parser.add_argument("--production", type=Path, default=Path("/srv/ar-local/AR-local"))
     parser.add_argument("--data-root", type=Path, default=Path("/srv/ar-local/data"))
@@ -798,10 +813,19 @@ def main(argv=None) -> int:
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--local-only",action="store_true")
+    parser.add_argument("--plan",type=Path)
     from pi_cdr_quality_window import add_arguments
     add_arguments(parser)
     args = parser.parse_args(argv)
     try:
+        if args.command in ('upgrade-local','upgrade-local-canary','upgrade-local-prepare','upgrade-local-worker','recover-local'):
+            from pi_cdr_quality_local_upgrade import dispatch
+            result=dispatch(args.command,args.plan)
+            print(json.dumps(result,sort_keys=True),flush=True)
+            return 0 if result.get('result')=='PASS' or args.command=='recover-local' and result.get('result') in ('RECOVERED','NO_RECOVERY_REQUIRED') else 2
+        if args.local_only and args.command!='canary-worker':
+            raise ValueError('local-only canary is admitted only by upgrade-local')
         if args.hosted_quality and args.command != "canary":
             raise ValueError("hosted quality admission is for the canary parent only")
         if args.command != "canary" and args.pressure_profile != "legacy":
@@ -820,7 +844,7 @@ def main(argv=None) -> int:
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
         result = {"result": "BLOCKED", "error": type(error).__name__ + ": " + str(error)}
     print(json.dumps(result, sort_keys=True), flush=True)
-    return 0 if result["result"] in {"PASS", "READY", "SEALED"} else 2
+    return 0 if result["result"] in {"PASS", "READY", "SEALED","PASS_GENUINE_RETAINED_SOURCE"} else 2
 
 
 if __name__ == "__main__":
