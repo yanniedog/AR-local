@@ -1,6 +1,6 @@
 /** Read-only, exact-head product CI shared by the required gate and local closeout. */
 import { ghJson, repoSlug } from './gh-pr-review-threads.mjs';
-import { getApplicableProductCi } from './pr-product-ci-policy.mjs';
+import { getApplicableProductCi, requestsGenuinePiRoute, requestsGenuinePiBootstrap } from './pr-product-ci-policy.mjs';
 export { PRODUCT_CI_WORKFLOWS, getApplicableProductCi } from './pr-product-ci-policy.mjs';
 
 export const githubApi = (endpoint) => ghJson(['api', endpoint]);
@@ -157,7 +157,24 @@ export function readProductCi(prNumber, { repository, api = githubApi, expectedH
     if (expectedHeadSha && meta.headSha !== expectedHeadSha) throw new Error('PR head changed before CI read');
     const files = readApiPages(api, `${prefix}/pulls/${prNumber}/files`, null, { maxPages: 31 });
     if (files.length !== meta.changedFiles) throw new Error('Changed-file list incomplete; cannot determine applicable product CI');
-    const workflows = getApplicableProductCi(files);
+    let genuineEvidence;
+    if (requestsGenuinePiRoute(files)) {
+      const compare=api(`${prefix}/compare/${meta.baseSha}...${meta.headSha}`);
+      if(!['ahead','identical'].includes(compare.status)||compare.merge_base_commit?.sha!==meta.baseSha||compare.base_commit?.sha!==meta.baseSha)throw new Error('Genuine upgrade base must be actual head ancestor');
+      const commit=api(`${prefix}/git/commits/${meta.headSha}`);
+      if(commit.sha!==meta.headSha||!SHA.test(commit.tree?.sha||''))throw new Error('Actual genuine target commit/tree unavailable');
+      const tree=api(`${prefix}/git/trees/${commit.tree.sha}?recursive=1`);
+      if(tree.sha!==commit.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree))throw new Error('Actual complete genuine tree unavailable');
+      genuineEvidence={ancestor:true,baseSha:meta.baseSha,headSha:meta.headSha,tree:tree.tree};
+      if(requestsGenuinePiBootstrap(files)){
+        const previous=api(`${prefix}/git/commits/${meta.baseSha}`);
+        if(previous.sha!==meta.baseSha||!SHA.test(previous.tree?.sha||''))throw new Error('Actual bootstrap predecessor commit/tree unavailable');
+        const previousTree=api(`${prefix}/git/trees/${previous.tree.sha}?recursive=1`);
+        if(previousTree.sha!==previous.tree.sha||previousTree.truncated!==false||!Array.isArray(previousTree.tree))throw new Error('Actual complete bootstrap predecessor tree unavailable');
+        genuineEvidence.baseTree=previousTree.tree;
+      }
+    }
+    const workflows = getApplicableProductCi(files,genuineEvidence);
     const observations = {};
     for (const workflow of workflows) observations[workflow.path] = readWorkflow(api, prefix, workflow, meta);
     // Recheck every selected workflow after all jobs have been read: an earlier
