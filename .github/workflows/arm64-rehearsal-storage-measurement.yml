@@ -1,0 +1,27 @@
+name: ARM64 rehearsal storage measurement
+on:
+  push:
+    branches: [rehearsal/pi-arm64-20261228]
+    paths:
+      - '.github/workflows/arm64-rehearsal-storage-measurement.yml'
+permissions:
+  contents: read
+jobs:
+  storage-measurement:
+    if: github.repository == 'yanniedog/AR-local' && github.ref == 'refs/heads/rehearsal/pi-arm64-20261228'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Observe disposable native runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          printf 'actual architecture='; uname -m
+          printf 'actual CPU count='; nproc
+          df -PB1 / "$RUNNER_TEMP"
+          free -b
+          stat -f -c 'filesystem type=%T block_size=%S blocks=%b free=%f available=%a' "$RUNNER_TEMP"
+          lsblk -b -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS
+          for p in /srv/ar-local /etc/ar-local /var/lib/ar-local-drive-backup/credentials; do test ! -e "$p" && test ! -L "$p"; done
+          printf 'Actual storage-only measurement; no provider requests, guest, or production access.\n'
