@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Seal/verify one genuine completed, job-local native ARM capture. Never creates data."""
-import hashlib,json,os,stat,sys
+import hashlib,json,os,re,stat,sys
 from pathlib import Path
 
 LIMIT=8*1024**3
@@ -60,9 +60,38 @@ def measure_live(root,limit,archive=None):
     require(type(limit) is int and limit==LIMIT and os.geteuid()!=0,'invalid live capture scope')
     total=0; vanished=0; entries=0
     flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
-    def temporary(name):
-        return name.startswith(".") and (".copy-" in name or ".promote-" in name)
-    def walk(fd,depth,transient_scope=False,archive_tree=False):
+    # These complete writer forms come from the pinned real daily-capture
+    # predecessor: cdr_atomic/copy/attempt_evidence_promotion, runtime copy,
+    # observation DB and generation tempfile, ledger integrity, outputs,
+    # xlsx, terms blob store and actual archive state. Only ENOENT while
+    # sampling these mutable paths is tolerated. Final inventory is unchanged.
+    writer_tmp=re.compile(r"\.[^/]+\.(?:tmp-(?:[1-9][0-9]*-(?:[0-9a-f]{16}|[0-9]+)|[a-z0-9_]{8}|[0-9a-f]{32})|copy-[1-9][0-9]*-[0-9a-f]{16}|(?:promote|install)-[0-9a-f]{16}|previous-[0-9]+|tmp|[1-9][0-9]*\.[0-9a-f]{12}\.tmp|[0-9a-f]{32}\.tmp)")
+    def temporary(parts):
+        name=parts[-1]
+        if writer_tmp.fullmatch(name) or re.fullmatch(r"\.pending-[a-z0-9_]{8}",name):
+            return True
+        if re.fullmatch(r"\.write-probe-[1-9][0-9]*",name) and parts[:-1] in ((),("runs",),("state",)):
+            return True
+        if len(parts)==2 and parts[0]=="state":
+            if name in ("ledger-append.pending","daily-ingest.lock"):
+                return True
+            if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.obs-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{16}\.ram-stage-ownership\.json",name):
+                return True
+        if len(parts)==4 and parts[0]=="runs" and parts[2]=="banks" and name=="failures.recovery.tmp":
+            return True
+        # SQLite's real transient journal/WAL/SHM files beside the known
+        # output DB or the source-backed temporary observation DB candidate.
+        for suffix in ("-journal","-wal","-shm"):
+            if name.endswith(suffix):
+                base=name[:-len(suffix)]
+                if writer_tmp.fullmatch(base):
+                    return True
+                if base=="local-cdr.sqlite" and "_exports" in parts[:-1]:
+                    return True
+                if base=="evidence.sqlite3" and "terms" in parts[:-1]:
+                    return True
+        return False
+    def walk(fd,depth,transient_scope=False,archive_tree=False,parts=()):
         nonlocal total,vanished,entries
         require(depth<=64,'live capture directory depth exceeds bound')
         here=os.fstat(fd)
@@ -75,7 +104,8 @@ def measure_live(root,limit,archive=None):
                 # The dedicated archive output lifecycle legitimately creates/removes work,
                 # verification, request, metadata and local-rclone files. Source
                 # capture and archive config retain the stricter original rule.
-                transient=transient_scope or temporary(entry.name) or (archive_tree and depth==0 and entry.name in ("spool","archive"))
+                relative=parts+(entry.name,)
+                transient=transient_scope or temporary(relative) or (archive_tree and depth==0 and entry.name in ("spool","archive"))
                 try: st=entry.stat(follow_symlinks=False)
                 except FileNotFoundError:
                     require(transient,"non-temporary live capture entry disappeared");vanished+=1;continue
@@ -84,7 +114,7 @@ def measure_live(root,limit,archive=None):
                     try: child=os.open(entry.name,flags,dir_fd=fd)
                     except FileNotFoundError:
                         require(transient,"non-temporary live capture directory disappeared");vanished+=1;continue
-                    try: walk(child,depth+1,transient,archive_tree)
+                    try: walk(child,depth+1,transient,archive_tree,relative)
                     finally: os.close(child)
                 else:
                     require(stat.S_ISREG(st.st_mode),'live capture entry type differs')
