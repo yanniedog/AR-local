@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /** Actual read-only closeout contract execution. No fabricated responses or gate writes. */
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
-import {githubApi,readApiPages,readProductCi,mergedPrIdentity} from './lib/pr-product-ci.mjs';
+import {githubApi,readApiPages,readProductCi,mergedPrIdentity,PRODUCT_CI_WORKFLOWS} from './lib/pr-product-ci.mjs';
 import {readOpenFeedback,readMergedFeedback,mergedFeedbackViolations} from './lib/pr-merged-feedback.mjs';
-import {readUniversalCheck} from './lib/pr-ci-readiness.mjs';
+import {readUniversalCheck,readMergedUniversalCheck} from './lib/pr-ci-readiness.mjs';
 import {combineRequiredGate} from './lib/pr-required-gate.mjs';
 const repo='yanniedog/AR-local';const sha=/^[0-9a-f]{40}$/;
 function need(value,message){if(!value)throw new Error(message);}
@@ -18,17 +19,81 @@ function checkObservedOutcome(product,violations,combined){
   else if(product.pending)need(combined.status==='in_progress'&&!combined.conclusion,'unreported or pending real CI cannot become success');
   else need(combined.status==='completed'&&combined.conclusion==='success','actual completed contract differs');
 }
+export function verifyActualProductPolicySource(){
+const advisoryWorkflowPaths = new Set([
+  '.github/workflows/gemini-review.yml',
+  '.github/workflows/pr-bot-presence-gate.yml',
+  '.github/workflows/pr-bot-spreadsheet.yml',
+  '.github/workflows/pr-closeout-monitor.yml',
+  '.github/workflows/pr-review-events.yml',
+]);
+function hasPullRequestTrigger(source) {
+  const cleaned = `${source.replace(/\r/g, '').replace(/^\s*#.*$/gm, '')}\n`;
+  const on = cleaned.match(/^(?:on|'on'|"on"):[ \t]*([^\n]*)(?:\n((?:[ \t][^\n]*\n|\n)*))?/m);
+  if (!on) return false;
+  const inline = on[1].split('#')[0];
+  if (/(?:^|[\[\{,\s'"])pull_request(?:$|[\]\}:,\s'"])/.test(inline)) return true;
+  const block = on[2] || '';
+  const indentation = block.match(/^( +)\S/m)?.[1] || '  ';
+  return new RegExp(`^${indentation}(?:pull_request|'pull_request'|"pull_request")\\s*:`, 'm').test(block);
+}
+function unclassifiedPrWorkflows(entries) {
+  const productPaths = new Set(PRODUCT_CI_WORKFLOWS.map((item) => item.path));
+  return entries.filter((item) => hasPullRequestTrigger(item.source) &&
+    !productPaths.has(item.path) && !advisoryWorkflowPaths.has(item.path)).map((item) => item.path);
+}
+const workflowDirectory = new URL('../.github/workflows/', import.meta.url);
+const workflowInventory = readdirSync(workflowDirectory).filter((name) => /\.ya?ml$/.test(name))
+  .map((name) => ({ path: `.github/workflows/${name}`, source: readFileSync(new URL(name, workflowDirectory), 'utf8') }));
+assert.deepEqual(unclassifiedPrWorkflows(workflowInventory), [], 'Every pull_request workflow must be registered as product CI or explicitly advisory/reporting');
+// Guard policy drift with the real workflow triggers, not test-only copies.
+const reporterSource = readFileSync(new URL('../.github/workflows/pr-bot-feedback-check.yml', import.meta.url), 'utf8');
+const reporterNames = reporterSource.match(/^\s+workflows: \[([^\]]+)\]/m)?.[1].split(',').map((name) => name.trim()) || [];
+for (const expected of PRODUCT_CI_WORKFLOWS) {
+  assert.ok(reporterNames.includes(expected.name), `${expected.name} completion must refresh the required gate`);
+  const source = readFileSync(new URL(`../${expected.path}`, import.meta.url), 'utf8');
+  const declaredName = source.match(/^name:\s*(.+)$/m)?.[1].trim();
+  assert.equal(declaredName, expected.name, `${expected.path} declared workflow name must match the CI policy and completion trigger`);
+  for (const event of ['pull_request', 'push']) {
+    const section = source.split(new RegExp(`^  ${event}:`, 'm'))[1]?.split(/^\S|^  [a-z_]+:/m)[0];
+    assert.ok(section, `${expected.name} has ${event} trigger`);
+    const paths = section.split('paths:')[1];
+    assert.ok(paths, `${expected.name} has paths policy`);
+    const actual = [...paths.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+    assert.deepEqual(actual.sort(), [...expected.paths].sort(), `${expected.name} ${event} path policy drift`);
+  }
+  const jobs=source.split(/^jobs:\s*$/m)[1];assert.ok(jobs,`${expected.name} jobs unavailable`);
+  const headers=[...jobs.matchAll(/^  ([A-Za-z0-9_-]+):\s*$/gm)];const available=new Set();
+  for(const [i,header] of headers.entries()){
+    const block=jobs.slice(header.index,headers[i+1]?.index ?? jobs.length);
+    const name=block.match(/^    name:\s*(.+)$/m)?.[1].trim()||header[1];
+    const matrix=block.match(/^      matrix:\s*\n((?:^        [^\n]+\n?)+)/m)?.[1];
+    if(!matrix){available.add(name);continue;}
+    const axes=[...matrix.matchAll(/^        [A-Za-z0-9_-]+:\s*\[([^\]]+)\]\s*$/gm)].map(m=>m[1].split(',').map(v=>v.trim().replace(/^['"]|['"]$/g,'')));
+    assert.ok(axes.length>0&&!/\b(?:include|exclude):/.test(matrix),`${expected.name} unsupported matrix job source`);
+    let combinations=[[]];for(const axis of axes)combinations=combinations.flatMap(c=>axis.map(v=>[...c,v]));
+    for(const combo of combinations)available.add(`${name} (${combo.join(', ')})`);
+  }
+  for(const job of expected.jobs)assert.ok(available.has(job),`${expected.name} expected job absent from actual source: ${job}`);
+}
+
+}
+
 function run(){
-  const env=process.env;need(env.GITHUB_REPOSITORY===repo&&sha.test(env.GITHUB_SHA||'')&&env.GITHUB_EVENT_PATH,'actual GitHub workflow identity required');
-  const actualCheckout=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',timeout:10000}).trim();need(actualCheckout===env.GITHUB_SHA,'actual checkout/event commit differs');
-  const event=JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8'));need(event.repository?.full_name===repo,'actual event repository differs');
+  verifyActualProductPolicySource();
+  const env=process.env,args=process.argv.slice(2),local=args[0]==='--pr'&&args.length===2&&/^[1-9][0-9]*$/.test(args[1]);
+  need(local||args.length===0,'Use --pr <actual PR number> for local genuine verification');
+  const actualCheckout=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',timeout:10000}).trim();
+  let event=null,eventName;
+  if(local){const origin=execFileSync('git',['remote','get-url','origin'],{encoding:'utf8',timeout:10000}).trim();need(['https://github.com/yanniedog/AR-local.git','https://github.com/yanniedog/AR-local','git@github.com:yanniedog/AR-local.git'].includes(origin),'exact ordinary local repository required');eventName='local-pr';}
+  else{need(env.GITHUB_REPOSITORY===repo&&sha.test(env.GITHUB_SHA||'')&&env.GITHUB_EVENT_PATH&&actualCheckout===env.GITHUB_SHA,'actual GitHub workflow checkout/event identity required');event=JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8'));need(event.repository?.full_name===repo,'actual event repository differs');eventName=env.GITHUB_EVENT_NAME;}
   const prefix=`repos/${repo}`;const repository=githubApi(prefix);need(repository.full_name===repo&&repository.default_branch==='main','actual default branch identity differs');
   let pr,head,merge,identity,violations,threadCount;
-  if(env.GITHUB_EVENT_NAME==='pull_request'){
-    pr=event.pull_request;need(pr?.number===event.number&&pr.base?.repo?.full_name===repo&&pr.base.ref===repository.default_branch&&sha.test(pr.head?.sha||'')&&sha.test(pr.base?.sha||''),'actual PR event identity differs');head=pr.head.sha;
+  if(eventName==='pull_request'||eventName==='local-pr'){
+    pr=local?githubApi(`${prefix}/pulls/${Number(args[1])}`):event.pull_request;need(pr?.number===(local?Number(args[1]):event.number)&&pr.base?.repo?.full_name===repo&&pr.base.ref===repository.default_branch&&sha.test(pr.head?.sha||'')&&sha.test(pr.base?.sha||''),'actual PR source identity differs');head=pr.head.sha;if(local){need(actualCheckout===head,'local checkout must be exact actual PR head');need(!execFileSync('git',['status','--porcelain','--untracked-files=all'],{encoding:'utf8',timeout:10000}).trim(),'local actual PR checkout must be clean');}
     const current=githubApi(`${prefix}/pulls/${pr.number}`);need(current.state==='open'&&current.head.sha===head&&current.base.sha===pr.base.sha,'PR moved since workflow event; rerun on current identity');
     const feedback=readOpenFeedback(repo,pr.number,{headSha:head,baseRef:pr.base.ref});threadCount=feedback.length;violations=mergedFeedbackViolations(feedback);
-  }else if(env.GITHUB_EVENT_NAME==='push'){
+  }else if(eventName==='push'){
     need(env.GITHUB_REF==='refs/heads/main'&&event.ref===env.GITHUB_REF&&event.after===env.GITHUB_SHA,'actual default push identity differs');merge=env.GITHUB_SHA;
     const associated=readApiPages(githubApi,`${prefix}/commits/${merge}/pulls`,null);const exact=associated.filter(x=>x.base?.repo?.full_name===repo&&x.base.ref===repository.default_branch&&x.merge_commit_sha===merge);
     need(exact.length===1,'no unique real merged PR for exact default commit');pr=githubApi(`${prefix}/pulls/${exact[0].number}`);head=pr.head.sha;identity=mergedPrIdentity(pr,repo,pr.number,repository.default_branch,head,merge);
@@ -37,12 +102,17 @@ function run(){
   const product=readProductCi(pr.number,{repository:repo,expectedHeadSha:head,...(merge?{expectedMergeSha:merge}:{})});
   need(product.headSha===head&&product.baseRef===repository.default_branch&&product.baseSha===pr.base.sha,'actual current product identity differs');
   const combined=combineRequiredGate(product,violations);checkObservedOutcome(product,violations,combined);
-  const universal=readUniversalCheck(pr.number,{repository:repo,headSha:head});need(universal.appId===15368&&['pass','pending','fail'].includes(universal.bucket),'actual universal check source differs');
+  const observeGate=()=>merge?readMergedUniversalCheck(pr.number,{repository:repo,headSha:head,mergeSha:merge}):readUniversalCheck(pr.number,{repository:repo,headSha:head});
+  const universal=observeGate();need(universal.appId===15368&&['pass','pending','fail'].includes(universal.bucket),'actual universal check source differs');
+  // The trusted reporter is asynchronous. Pending/failure is conservative, but
+  // never accept a reported pass for an actually pending or refused candidate.
+  need(universal.bucket!=='pass'||combined.conclusion==='success','trusted check is more permissive than actual required outcome');
   const final=githubApi(`${prefix}/pulls/${pr.number}`);need(final.head.sha===head&&final.base.sha===pr.base.sha&&final.state===(merge?'closed':'open')&&(!merge||final.merge_commit_sha===merge),'actual PR changed during contract observation');
-  if(merge)need(combined.conclusion==='success'&&universal.bucket==='pass','actual merged PR closeout no longer passes; monitor follow-up required');
+  const finalUniversal=observeGate();need(['appId','id','bucket','state','startedAt','completedAt'].every(k=>finalUniversal[k]===universal[k]),'trusted required check changed during actual observation; rerun current evidence');
+  if(merge)need(combined.conclusion==='success'&&finalUniversal.bucket==='pass','actual merged PR closeout no longer passes; monitor follow-up required');
   // A PR can honestly have a pending/failed release decision (including this
   // contract job still running). That observation is NOT a product pass and
   // this read-only test never updates the trusted required check.
-  console.log(JSON.stringify({result:'PASS_GENUINE_CLOSEOUT_READ_CONTRACT',scope:'actual complete read and fail-closed classification, not merge authorization',event:env.GITHUB_EVENT_NAME,repo,pr:pr.number,head,base:pr.base.sha,merge:merge??null,actual_product:product.checks,actual_feedback_threads:threadCount,actual_feedback_violations:violations.length,actual_gate:universal.bucket,actual_release_decision:combined.conclusion||combined.status,gate_publication:false}));
+  console.log(JSON.stringify({result:'PASS_GENUINE_CLOSEOUT_READ_CONTRACT',scope:'actual complete read and fail-closed classification, not merge authorization',event:eventName,repo,pr:pr.number,head,base:pr.base.sha,merge:merge??null,actual_product:product.checks,actual_feedback_threads:threadCount,actual_feedback_violations:violations.length,actual_gate:universal.bucket,actual_release_decision:combined.conclusion||combined.status,gate_publication:false}));
 }
-try{run();}catch(e){console.error(JSON.stringify({result:'HOLD',reason:String(e.message).slice(0,160),gate_publication:false}));process.exitCode=2;}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{run();}catch(e){console.error(JSON.stringify({result:'HOLD',reason:String(e.message).slice(0,160),gate_publication:false}));process.exitCode=2;}}

@@ -80,7 +80,7 @@ function completeComments(thread, query) {
 }
 
 const RESOLUTION_QUERY = `query($ids:[ID!]!, $owner:String!, $name:String!, $number:Int!) {
-  nodes(ids:$ids) { ... on PullRequestReviewThread { id isResolved comments(first:1) { totalCount } } }
+  nodes(ids:$ids) { ... on PullRequestReviewThread { id isResolved comments(first:50) { ${COMMENTS} } } }
   repository(owner:$owner,name:$name) { nameWithOwner pullRequest(number:$number) {
     number state merged mergedAt headRefOid baseRefName mergeCommit { oid }
     reviewThreads(first:1) { totalCount }
@@ -113,8 +113,8 @@ function confirmResolution(threads, query, repository, number, identity, open) {
     if (pr.reviewThreads?.totalCount !== 0) throw new Error('Review thread inventory changed during read');
     return threads;
   }
-  for (let start = 0; start < threads.length; start += 100) {
-    const batch = threads.slice(start, start + 100);
+  for (let start = 0; start < threads.length; start += 25) {
+    const batch = threads.slice(start, start + 25);
     const result = query(RESOLUTION_QUERY, { ids: batch.map((thread) => thread.id), owner,name,number });
     const pr = requireFeedbackIdentity(result,repository,number,identity,open);
     if (pr.reviewThreads?.totalCount !== threads.length) throw new Error('Review thread inventory changed during read');
@@ -123,6 +123,9 @@ function confirmResolution(threads, query, repository, number, identity, open) {
     nodes.forEach((node, index) => {
       if (node?.id !== batch[index].id || typeof node.isResolved !== 'boolean' ||
           node.isResolved !== batch[index].isResolved || node.comments?.totalCount !== batch[index].comments.nodes.length) throw new Error('Review thread resolution or comment inventory changed during read');
+      const actual = completeComments(node, query).nodes;
+      const identity = c => [c.id,c.body,c.createdAt,c.author===null?null:[c.author.login,c.author.__typename]];
+      if(JSON.stringify(actual.map(identity))!==JSON.stringify(batch[index].comments.nodes.map(identity))) throw new Error('Review comment identity, author or content changed during read');
     });
   }
   return threads;

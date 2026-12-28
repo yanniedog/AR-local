@@ -437,13 +437,68 @@ async function graphql(query, variables) {
 
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
  repository(owner:$owner,name:$name){issueOrPullRequest(number:$n){__typename ... on PullRequest{
- number title body url state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
- reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:100){pageInfo{hasNextPage}
+ id number title body url state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
+ reviewThreads(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){pageInfo{hasNextPage}
   nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId submittedAt}}}}}
  reviews(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
  comments(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
  timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){pageInfo{hasPreviousPage startCursor} nodes{... on CrossReferencedEvent{source{
   ... on PullRequest{number url title state merged mergedAt body baseRefName repository{nameWithOwner defaultBranchRef{name}}}}}}}}}}}`;
+
+
+// Re-read the complete, lightweight ordered thread inventory after all PR detail pages.
+const THREAD_INVENTORY_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
+ repository(owner:$owner,name:$name){issueOrPullRequest(number:$n){__typename ... on PullRequest{
+ id number state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
+ reviewThreads(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id isResolved}}}}}}`;
+
+function prIdentity(pr, n) {
+  if (pr?.__typename !== 'PullRequest' || pr.number !== n || typeof pr.id !== 'string' || !pr.id
+      || typeof pr.headRefOid !== 'string' || !pr.headRefOid
+      || !['OPEN', 'CLOSED', 'MERGED'].includes(pr.state) || typeof pr.merged !== 'boolean'
+      || typeof pr.baseRefName !== 'string' || !pr.baseRefName
+      || ![pr.mergedAt, pr.closedAt].every((v) => v === null || typeof v === 'string')
+      || !(pr.mergeCommit === null || (typeof pr.mergeCommit?.oid === 'string' && pr.mergeCommit.oid))) {
+    throw new Error('incomplete PR identity; not evaluated, previous items kept');
+  }
+  return JSON.stringify([pr.id, pr.number, pr.headRefOid, pr.baseRefName, pr.state, pr.merged,
+    pr.mergedAt, pr.closedAt, pr.mergeCommit?.oid ?? null]);
+}
+
+function readThreadPage(page, expectedIdentity, n, inventory) {
+  if (prIdentity(page, n) !== expectedIdentity) {
+    throw new Error('PR identity or state changed during review thread read; not evaluated, previous items kept');
+  }
+  const threads = page.reviewThreads;
+  const info = threads?.pageInfo;
+  if (!Number.isSafeInteger(threads?.totalCount) || threads.totalCount < 0
+      || typeof info?.hasNextPage !== 'boolean' || !Array.isArray(threads.nodes)
+      || (inventory.total !== null && threads.totalCount !== inventory.total)) {
+    throw new Error('incomplete or changed review thread count; not evaluated, previous items kept');
+  }
+  inventory.total = threads.totalCount;
+  for (const t of threads.nodes) {
+    if (typeof t?.id !== 'string' || !t.id || typeof t.isResolved !== 'boolean' || inventory.ids.has(t.id)) {
+      throw new Error('incomplete or duplicate review thread identity; not evaluated, previous items kept');
+    }
+    inventory.ids.add(t.id);
+    inventory.order.push([t.id, t.isResolved]);
+  }
+  if (inventory.ids.size > inventory.total
+      || (info.hasNextPage && (!threads.nodes.length || inventory.ids.size >= inventory.total))
+      || (!info.hasNextPage && inventory.ids.size !== inventory.total)) {
+    throw new Error('review thread count does not match pagination; not evaluated, previous items kept');
+  }
+  if (!info.hasNextPage) return null;
+  const cursor = info.endCursor;
+  if (typeof cursor !== 'string' || !cursor || inventory.cursors.has(cursor)) {
+    throw new Error('incomplete review thread pagination; not evaluated, previous items kept');
+  }
+  inventory.cursors.add(cursor);
+  return cursor;
+}
+
+const newThreadInventory = () => ({ total: null, ids: new Set(), order: [], cursors: new Set() });
 
 // Older pages of the PR-level connections (each fetched only when a PR has over 100 entries).
 const PAGE_FIELDS = {
@@ -464,30 +519,20 @@ const RUNS_QUERY = `query($id:ID!,$after:String!){rateLimit{remaining} node(id:$
  checkRuns(first:100,after:$after,filterBy:{checkType:ALL}){${CHECK_RUN_FIELDS}}}}}`;
 
 export async function fetchPr(cfg, n, warn, query = graphql) {
-  let pr = null, after = null;
-  const threadCursors = new Set();
+  let pr = null, after = null, expectedIdentity = null;
+  const inventory = newThreadInventory();
   while (true) {
     const data = await query(PR_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
     const page = data?.repository?.issueOrPullRequest;
     if (page === null || page?.__typename === 'Issue') {
       if (!pr) return null;
-      throw new Error(`PR disappeared during review thread pagination; not evaluated, previous items kept`);
+      throw new Error('PR disappeared during review thread pagination; not evaluated, previous items kept');
     }
-    if (page?.__typename !== 'PullRequest' || page.number !== n || (pr && page.headRefOid !== pr.headRefOid)) {
-      throw new Error(`PR identity changed during review thread read; not evaluated, previous items kept`);
-    }
-    const info = page.reviewThreads?.pageInfo;
-    if (typeof info?.hasNextPage !== 'boolean' || !Array.isArray(page.reviewThreads.nodes)) {
-      throw new Error(`incomplete review thread response; not evaluated, previous items kept`);
-    }
+    if (!pr) expectedIdentity = prIdentity(page, n);
+    after = readThreadPage(page, expectedIdentity, n, inventory);
     if (!pr) pr = page;
     else pr.reviewThreads.nodes.push(...page.reviewThreads.nodes);
-    if (!info.hasNextPage) break;
-    after = info.endCursor;
-    if (typeof after !== 'string' || !after || threadCursors.has(after)) {
-      throw new Error(`incomplete review thread pagination; not evaluated, previous items kept`);
-    }
-    threadCursors.add(after);
+    if (after === null) break;
   }
   if (pr.reviewThreads.nodes.some((t) => t.comments.pageInfo.hasNextPage)) throw new Error(`a review thread has over 100 comments; not evaluated, previous items kept`);
   for (const conn of Object.keys(PAGE_FIELDS)) {
@@ -498,6 +543,14 @@ export async function fetchPr(cfg, n, warn, query = graphql) {
       info = page.pageInfo;
     }
     if (info.hasPreviousPage) throw new Error(`over 2,000 ${conn}; not evaluated, previous items kept`);
+  }
+  const finalInventory = newThreadInventory();
+  do {
+    const data = await query(THREAD_INVENTORY_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
+    after = readThreadPage(data?.repository?.issueOrPullRequest, expectedIdentity, n, finalInventory);
+  } while (after !== null);
+  if (inventory.total !== finalInventory.total || JSON.stringify(inventory.order) !== JSON.stringify(finalInventory.order)) {
+    throw new Error('review thread inventory changed during read; not evaluated, previous items kept');
   }
   return pr;
 }
@@ -564,9 +617,9 @@ async function main() {
   const { items: prior, pending: priorPending } = decodeState(issue?.body);
 
   let queue;
-  // A missing GraphQL PR must never clear a known actual carried/pending PR.
+  // A missing GraphQL PR must never clear a known actual carried/pending or explicitly requested PR.
   const knownPrs = new Set([...prior.map((i) => i.pr), ...priorPending]);
-  if (cfg.prNumber) queue = [cfg.prNumber];
+  if (cfg.prNumber) { knownPrs.add(cfg.prNumber); queue = [cfg.prNumber]; }
   else {
     const since = new Date(Date.now() - cfg.lookbackHours * 3600e3).toISOString();
     const set = new Set((await closedPrsSince(cfg, since)).map((p) => p.number));
@@ -595,7 +648,7 @@ async function main() {
     try {
       const pr = await fetchPr(cfg, n, warn);
       if (!pr) {
-        if (knownPrs.has(n)) throw new Error('could not read known carried, pending or closed PR; previous findings kept');
+        if (knownPrs.has(n)) throw new Error('could not read known carried, pending, closed or explicitly requested PR; previous findings kept');
         checked.add(n); continue;
       }
       if (pr.state === 'OPEN') { checked.add(n); continue; }
