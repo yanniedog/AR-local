@@ -39,8 +39,12 @@ image_sha=659b0c994ed75fc74aeeb1b199b25c584caac2128726546343165e9b5bf5598f838cd6
 curl --fail --location --proto '=https' --max-time 240 --max-filesize 1500000000 "$image_url" -o "$root/base.qcow2"
 printf '%s  %s\n' "$image_sha" "$root/base.qcow2" | sha512sum -c -
 qemu-img info --output=json "$root/base.qcow2"
-test "$(df -PB1 "$root" | awk 'NR==2 {print $4}')" -ge 11000000000
-qemu-img create -F qcow2 -b "$root/base.qcow2" -f qcow2 "$root/guest.qcow2" 12G
+capture_limit=$((8*1024*1024*1024))
+reserve=$((3*1024*1024*1024))
+preboot_free=$(df -PB1 "$root" | awk 'NR==2 {print $4}')
+printf 'rehearsal preboot host_free=%s logical_capture_limit=%s reserve=%s\n' "$preboot_free" "$capture_limit" "$reserve"
+test "$preboot_free" -ge "$((2*capture_limit+reserve))"
+qemu-img create -F qcow2 -b "$root/base.qcow2" -f qcow2 "$root/guest.qcow2" 24G
 ssh-keygen -q -t ed25519 -N '' -f "$root/guest-key"
 pub=$(cat "$root/guest-key.pub")
 cat > "$root/user-data" <<CLOUD
@@ -132,6 +136,16 @@ git -C "$repo" update-ref refs/heads/rehearsal-orchestrator "$CONTROLLER_COMMIT"
 git -C "$repo" bundle create "$root/source.bundle" refs/heads/rehearsal-previous refs/heads/rehearsal-target refs/heads/rehearsal-queue refs/heads/rehearsal-orchestrator
 git -C "$repo" bundle verify "$root/source.bundle"
 sha256sum "$root/source.bundle"
+# Measure BOTH actual volumes after genuine guest boot and before any bank GET.
+bundle_bytes=$(stat -c %s "$root/source.bundle")
+receipt_max=$((64*1024*1024))
+host_free=$(df -PB1 "$root" | awk 'NR==2 {print $4}')
+ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'sudo -n cloud-init status --wait; findmnt -n -o SOURCE,FSTYPE /; lsblk -b -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS; df -PB1 / /home/rehearsal'
+guest_free=$(ssh "${ssh_args[@]}" rehearsal@127.0.0.1 "df -PB1 /home/rehearsal | awk 'NR==2 {print \$4}'")
+host_needed=$((2*capture_limit+bundle_bytes+receipt_max+reserve))
+guest_needed=$((capture_limit+bundle_bytes+receipt_max+reserve))
+printf 'capture admission host_free=%s host_required=%s guest_free=%s guest_required=%s logical_limit=%s reserve=%s\n' "$host_free" "$host_needed" "$guest_free" "$guest_needed" "$capture_limit" "$reserve"
+test "$host_free" -ge "$host_needed" && test "$guest_free" -ge "$guest_needed"
 # The guest boot/kernel preflight remains exact. Acquire once on native ARM now;
 # the idle TCG guest does not perform the network/parse baseline acquisition.
 elapsed=$(( $(date +%s)-start ))
@@ -144,14 +158,14 @@ capture_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
 capture_bytes=$(python3 -B - "$receipt" <<'PYBYTES'
 import json,sys
 v=json.load(open(sys.argv[1]));n=v['inventory']['bytes']
-assert type(n) is int and 0<n<=2147483648
+assert type(n) is int and 0<n<=8*1024**3
 print(n)
 PYBYTES
 )
 [[ "$capture_sha" =~ ^[0-9a-f]{64}$ ]]
 [[ "$capture_bytes" =~ ^[0-9]+$ ]]
 # During local stream the sparse guest image may grow by the full logical
-# capture; reserve 3 GiB on BOTH volumes, no compressed duplicate archive.
+# capture; reserve 3 GiB on BOTH volumes, no temporary archive.
 bundle_bytes=$(stat -c %s "$root/source.bundle")
 receipt_bytes=$(stat -c %s "$receipt")
 needed=$((capture_bytes + bundle_bytes + receipt_bytes + 3221225472))
@@ -161,7 +175,7 @@ timeout --signal=TERM --kill-after=20s 5m scp -P 22389 -i "$root/guest-key" -o B
   "$root/source.bundle" "$repo/tools/pi_upgrade/guest-rehearsal.sh" "$repo/tools/pi_upgrade/capture-inventory.py" "$receipt" rehearsal@127.0.0.1:/home/rehearsal/
 # Source is a read-only mount, generated inside this same public workflow.
 # No archive is published or sent outside the ephemeral runner/guest.
-timeout --signal=TERM --kill-after=20s 5m tar --sparse -C /srv/ar-local/data -cf - . | timeout --signal=TERM --kill-after=20s 5m ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'umask 077; tar --extract --file=- --directory=/home/rehearsal/native-capture --no-same-owner --same-permissions'
+timeout --signal=TERM --kill-after=20s 8m tar --sparse -C /srv/ar-local/data -czf - . | timeout --signal=TERM --kill-after=20s 8m ssh "${ssh_args[@]}" rehearsal@127.0.0.1 'umask 077; tar --extract --gzip --file=- --directory=/home/rehearsal/native-capture --no-same-owner --same-permissions'
 test "$(df -PB1 "$root" | awk 'NR==2 {print $4}')" -ge 3221225472
 # Original native queue transaction has its own 18m plan and 20m job;
 # allow setup/readback while staying within this 90m Actions job.
