@@ -1,5 +1,6 @@
 """Genuine public source materialization for the dormant reader evidence workflow.
 Only exact pinned Git blobs, one direct TLS GET per original, no credentials/redirect.
+Each attempt requires a fresh root; retain partial evidence on failure rather than delete or reuse it.
 """
 import argparse,hashlib,http.client,json,os,pathlib,ssl,subprocess,sys,time
 from urllib.parse import quote
@@ -79,16 +80,14 @@ def main():
     need(len(seen)==ORIGINALS and len(current)==11,"all exact originals")
     final=root/"v2_final_candidate_html"
     for path,body in current.items():put(final,path,body)
-    patch_path=root.parent/"reviewed-final-html.patch"
-    need(not patch_path.exists(),"patch custody")
-    with patch_path.open("xb") as f:f.write(patch);f.flush();os.fsync(f.fileno())
     # Apply exact reviewed patch in isolated non-repository final candidate root.
+    # Feed its already hash-verified bytes on stdin; no shared sibling patch file.
     # No git checkout/push/config inheritance and no actual repo mutation.
     env={"PATH":"/usr/bin:/bin","HOME":str(root.parent),"GIT_CONFIG_NOSYSTEM":"1",
          "GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_SYSTEM":"/dev/null","GIT_OPTIONAL_LOCKS":"0"}
     for options in (["--check"],[]):
-        subprocess.run(["/usr/bin/git","-c","core.autocrlf=false","apply","--no-index",*options,str(patch_path)],
-                       cwd=final,env=env,check=True,timeout=min(5,deadline()),capture_output=True)
+        subprocess.run(["/usr/bin/git","-c","core.autocrlf=false","apply","--no-index",*options,"-"],
+                       input=patch,cwd=final,env=env,check=True,timeout=min(5,deadline()),capture_output=True)
     for entry in m["html"]:
         path=safe_path(root,entry["scope"]+"/"+entry["path"])
         need(path.resolve(strict=True)==path and path.stat().st_nlink==1 and path.stat().st_size==entry["bytes"]
