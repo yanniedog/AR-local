@@ -795,7 +795,7 @@ def activate(args) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("canary", "canary-worker", "seal", "activate","upgrade-local","upgrade-local-canary","upgrade-local-worker","recover-local"))
+    parser.add_argument("command", choices=("canary", "canary-worker", "seal", "activate","upgrade-local","upgrade-local-canary","upgrade-local-prepare","upgrade-local-worker","recover-local"))
     parser.add_argument("--source", type=Path)
     parser.add_argument("--production", type=Path, default=Path("/srv/ar-local/AR-local"))
     parser.add_argument("--data-root", type=Path, default=Path("/srv/ar-local/data"))
@@ -819,7 +819,7 @@ def main(argv=None) -> int:
     add_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        if args.command in ('upgrade-local','upgrade-local-canary','upgrade-local-worker','recover-local'):
+        if args.command in ('upgrade-local','upgrade-local-canary','upgrade-local-prepare','upgrade-local-worker','recover-local'):
             from pi_cdr_quality_local_upgrade import dispatch
             result=dispatch(args.command,args.plan)
             print(json.dumps(result,sort_keys=True),flush=True)

@@ -106,10 +106,10 @@ jobs:
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-local-checkout.py)" = "$(printf '100644 blob a56c1f81e81ff6e5d7ca1b154ab4886b91a15d21\ttools/pi_upgrade/rehearse-local-checkout.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_release.py)" = "$(printf '100644 blob 544940a4c7da88febf08a673640329b1936303fa\tpi_ci_release.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_resources.py)" = "$(printf '100644 blob 5f21ab7c238f78a10461e32126399de975ff7b4b\tpi_ci_resources.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate.py)" = "$(printf '100644 blob 4316aa7231edb565d5402ff82565e13552337eae\tpi_cdr_quality_activate.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate.py)" = "$(printf '100644 blob 17bff2de7dbe135b9aaa0edbac06309a70e46cf5\tpi_cdr_quality_activate.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate_checks.py)" = "$(printf '100644 blob 66a25ef9f89f79b7cf0521d8f4af57cd756ac05c\tpi_cdr_quality_activate_checks.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_checkout.py)" = "$(printf '100644 blob af57772c0055b069913991ef38cfce3455b1e7ca\tpi_cdr_quality_local_checkout.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_upgrade.py)" = "$(printf '100644 blob eed288dfcd6d9c3528a25abe6dfa55cb2c04896e\tpi_cdr_quality_local_upgrade.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_upgrade.py)" = "$(printf '100644 blob 8635765ae88c424f98cde7ea825a1b10bbfada54\tpi_cdr_quality_local_upgrade.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app.py)" = "$(printf '100644 blob 4c84ee7b2a71f7b7e1ca606a24f8efe4b52d7e93\tgenuine_app.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/prepare_release_input.py)" = "$(printf '100644 blob 38f190e2498fc320321c053bb66619a942b7f747\ttools/pi_upgrade/prepare_release_input.py')"
 

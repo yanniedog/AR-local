@@ -101,7 +101,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "5b527c478b4c8481707e246ff60c1b5261ab56e1",
+      "sha": "07173c7a021e6608befb57967257b5df86184312",
       "status": "added",
       "type": "blob"
     },
@@ -117,7 +117,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": "7e1c14dd2e79582fd7d12739bbe450ccc0c665da",
       "prior_mode": "100644",
-      "sha": "4316aa7231edb565d5402ff82565e13552337eae",
+      "sha": "17bff2de7dbe135b9aaa0edbac06309a70e46cf5",
       "status": "modified",
       "type": "blob"
     },
@@ -141,7 +141,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "eed288dfcd6d9c3528a25abe6dfa55cb2c04896e",
+      "sha": "8635765ae88c424f98cde7ea825a1b10bbfada54",
       "status": "added",
       "type": "blob"
     },
@@ -149,7 +149,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "76e2b94c72cd6d46bc0b5571e0265aa12336614f",
+      "sha": "c6d926b6f0d395b4ea9bc3c0375c0c8b34187c34",
       "status": "added",
       "type": "blob"
     },
@@ -260,7 +260,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "5b527c478b4c8481707e246ff60c1b5261ab56e1"
+      "sha": "07173c7a021e6608befb57967257b5df86184312"
     },
     "genuine_app.py": {
       "mode": "100644",
@@ -270,7 +270,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "pi_cdr_quality_activate.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "4316aa7231edb565d5402ff82565e13552337eae"
+      "sha": "17bff2de7dbe135b9aaa0edbac06309a70e46cf5"
     },
     "pi_cdr_quality_activate_checks.py": {
       "mode": "100644",
@@ -285,7 +285,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "pi_cdr_quality_local_upgrade.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "eed288dfcd6d9c3528a25abe6dfa55cb2c04896e"
+      "sha": "8635765ae88c424f98cde7ea825a1b10bbfada54"
     },
     "ar_local_backup_policy.py": {"mode":"100644","type":"blob","sha":"2dacd407522edae302f2cf81b0d8364c1099149b"},
     "ar_local_ingest_schedule.py": {"mode":"100644","type":"blob","sha":"ddaa1263ef16405e60d09acdf75ad32bccd4e275"},

@@ -36,7 +36,10 @@ child service and verified child/queue closure; it does not run outside
 admission. Then the command
 checks the exact current controlled runbook and latest recovery handoff, the
 owner-authorized local-only scope, actual merged-source/native/app evidence,
-and prepares complete paired standalone rollback bundles once. It submits
+and prepares complete paired standalone rollback bundles once, inside an
+admitted ordinary AR-local queue task with verified native closure. That task
+performs the full retained canary/source inventory verification and all four
+bundle imports. The outer command then submits
 one ordinary exclusive `ar-local` shared queue task (not `host`; the existing
 production lease remains separate) and runs the activation in that task's
 actual cgroup. It preserves the actual ignored macro

@@ -84,24 +84,20 @@ def canary_scope(plan,source,operation):
 
 def selected_canary(plan,source,operation,plan_path):
     path=operation/'canary.json'
-    disposition=plan.get('dispositions')
-    if disposition:
-        reviewed=checked(disposition)
-        need(reviewed==source/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'
-             and D.source_files(source).get(reviewed.relative_to(source).as_posix())==disposition['sha256'],'historical disposition is not exact reviewed source')
     if not path.exists():
         need(not operation.exists(),'retained incomplete canary operation requires exact review; no duplicate launch')
         cmd=queue_launch_command(interpreter_binding()['path'],safe_path(source/'pi_cdr_quality_activate.py'),
                                  'upgrade-local-canary',safe_path(plan_path),6000)
         D.run(cmd,timeout=6750,output=operation.parent/('local-canary-queue-'+str(time.time_ns())+'.txt'))
-    return validate_canary(plan,source,operation,path)
+    need(path.is_file() and (operation/'canary-queue.json').is_file(),'actual retained queued canary proof unavailable')
+    return path
 
 def queue_launch_command(executable,script,action,path,runtime):
     info=QUEUE.lstat();need(stat.S_ISREG(info.st_mode) and not QUEUE.is_symlink() and info.st_uid==0 and not info.st_mode&0o022 and os.access(QUEUE,os.X_OK),
                            'installed trusted shared queue launcher unavailable')
     need(not re.search(r'(?:ar-local-queue-task-|shared-pi-task-)[0-9a-f]{32}\.service',Path('/proc/self/cgroup').read_text()),
          'outer dispatch must not nest an existing queue')
-    need((action=='upgrade-local-canary' and runtime==6000) or (action in ('upgrade-local-worker','recover-local') and runtime==2700),'exact local queue action/runtime differs')
+    need((action=='upgrade-local-canary' and runtime==6000) or (action=='upgrade-local-prepare' and runtime==3600) or (action in ('upgrade-local-worker','recover-local') and runtime==2700),'exact local queue action/runtime differs')
     return [str(QUEUE),'--project','ar-local','--resource','ar-local','--mode','exclusive','--cpu-slots','2',
         '--max-runtime',str(runtime),'--wait-timeout','600','--',str(executable),'-B',str(script),action,'--plan',str(path)]
 
@@ -270,7 +266,7 @@ def actual_queue_binding(*,idle=False):
     need(len(rows)==1,'actual queue claim not unique')
     job=rows[0];pid=job.get('pid')
     need(job.get('project')=='ar-local' and job.get('mode')=='exclusive' and job.get('state')=='running'
-         and job.get('resources')==['ar-local'] and job.get('cpu_slots')==2 and job.get('max_duration_seconds') in (2700,6000) and job.get('boot_id')==boot()
+         and job.get('resources')==['ar-local'] and job.get('cpu_slots')==2 and job.get('max_duration_seconds') in (2700,3600,6000) and job.get('boot_id')==boot()
          and type(pid) is int and pid==os.getppid() and job.get('cgroup')==group and job.get('start_ticks')==ticks(pid)
          and re.fullmatch('[0-9a-f]{32}',job.get('invocation_id','')),'actual admitting exclusive AR-local queue identity differs')
     status=D.run(['/usr/bin/systemctl','show',unit,'-p','Id','-p','MainPID','-p','InvocationID','-p','ControlGroup','-p','ActiveState','-p','LoadState'],timeout=10)
@@ -419,7 +415,7 @@ def verify_recovery(manifest,operation):
              'actual complete paired rollback bundle proof differs')
 
 def validate_action(manifest,source,site_source,operation):
-    controlled_authority(manifest,source)
+    verify_preparation(manifest);controlled_authority(manifest,source)
     from pi_cdr_quality_window import deadline
     now=datetime.now(timezone.utc);created=datetime.fromisoformat(manifest['created_at']);expires=datetime.fromisoformat(manifest['expires_at'])
     extension=D.operation_guard(DATA,PRODUCTION,manifest.get('window_authorization'),manifest['target_commit'],operation,'quality-activate')
@@ -540,6 +536,11 @@ def activation_worker(path,recover=False):
     local_checkout_owner()
     actual_queue_binding(idle=True)
     source,site_source,operation=plan_paths(manifest);need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');work=operation/'transaction';context=context_for(manifest,work,manifest_sha)
+    if recover:
+        verify_preparation(manifest);controlled_authority(manifest,source)
+        need(D.clean_commit(source)==manifest['target_commit'] and D.source_files(source)==manifest['maps']['producer_candidate']
+             and D.clean_commit(site_source)==manifest['site_target_commit'] and D.source_files(site_source)==manifest['maps']['site_candidate'],
+             'retained sealed source identity differs')
     terminal=terminal_path(work);intent=work/'intent.json'
     queue_attempt(operation,manifest_sha,'recover-local' if recover else 'upgrade-local-worker')
     if recover and terminal.exists() and private_read(terminal).get('result')=='PASS' and not (work/'native-forward-success.json').exists():
@@ -825,11 +826,61 @@ def queue_submit(manifest,manifest_path,action):
     row=new[0];unit=row['binding']['unit'];native_terminal(unit)
     return unit,failed
 
+def verify_preparation(manifest):
+    binding=manifest.get('preparation_queue',{});unit=binding.get('unit','')
+    need(re.fullmatch(UNIT_RE,unit) and binding.get('cgroup')=='/system.slice/'+unit and binding.get('max_runtime')==3600
+         and manifest.get('preparation_command',[])[-3:-2]==['upgrade-local-prepare'],'actual admitted bundle preparation binding differs')
+    command=manifest['preparation_command'];need(len(command)==5 and command[:4]==[manifest['interpreter']['path'],str(Path(manifest['source_root'])/'pi_cdr_quality_activate.py'),'upgrade-local-prepare','--plan'] and sha(safe_path(command[4]))==manifest['plan_sha256'],'actual preparation command/plan identity differs')
+    state=native_terminal(unit)
+    need(state.get('LoadState')=='not-found' or state.get('InvocationID')==binding.get('invocation_id'),'actual preparation queue invocation differs')
+    claims=private_read(QUEUE_STATE)
+    need(isinstance(claims.get('jobs'),list) and not any(j.get('unit')==unit for j in claims['jobs']),'actual bundle preparation claim remains')
+
+def prepare_local_worker(path):
+    plan,_=bound_file(path,'ar-local-owner-local-upgrade-v1');commits(plan)
+    source,site_source,operation=plan_paths(plan);binding=actual_queue_binding(idle=True)
+    need(binding['max_runtime']==3600 and operation.is_dir() and not list(operation.glob('local-activation-*.json')),
+         'fresh exact admitted bundle preparation required')
+    need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
+    control,deviations=controlled_authority(plan,source)
+    need(D.clean_commit(PRODUCTION)==plan['previous_commit'] and D.clean_commit(SITE)==plan['site_previous_commit'],'actual deployed predecessor differs')
+    canary,payload=validate_canary(plan,source,operation,operation/'canary.json')
+    ci=read(checked(plan['ci']));app=read(checked(plan['app']))
+    need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
+         and app.get('producer_commit')==plan['target_commit'] and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],
+         'actual exact producer/app evidence not yet available')
+    maps={'producer_candidate':canary['source_files'],'producer_predecessor':D.source_files(PRODUCTION),'site_candidate':D.source_files(site_source),'site_predecessor':D.source_files(SITE)}
+    need(maps['producer_candidate'].get('state/pi-dashboard-dom.html')==maps['producer_predecessor'].get('state/pi-dashboard-dom.html') and not any(n.startswith('state/') and n!='state/pi-dashboard-dom.html' for n in maps['producer_candidate']),'candidate changes actual ignored state boundary')
+    recovery=recovery_refs(plan,source,site_source,operation,maps)
+    from pi_cdr_quality_window import deadline
+    extension=D.operation_guard(DATA,PRODUCTION,plan.get('window_authorization'),plan['target_commit'],operation,'quality-seal')
+    created=datetime.now(timezone.utc);expires=min(created+timedelta(hours=6),deadline(created,extension));need(expires>created,'actual activation window expired')
+    manifest={**plan,'schema':'ar-local-owner-local-activation-v1','plan_sha256':sha(path),'maps':maps,'code_recovery':recovery,
+              'protected_files':canary['protected_files'],'publication_controls':canary['publication_controls'],'rollback_contract':canary['rollback_contract'],
+              'canary':record(operation/'canary.json'),'interpreter':interpreter_binding(),'created_at':created.isoformat(),'expires_at':expires.isoformat(),
+              'controlled':control,'deviations':deviations,'preparation_queue':binding,'preparation_command':[sys.executable,*sys.argv],'command':[sys.executable,'-B',str(source/'pi_cdr_quality_activate.py'),'upgrade-local','--plan',str(path)]}
+    body=(json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode();digest=hashlib.sha256(body).hexdigest()
+    need(actual_queue_binding(idle=True)==binding,'actual bundle preparation queue ownership changed')
+    manifest_path=operation/('local-activation-'+digest+'.json');private_write(manifest_path,manifest)
+    return {'result':'PASS','scope':'PREPARED_GENUINE_CODE_ROLLBACK_ONLY','manifest':record(manifest_path)}
+
+
+def queue_prepare(plan,source,operation,path):
+    cmd=queue_launch_command(interpreter_binding()['path'],safe_path(source/'pi_cdr_quality_activate.py'),
+                             'upgrade-local-prepare',safe_path(path),3600)
+    D.run(cmd,timeout=4350,output=operation/('local-prepare-queue-'+str(time.time_ns())+'.txt'))
+    entries=list(operation.glob('local-activation-*.json'));need(len(entries)==1,'actual admitted activation manifest unavailable')
+    manifest_path=entries[0];manifest,_=bound_file(manifest_path,'ar-local-owner-local-activation-v1')
+    need(manifest['plan_sha256']==sha(path),'actual prepared manifest belongs to different plan')
+    verify_preparation(manifest)
+    return manifest_path,manifest
+
 def dispatch(command,path):
     local_checkout_owner()
     os.umask(0o077)
     need(path is not None,'exact local plan required')
     if command=='upgrade-local-canary':return fresh_canary_worker(path)
+    if command=='upgrade-local-prepare':return prepare_local_worker(path)
     if command!='upgrade-local':return activation_worker(path,recover=command=='recover-local')
     plan,_=bound_file(path,'ar-local-owner-local-upgrade-v1');commits(plan)
     source,site_source,operation=plan_paths(plan)
@@ -838,33 +889,18 @@ def dispatch(command,path):
     if existing:
         manifest_path=existing[0];manifest,_=bound_file(manifest_path,'ar-local-owner-local-activation-v1')
         need(manifest['plan_sha256']==sha(path),'existing local activation belongs to different plan')
-        # Never require remote main for retained recovery. Bind both original
-        # sealed local source trees and exact rollback bundles, not new heads.
-        need(D.clean_commit(source)==manifest['target_commit'] and D.source_files(source)==manifest['maps']['producer_candidate']
-             and D.clean_commit(site_source)==manifest['site_target_commit'] and D.source_files(site_source)==manifest['maps']['site_candidate'],
-             'retained sealed source identity differs')
-        controlled_authority(manifest,source)
+        # Actual source/integrity verification runs within the admitted
+        # activation or retained-recovery task, never a second remote lookup here.
+        verify_preparation(manifest)
     else:
-        need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
-        control,deviations=controlled_authority(plan,source)
-        need(D.clean_commit(PRODUCTION)==plan['previous_commit'] and D.clean_commit(SITE)==plan['site_previous_commit'],'actual deployed predecessor differs')
-        canary,payload=selected_canary(plan,source,operation,path)
+        selected_canary(plan,source,operation,path)
+        # Missing evidence must not consume a substantial queue slot. Only
+        # these small receipt identities are read here; full qualification,
+        # inventory and all bundle builds run inside the admitted task.
         ci=read(checked(plan['ci']));app=read(checked(plan['app']))
         need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
-             and app.get('producer_commit')==plan['target_commit'] and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],
-             'actual exact producer/app evidence not yet available')
-        maps={'producer_candidate':canary['source_files'],'producer_predecessor':D.source_files(PRODUCTION),'site_candidate':D.source_files(site_source),'site_predecessor':D.source_files(SITE)}
-        need(maps['producer_candidate'].get('state/pi-dashboard-dom.html')==maps['producer_predecessor'].get('state/pi-dashboard-dom.html') and not any(n.startswith('state/') and n!='state/pi-dashboard-dom.html' for n in maps['producer_candidate']),'candidate changes actual ignored state boundary')
-        recovery=recovery_refs(plan,source,site_source,operation,maps)
-        from pi_cdr_quality_window import deadline
-        extension=D.operation_guard(DATA,PRODUCTION,plan.get('window_authorization'),plan['target_commit'],operation,'quality-seal')
-        created=datetime.now(timezone.utc);expires=min(created+timedelta(hours=6),deadline(created,extension));need(expires>created,'actual activation window expired')
-        manifest={**plan,'schema':'ar-local-owner-local-activation-v1','plan_sha256':sha(path),'maps':maps,'code_recovery':recovery,
-                  'protected_files':canary['protected_files'],'publication_controls':canary['publication_controls'],'rollback_contract':canary['rollback_contract'],
-                  'canary':record(operation/'canary.json'),'interpreter':interpreter_binding(),'created_at':created.isoformat(),'expires_at':expires.isoformat(),
-                  'controlled':control,'deviations':deviations,'command':[sys.executable,'-B',str(source/'pi_cdr_quality_activate.py'),'upgrade-local','--plan',str(path)]}
-        body=(json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode();digest=hashlib.sha256(body).hexdigest()
-        manifest_path=operation/('local-activation-'+digest+'.json');private_write(manifest_path,manifest)
+             and app.get('producer_commit')==plan['target_commit'],'actual exact producer/app evidence not yet available')
+        manifest_path,manifest=queue_prepare(plan,source,operation,path)
     work=operation/'transaction';terminal=terminal_path(work)
     prior=latest_attempt(operation,manifest_path)
     if prior:native_terminal(prior['binding']['unit'])
