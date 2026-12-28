@@ -51,6 +51,14 @@ export const GENUINE_PI_PATHS = [
   'pi_cdr_quality_activate_checks.py',
   'pi_cdr_quality_local_checkout.py',
   'pi_cdr_quality_local_upgrade.py',
+  'pi_cdr_quality_*.py',
+  'ar_local_backup_policy.py',
+  'ar_local_ingest_schedule.py',
+  'ar_local_operation_lock.py',
+  'ar_local_pi_runtime.py',
+  'cdr_product_evidence_acceptance.py',
+  'pi_cdr_recovery.py',
+  'pi_deploy_verify.py',
   'pi_ci_release.py',
   'pi_ci_resources.py',
   'genuine_app.py',
@@ -270,6 +278,21 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "type": "blob",
       "sha": "09ec55b95195b13886bff858283bb33dd78bba80"
     },
+    "ar_local_backup_policy.py": {"mode":"100644","type":"blob","sha":"2dacd407522edae302f2cf81b0d8364c1099149b"},
+    "ar_local_ingest_schedule.py": {"mode":"100644","type":"blob","sha":"ddaa1263ef16405e60d09acdf75ad32bccd4e275"},
+    "ar_local_operation_lock.py": {"mode":"100644","type":"blob","sha":"a1bd732a6de8c49860e39c6dfe2c39c0e475037a"},
+    "ar_local_pi_runtime.py": {"mode":"100644","type":"blob","sha":"ed0a48cebfa6fe29aedc64b505db140d614cb7e9"},
+    "cdr_product_evidence_acceptance.py": {"mode":"100644","type":"blob","sha":"b648a43e3689446a168eeaff96cbeee4aef74377"},
+    "pi_cdr_quality_activate_evidence.py": {"mode":"100644","type":"blob","sha":"586af49239f66525fca90f13c4b8fe5b62ffe120"},
+    "pi_cdr_quality_digest.py": {"mode":"100644","type":"blob","sha":"8fc37f4ee3a7f46d47b7d116f5fe570511b6132a"},
+    "pi_cdr_quality_read_io.py": {"mode":"100644","type":"blob","sha":"a05b3a6a5a4ad4f5e41071031450aac78593e4e7"},
+    "pi_cdr_quality_resources.py": {"mode":"100644","type":"blob","sha":"ddc52c7c561eecfe665723bd66f4fad2a2fb992d"},
+    "pi_cdr_quality_runtime_state.py": {"mode":"100644","type":"blob","sha":"9dba223a157a6bb5a0160ed21e68299088900431"},
+    "pi_cdr_quality_service.py": {"mode":"100644","type":"blob","sha":"fbd3956e208f295fc5ae5389b1f8a35379915641"},
+    "pi_cdr_quality_smoke.py": {"mode":"100644","type":"blob","sha":"192bde2ceee473118f4ab02ec216bb2461e559b9"},
+    "pi_cdr_quality_window.py": {"mode":"100644","type":"blob","sha":"53f8e59455852468f844549bd3a8d801bd9cce25"},
+    "pi_cdr_recovery.py": {"mode":"100644","type":"blob","sha":"b0bb877349126fc525ff24f8c918afbdebda2044"},
+    "pi_deploy_verify.py": {"mode":"100644","type":"blob","sha":"5a111c64ad4bbaa270d1f02708c680b3ff644145"},
     "pi_ci_release.py": {
       "mode": "100644",
       "sha": "544940a4c7da88febf08a673640329b1936303fa",
@@ -403,6 +426,11 @@ export function getApplicableProductCi(files,evidence) {
   const names=namesOf(files);
   const ordinary=PRODUCT_CI_WORKFLOWS.filter(w=>w!==GENUINE_PI_WORKFLOW&&names.some(name=>w.paths.some(pattern=>pathMatches(name,pattern))));
   if(!requestsGenuinePiRoute(files))return ordinary;
+  // A dependency-only or mixed change is deliberately blocked unless every
+  // changed path is in the exact bootstrap or an admitted ordinary scope.
+  // In particular, never silently drop app-ci for unrelated matching files.
+  if(!requestsGenuinePiBootstrap(files) && names.some(name=>!GENUINE_PI_ADMISSION.ordinaryPaths.some(pattern=>pathMatches(name,pattern))))
+    throw new Error('Mixed or unadmitted genuine Pi scope; no CI fallback');
   requireGenuinePiRoute(files,evidence);
   return [...ordinary.filter(w=>w.name!=='app-ci'),GENUINE_PI_WORKFLOW];
 }
