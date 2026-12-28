@@ -5,6 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {githubApi,readApiPages,readProductCi,mergedPrIdentity,PRODUCT_CI_WORKFLOWS} from './lib/pr-product-ci.mjs';
+import {GENUINE_PI_ADMISSION,GENUINE_PI_WORKFLOW} from './lib/pr-product-ci-policy.mjs';
 import {readOpenFeedback,readMergedFeedback,mergedFeedbackViolations} from './lib/pr-merged-feedback.mjs';
 import {readUniversalCheck,readMergedUniversalCheck} from './lib/pr-ci-readiness.mjs';
 import {combineRequiredGate} from './lib/pr-required-gate.mjs';
@@ -51,6 +52,22 @@ const reporterSource = readFileSync(new URL('../.github/workflows/pr-bot-feedbac
 const reporterNames = reporterSource.match(/^\s+workflows: \[([^\]]+)\]/m)?.[1].split(',').map((name) => name.trim()) || [];
 for (const expected of PRODUCT_CI_WORKFLOWS) {
   assert.ok(reporterNames.includes(expected.name), `${expected.name} completion must refresh the required gate`);
+  // The reviewed trust-root migration is adopted before its exact product source.
+  // Only this named new workflow may be absent for that one intermediate state;
+  // real existing workflows and reporter required contexts remain unchanged.
+  if(expected===GENUINE_PI_WORKFLOW && !workflowInventory.some(row=>row.path===expected.path)) {
+    const pending=Object.entries(GENUINE_PI_ADMISSION.bootstrapFiles);
+    assert.ok(GENUINE_PI_ADMISSION.enabled && pending.length>0,'unadmitted genuine workflow absent');
+    const raw=execFileSync('git',['ls-tree','-r','-z','HEAD'],{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024}).split('\0');
+    assert.equal(raw.pop(),'','complete actual bootstrap predecessor inventory required');
+    const tree=new Map(raw.map(row=>{const i=row.indexOf('\t'),[mode,type,sha]=row.slice(0,i).split(' ');return [row.slice(i+1),{mode,type,sha}];}));
+    for(const [path,entry] of pending) {
+      const actual=tree.get(path);
+      if(entry.status==='added')assert.equal(actual,undefined,'partial or removed genuine migration: '+path);
+      else assert.deepEqual(actual,{mode:entry.prior_mode,type:'blob',sha:entry.prior_blob},'genuine pending predecessor changed: '+path);
+    }
+    continue;
+  }
   const source = readFileSync(new URL(`../${expected.path}`, import.meta.url), 'utf8');
   const declaredName = source.match(/^name:\s*(.+)$/m)?.[1].trim();
   assert.equal(declaredName, expected.name, `${expected.path} declared workflow name must match the CI policy and completion trigger`);
