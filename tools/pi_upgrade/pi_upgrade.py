@@ -134,13 +134,25 @@ class Run:
     def command(self,args,*,cwd=None,timeout=120,rollback=False):
         t=min(timeout,self.remaining(0 if rollback else ROLLBACK_RESERVE))
         argv=list(map(str,args))
-        require(argv and argv[0] in ('/usr/bin/git','/usr/bin/systemctl','/usr/bin/busctl','/usr/bin/sudo','/usr/bin/bwrap','/usr/bin/setpriv',sys.executable),'unapproved command executable')
+        require(argv and argv[0] in ('/usr/bin/git','/usr/bin/systemctl','/usr/bin/busctl','/usr/bin/sudo','/usr/bin/setpriv',sys.executable),'unapproved command executable')
+        # The callers construct argv from fixed commands and validated commits,
+        # canonical paths and fixed loopback URLs; these are not shell fragments.
+        # Privileged execution and the sandbox interpreter have additional exact boundaries.
+        if argv[0]=='/usr/bin/sudo':
+            require(argv in (['/usr/bin/sudo','-n','--','/usr/bin/systemctl','start',UNIT],
+                             ['/usr/bin/sudo','-n','--','/usr/bin/systemctl','stop',UNIT]),'unapproved privileged command')
+        elif argv[0]=='/usr/bin/setpriv':
+            require(argv[:4]==['/usr/bin/setpriv','--no-new-privs','--','/usr/bin/bwrap'] and '--' in argv[4:],'unapproved sandbox launcher')
+            cut=argv.index('--',4)
+            require(argv[cut+1:cut+4]==['/usr/bin/python3','-I','-B'] and len(argv)>cut+4 and argv[cut+4] in tuple(str(Path(__file__).resolve().parent/x) for x in ('public_core.py','retained_source.py')),'unapproved sandbox worker')
+        elif argv[0]==sys.executable:
+            require(argv[:3]==[sys.executable,'-B',str(CONTROL/'verify_local.py')],'unapproved verifier script')
         self.commands.append({'argv':argv,'cwd':str(cwd) if cwd else None,'at':now()})
         # Spool actual subprocess output into bounded monitored files rather than
         # allocate unbounded PIPE bytes in the operator. The native queue owns child lifetime.
         import tempfile
         with tempfile.TemporaryFile(dir=self.root) as out,tempfile.TemporaryFile(dir=self.root) as err:
-            with subprocess.Popen(argv,cwd=cwd,env=ENV,stdout=out,stderr=err,stdin=subprocess.DEVNULL,shell=False) as proc:
+            with subprocess.Popen(argv,cwd=cwd,env=ENV,stdout=out,stderr=err,stdin=subprocess.DEVNULL,shell=False,close_fds=True) as proc:
                 deadline=time.monotonic()+t
                 try:
                     while proc.poll() is None:

@@ -3,7 +3,7 @@ Ordinary owner on the Pi; exact disposable native qualification may drop root
 to the real ordinary identity. No foundation or remote control helper.
 """
 from __future__ import annotations
-import hashlib,json,os,stat,subprocess,time
+import ctypes,hashlib,json,os,re,stat,subprocess,time,uuid
 from pathlib import Path
 import pi_ci_release as release
 PRODUCTION=Path('/srv/ar-local/AR-local')
@@ -25,13 +25,78 @@ def private_read(path,expected=None):
 
 def private_write(path,value):
     raw=(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode()
-    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
-    with os.fdopen(fd,'wb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
-    release.sync_directory(path.parent)
+    path=Path(path);parent=release.canonical(path.parent)
+    # Linux renameat2(RENAME_NOREPLACE) publishes the fully flushed single-link
+    # file with no overwrite or link-count window. A killed writer before
+    # publication can leave only a private temporary, never a partial journal.
+    rename=ctypes.CDLL(None,use_errno=True).renameat2
+    rename.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]
+    rename.restype=ctypes.c_int
+    directory=os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    temporary='.'+path.name+'.pending-'+uuid.uuid4().hex;created=None
+    try:
+        fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o400,dir_fd=directory)
+        with os.fdopen(fd,'wb') as stream:
+            info=os.fstat(stream.fileno());created=(info.st_dev,info.st_ino)
+            stream.write(raw);stream.flush();os.fsync(stream.fileno())
+        if rename(directory,os.fsencode(temporary),directory,os.fsencode(path.name),1)!=0:
+            error=ctypes.get_errno();raise OSError(error,os.strerror(error),str(path))
+        created=None
+        os.fsync(directory)
+    finally:
+        try:
+            if created is not None:
+                info=os.stat(temporary,dir_fd=directory,follow_symlinks=False)
+                if (info.st_dev,info.st_ino)==created and stat.S_ISREG(info.st_mode) and info.st_nlink==1:
+                    os.unlink(temporary,dir_fd=directory)
+        finally:os.close(directory)
 
-def command(argv, *, timeout=30):
-    return subprocess.run(list(map(str, argv)), env=ENV, cwd='/', stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, check=True, timeout=timeout, shell=False, close_fds=True)
+def checked_argv(argv):
+    # Dispatch only the fixed local Git/owned-removal grammar; no shell,
+    # arbitrary executable, options, URL transport, or external command string.
+    a=list(map(str,argv));prefix=[]
+    if os.geteuid()==0:
+        import pwd
+        pi=local_checkout_owner(pwd.getpwuid(1000))
+        prefix=['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
+                '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all','--']
+        if a[:len(prefix)]!=prefix:raise ValueError('actual ordinary native argv differs')
+    else:local_checkout_owner()
+    rest=a[len(prefix):]
+    if not rest:raise ValueError('empty local command')
+    if rest[0]=='/usr/bin/rm':
+        if len(rest)!=3 or rest[1]!='--':raise ValueError('unsupported owned removal argv')
+        path=Path(rest[2])
+        if not any(path.is_relative_to(repo) and path!=repo for repo in (PRODUCTION,SITE)) or path.resolve()!=path:
+            raise ValueError('owned removal escaped fixed checkout')
+        return a
+    fixed=['/usr/bin/git','--no-replace-objects','--no-optional-locks','--literal-pathspecs',
+            '-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','maintenance.auto=false','-c','gc.auto=0','-c','checkout.workers=1','-c','protocol.allow=never','-c']
+    n=len(fixed)
+    if rest[:n]!=fixed or len(rest)<n+4 or rest[n] not in ('protocol.file.allow=never','protocol.file.allow=always') or rest[n+1]!='-C' or rest[n+2] not in (str(PRODUCTION),str(SITE)):
+        raise ValueError('unsupported fixed local Git argv')
+    args=rest[n+3:];file_enabled=rest[n]=='protocol.file.allow=always'
+    sha=lambda v:bool(re.fullmatch(r'[0-9a-f]{40}',v))
+    valid=(args in (['rev-parse','--show-toplevel'],['rev-parse','HEAD'],
+           ['status','--porcelain=v1','--untracked-files=all'],['ls-files','--stage','-z'],
+           ['ls-files','--others','--exclude-standard','-z']) and not file_enabled)
+    if args[0]=='init':valid=args==['init','--template=/dev/null'] and bool(prefix) and not file_enabled
+    elif args[0]=='fetch':
+        valid=len(args)==5 and args[1:3]==['--no-tags','--no-write-fetch-head'] and args[-1]=='HEAD' and file_enabled
+        if valid:private_path(Path(args[3]))
+    elif args[0]=='checkout':valid=len(args)==4 and args[1:3]==['--no-overwrite-ignore','--detach'] and sha(args[3]) and not file_enabled
+    elif args[0]=='ls-tree':valid=len(args)==4 and args[1:3]==['-r','-z'] and sha(args[3]) and not file_enabled
+    elif args[0]=='cat-file':valid=len(args)==3 and args[1] in ('-s','blob') and sha(args[2]) and not file_enabled
+    elif args[0]=='restore':
+        valid=len(args)>5 and args[1].startswith('--source=') and sha(args[1][9:]) and args[2:5]==['--staged','--worktree','--'] and not file_enabled
+        if valid:
+            for name in args[5:]:release.relative(name)
+    if not valid:raise ValueError('unsupported fixed local Git operation')
+    return a
+
+def command(argv, *, timeout=30, text=True):
+    return subprocess.run(checked_argv(argv), env=ENV, cwd='/', stdin=subprocess.DEVNULL,
+                          capture_output=True, text=text, check=True, timeout=timeout, shell=False, close_fds=True)
 
 def monitored_worker(argv, binding, guard, output, observer, *, timeout=450):
     """Bound all worker processes together, with an independent root observer."""
@@ -39,7 +104,7 @@ def monitored_worker(argv, binding, guard, output, observer, *, timeout=450):
     from pi_ci_resources import kill_scope, members
     observer.check()
     with output.open('xb') as stream:
-        process = subprocess.Popen(argv, env=ENV, cwd='/', stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(checked_argv(argv), env=ENV, cwd='/', stdin=subprocess.DEVNULL,
                                    stdout=stream, stderr=stream, shell=False, close_fds=True)
         observer.worker_active = True
         try:
@@ -117,14 +182,26 @@ def local_git_args(repo,*args,file_transport=False,owner=None):
             '-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','maintenance.auto=false','-c','gc.auto=0','-c','checkout.workers=1','-c','protocol.allow=never',
             '-c','protocol.file.allow='+('always' if file_transport else 'never'),'-C',str(repo),*map(str,args)])
 
+def local_clean(repo,guard,*,owner=None):
+    guard()
+    if command(local_git_args(repo,'status','--porcelain=v1','--untracked-files=all',owner=owner),timeout=30).stdout:
+        raise ValueError('actual local tracked or nonignored untracked source is dirty')
+    guard()
+
+def untracked_paths(repo,guard,*,owner=None):
+    guard()
+    rows=command(local_git_args(repo,'ls-files','--others','--exclude-standard','-z',owner=owner),timeout=30).stdout.split(chr(0))
+    if rows.pop()!='' or len(rows)!=len(set(rows)):raise ValueError('actual untracked source inventory differs')
+    for name in rows:release.relative(name)
+    guard();return set(rows)
+
 def local_readback(repo,commit,expected,guard,*,owner=None):
     guard()
     if command(local_git_args(repo,'rev-parse','--show-toplevel',owner=owner),timeout=10).stdout.strip()!=str(repo):
         raise ValueError('actual local repository root differs')
     if command(local_git_args(repo,'rev-parse','HEAD',owner=owner),timeout=10).stdout.strip()!=commit:
         raise ValueError('actual local code commit differs')
-    if command(local_git_args(repo,'status','--porcelain=v1','--untracked-files=no',owner=owner),timeout=30).stdout:
-        raise ValueError('actual local tracked source is dirty')
+    local_clean(repo,guard,owner=owner)
     rows=command(local_git_args(repo,'ls-files','--stage','-z',owner=owner),timeout=30).stdout.split(chr(0))
     if rows.pop()!='':raise ValueError('actual local tracked inventory truncated')
     actual=set()
@@ -138,6 +215,7 @@ def local_readback(repo,commit,expected,guard,*,owner=None):
             raise ValueError('actual local tracked source bytes/mode differ')
         actual.add(name)
     if actual!=set(expected):raise ValueError('actual local tracked source inventory differs')
+    local_clean(repo,guard,owner=owner)
 
 def local_checkout(context,backend,repo,which,commit,label,*,rollback=False,owner=None):
     guard=backend.rollback_guard if rollback else backend.guard
@@ -148,6 +226,7 @@ def local_checkout(context,backend,repo,which,commit,label,*,rollback=False,owne
     # Original D027 mechanism; no force, overwrite ignored, Git clean, root Git.
     monitored_worker(local_git_args(repo,'fetch','--no-tags','--no-write-fetch-head',bundle,'HEAD',file_transport=True,owner=owner),
                      backend.binding,guard,context['work']/(label+'-fetch.log'),backend.monitor,timeout=300)
+    local_clean(repo,guard,owner=owner)
     if os.path.lexists(repo/'.git/index.lock'):raise ValueError('local Git index lock appeared before checkout')
     private_write(context['work']/(label+'-checkout-intent.json'),
                   {'repo':str(repo),'commit':commit,'index_lock_absent_at_ns':time.time_ns()})
@@ -189,6 +268,9 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
             or type(intent['index_lock_absent_at_ns']) is not int or not 0<intent['index_lock_absent_at_ns']<=time.time_ns()
             or members(backend.binding['cgroup'])-set(backend.monitor.excluded)):
         raise ValueError('actual interrupted checkout ownership not proved; retain admission')
+    allowed_untracked=set(new_files)-set(old_files)
+    if untracked_paths(repo,guard,owner=owner)-allowed_untracked:
+        raise ValueError('unapproved nonignored untracked files; no blind rollback')
     lock=repo/'.git/index.lock'
     if os.path.lexists(lock):
         # Only a lock created after the durable exact checkout intent, with
@@ -250,8 +332,7 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
             guard()
             length=int(command(local_git_args(repo,'cat-file','-s',oid,owner=owner),timeout=10).stdout.strip())
             if length<len(actual) or length>64*1024**2:continue
-            body=subprocess.run(local_git_args(repo,'cat-file','blob',oid,owner=owner),env=ENV,cwd='/',
-                stdin=subprocess.DEVNULL,capture_output=True,check=True,timeout=30,shell=False,close_fds=True).stdout
+            body=command(local_git_args(repo,'cat-file','blob',oid,owner=owner),timeout=30,text=False).stdout
             guard()
             if (len(body)!=length or hashlib.sha1(f'blob {length}\0'.encode()+body).hexdigest()!=oid
                     or hashlib.sha256(body).hexdigest()!=files[name]):
@@ -283,13 +364,19 @@ def local_recover_partial(context,backend,repo,prefix,previous,target,old_files,
                 out.write(json.dumps({'path':name,'bytes':info.st_size,'mode':mode,'sha256':digest},sort_keys=True)+'\n')
     # The exact durable switch intent follows the no-collision preflight.
     # Remove only verified target-added checkout leftovers, rechecking identity.
+    if untracked_paths(repo,guard,owner=owner)-set(orphan):
+        raise ValueError('nonignored untracked source not proved as actual owned orphan')
     for name,(before,digest) in orphan.items():
+        if untracked_paths(repo,guard,owner=owner)-set(orphan):
+            raise ValueError('unapproved untracked source appeared during recovery')
         guard();path=repo/name
         info=path.lstat()
         if path.resolve()!=path or identity(info)!=before or actual_digest(path,info)!=digest or identity(path.lstat())!=before:
             raise ValueError('orphaned candidate bytes changed')
         monitored_worker(ordinary_argv(owner,['/usr/bin/rm','--',str(path)]),backend.binding,guard,
                          context['work']/(label+'-orphan-'+hashlib.sha256(name.encode()).hexdigest()+'.log'),backend.monitor,timeout=10)
+    if untracked_paths(repo,guard,owner=owner):
+        raise ValueError('untracked source remains before exact inverse')
     restore=sorted(name for name in changed if name in old or name in index)
     if restore:
         monitored_worker(local_git_args(repo,'restore','--source='+previous,'--staged','--worktree','--',*restore,owner=owner),

@@ -30,13 +30,28 @@ approval is required for the local-only code deployment.
 
 The command verifies exact producer and site main/predecessors, reuses the
 existing protected real-source canary when its observation is unchanged,
-checks actual merged-source/native/app evidence, prepares complete paired
-standalone rollback bundles once, then runs one ordinary local transaction
-under the original production lease. It preserves the actual ignored macro
+checks the exact current controlled runbook and latest recovery handoff, the
+owner-authorized local-only scope, actual merged-source/native/app evidence,
+and prepares complete paired standalone rollback bundles once. It submits
+one ordinary exclusive `ar-local` shared queue task (not `host`; the existing
+production lease remains separate) and runs the activation in that task's
+actual cgroup. It preserves the actual ignored macro
 state and protected data, pairs in-place code changes before dashboard restart,
-checks real runtime smoke and restores coordination timers. A normal failure inverses within the same manually retained production lease;
-the transient unit's ordinary stop hook adopts that exact durable lease after abrupt interruption, without a natural-ingest gap. A later
-invocation resumes a retained recovery intent instead of retrying a switch.
+checks real runtime smoke and restores coordination timers. A normal failure inverses within the same manually retained production lease.
+If the owned queue task fails abruptly after publishing an intent, the
+same operator command submits one recovery-only task after the original unit
+and cgroup have closed. The exact durable manual lease protects collection
+across that transition. If the operator process itself is lost, a later
+invocation resumes the retained inverse before checking moving remote main;
+it never retries a switch. An interrupted pre-mutation intent is terminalized
+without claiming an update. The natural daily timer must be active before
+forward mutation and is never stopped; only the two existing coordination
+timers are stopped and restored.
+
+The hash-named private plan binds the exact `controlled` document/ledger identity,
+`operator: pi`, the supplied `owner_scope_authorization` receipt, and the current
+actual qualification evidence. The output includes these identities, actual
+commands, timestamps, failure phase, and evidence hashes.
 
 Local-only verifies actual code rollback and preservation, not a public
 release, physical handset matrix or independent Drive/data restoration.

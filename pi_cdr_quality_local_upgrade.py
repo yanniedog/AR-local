@@ -17,6 +17,10 @@ from ar_local_backup_policy import fsync_directory
 from pi_ci_resources import Observer,members
 DATA=Path('/srv/ar-local/data')
 TIMERS=D.TIMERS
+QUEUE=Path('/usr/local/bin/pi-shared-task')
+QUEUE_STATE=Path('/var/lib/shared-pi-queue/state.json')
+DAILY_TIMER='ar-local-daily.timer'
+UNIT_RE=r'ar-local-queue-task-[0-9a-f]{32}\.service'
 
 def need(value,message):
     if not value:raise ValueError(message)
@@ -182,6 +186,38 @@ def boot():
 def ticks(pid):
     return int(Path('/proc',str(pid),'stat').read_text().rsplit(')',1)[1].split()[19])
 
+def actual_queue_binding(*,idle=False):
+    group=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
+    unit=group.rsplit('/',1)[-1]
+    need(re.fullmatch(UNIT_RE,unit) and group=='/system.slice/'+unit,'actual AR-local shared queue required')
+    state=private_read(QUEUE_STATE);jobs=state.get('jobs')
+    need(isinstance(jobs,list) and len(jobs)<=128,'actual queue state unavailable')
+    rows=[j for j in jobs if j.get('unit')==unit]
+    need(len(rows)==1,'actual queue claim not unique')
+    job=rows[0];pid=job.get('pid')
+    need(job.get('project')=='ar-local' and job.get('mode')=='exclusive' and job.get('state')=='running'
+         and job.get('resources')==['ar-local'] and job.get('cpu_slots')==2 and job.get('boot_id')==boot()
+         and type(pid) is int and pid==os.getppid() and job.get('cgroup')==group and job.get('start_ticks')==ticks(pid)
+         and re.fullmatch('[0-9a-f]{32}',job.get('invocation_id','')),'actual admitting exclusive AR-local queue identity differs')
+    status=D.run(['/usr/bin/systemctl','show',unit,'-p','Id','-p','MainPID','-p','InvocationID','-p','ControlGroup','-p','ActiveState','-p','LoadState'],timeout=10)
+    values=dict(line.split('=',1) for line in status.splitlines() if '=' in line)
+    need(values.get('Id')==unit and values.get('MainPID')==str(pid) and values.get('InvocationID')==job['invocation_id']
+         and values.get('ControlGroup')==group and values.get('ActiveState')=='active' and values.get('LoadState')=='loaded',
+         'actual admitting systemd invocation differs')
+    actual=members(group);need({pid,os.getpid()}<=actual and (not idle or actual=={pid,os.getpid()}),'actual queue scope membership differs')
+    return {'unit':unit,'cgroup':group,'owner_pid':pid,'owner_ticks':job['start_ticks'],'boot_id':job['boot_id'],
+            'invocation_id':job['invocation_id'],'job_id':job['id'],'sequence':job['sequence']}
+
+def queue_attempt(operation,manifest_sha,action):
+    binding=actual_queue_binding(idle=True)
+    p=operation/('queue-attempt-'+binding['unit'].removesuffix('.service')+'.json')
+    need(action in ('upgrade-local-worker','recover-local'),'unknown exact queue action')
+    private_write(p,{'schema':'ar-local-owner-queue-attempt-v1','manifest_sha256':manifest_sha,'action':action,'binding':binding,'command':[sys.executable,*sys.argv]})
+    return binding
+
+def local_idle_scope():
+    return actual_queue_binding(idle=True)['cgroup']
+
 def lock_record():
     info=LOCK.lstat()
     need(not LOCK.is_symlink() and stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1 and info.st_size<=16384,'actual local lease custody differs')
@@ -204,8 +240,7 @@ def lease(role,work=None):
 
 def retain_manual(work,role,ownership=None):
     """Atomic successor of our exact existing D027 lock; no absent-path gap."""
-    group=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
-    need(members(group)=={os.getpid()},'actual owned scope not empty for manual lease handoff')
+    group=local_idle_scope()
     nonce=uuid.uuid4().hex;temporary=LOCK.with_name('.'+LOCK.name+'.owner-local-'+nonce)
     with FileLock(recovery_lock_path(LOCK)):
         previous=lock_record()
@@ -219,6 +254,7 @@ def retain_manual(work,role,ownership=None):
                 try:alive=ticks(old_pid)==old['owner_ticks']
                 except (FileNotFoundError,ProcessLookupError):alive=False
                 need(not alive,'original actual lease owner remains alive')
+            native_terminal(old['cgroup'].rsplit('/',1)[-1])
         values={'pid':str(os.getpid()),'role':role,'boot_id':boot(),'recovery':'manual'}
         body=''.join(k+'='+v+'\n' for k,v in values.items()).encode('ascii')
         fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
@@ -238,8 +274,7 @@ def retain_manual(work,role,ownership=None):
     return receipt
 
 def clear_manual(work,role):
-    group=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
-    need(members(group)=={os.getpid()},'actual owned scope not empty at terminal lease release')
+    local_idle_scope()
     terminal=work/'result.json';need(terminal.is_file(),'durable terminal required before lease release')
     with FileLock(recovery_lock_path(LOCK)):
         lease(role,work);current=lock_record();receipt=manual_record(work,current)
@@ -260,16 +295,14 @@ def recovery_lease(work,role):
 
 @contextmanager
 def native_backend(context,role):
-    group=Path('/proc/self/cgroup').read_text().strip().removeprefix('0::')
-    need(re.fullmatch(r'/system.slice/ar-local-owner-local-[0-9a-f]{24}\.service',group),'fixed actual local systemd unit required')
-    ticks=int(Path('/proc/self/stat').read_text().rsplit(')',1)[1].split()[19]);binding={'cgroup':group,'owner_pid':os.getpid(),'owner_ticks':ticks}
-    need(members(group)=={os.getpid()},'unexpected actual worker scope before checkout')
+    binding=actual_queue_binding(idle=True)
     monitor=Observer(binding).start()
     def guard():
         lease(role,context['work']);monitor.check()
-        need(D.active('ar-local-daily.timer')=='active','mandatory daily timer unavailable')
+        need(actual_queue_binding()==binding,'actual exclusive queue changed during checkout')
     def forward_guard():
         guard()
+        need(D.active(DAILY_TIMER)=='active','mandatory daily timer unavailable')
         need(datetime.now(timezone.utc)<datetime.fromisoformat(context['expires_at']),'local forward checkout window expired')
     try:yield SimpleNamespace(binding=binding,monitor=monitor,guard=forward_guard,rollback_guard=guard)
     finally:
@@ -302,6 +335,7 @@ def verify_recovery(manifest,operation):
              'actual complete paired rollback bundle proof differs')
 
 def validate_action(manifest,source,site_source,operation):
+    controlled_authority(manifest,source)
     from pi_cdr_quality_window import deadline
     now=datetime.now(timezone.utc);created=datetime.fromisoformat(manifest['created_at']);expires=datetime.fromisoformat(manifest['expires_at'])
     extension=D.operation_guard(DATA,PRODUCTION,manifest.get('window_authorization'),manifest['target_commit'],operation,'quality-activate')
@@ -337,35 +371,85 @@ def restore_pair(manifest,context,role):
                     local_checkout(context,backend,repo,prefix+'_predecessor',prior,attempt+'-'+prefix,rollback=True)
             local_readback(repo,prior,old_files,backend.rollback_guard);local_switch_paths(repo,old_files,new_files)
 
-def restore_timers(timers):
+def service_action(work,action,unit):
+    need(action in ('start','stop') and unit in (*TIMERS,'ar-local-dashboard.service'),'unapproved local service action')
+    argv=['/usr/bin/sudo','-n','/usr/bin/systemctl',action,unit];name='service-command-'+uuid.uuid4().hex
+    private_write(work/(name+'.json'),{'argv':argv,'utc':datetime.now(timezone.utc).isoformat()})
+    D.run(argv)
+    private_write(work/(name+'-result.json'),{'result':'PASS','observed':D.active(unit),'utc':datetime.now(timezone.utc).isoformat()})
+
+def restore_timers(timers,work):
     for unit,state in timers.items():
-        if state=='active' and D.active(unit)!='active':D.run(['sudo','-n','systemctl','start',unit])
+        if state=='active' and D.active(unit)!='active':service_action(work,'start',unit)
         need(D.active(unit)==state,'actual coordination timer restoration incomplete')
 
 def protected(manifest,macro):
     need(D.protected_files(DATA)==manifest['protected_files'] and macro_state()==macro,'actual protected source or macro state changed')
     require_controls(DATA,manifest['publication_controls'],manifest['rollback_contract'])
 
+def prepare_empty_transaction(work):
+    if not work.exists():
+        work.mkdir(mode=0o700);fsync_directory(work.parent);return
+    info=work.lstat()
+    need(stat.S_ISDIR(info.st_mode) and not work.is_symlink() and info.st_uid==os.geteuid() and not info.st_mode&0o077,
+         'actual transaction directory custody differs')
+    for p in work.iterdir():
+        i=p.lstat()
+        # Interruption before intent publication can leave only this exact
+        # private incomplete journal temporary. Do not delete any file.
+        need(re.fullmatch(r'\.intent\.json\.pending-[0-9a-f]{32}',p.name) and stat.S_ISREG(i.st_mode)
+             and i.st_uid==os.geteuid() and i.st_nlink==1 and not i.st_mode&0o077,
+             'transaction directory has unexplained prior evidence')
+
+def no_mutation_terminal(manifest,work):
+    need(not (work/'mutation-started.json').exists() and not (work/'switch-intent.json').exists(),'actual mutation intent exists')
+    with production_lock(LOCK,'quality-local-no-mutation'):
+        local_readback(PRODUCTION,manifest['previous_commit'],manifest['maps']['producer_predecessor'],lambda:lease('quality-local-no-mutation'))
+        local_readback(SITE,manifest['site_previous_commit'],manifest['maps']['site_predecessor'],lambda:lease('quality-local-no-mutation'))
+        need(D.active('ar-local-dashboard.service')=='active','predecessor dashboard not healthy')
+        result=terminal_record(manifest,'NO_MUTATION',manifest['previous_commit'],manifest['site_previous_commit'],work,daily=D.active(DAILY_TIMER))
+        private_write(work/'result.json',result)
+        return result
+
+def terminal_record(manifest,result,target,site,work,*,daily):
+    queue=actual_queue_binding(idle=True)
+    failures=[record(p) for p in sorted(work.glob('forward-failure-*.json'))]
+    commands=[record(p) for p in sorted(work.glob('service-command-*.json'))]
+    queue_records=[record(p) for p in sorted(Path(manifest['operation_root']).glob('queue-*.json'))]
+    status='PASS' if result=='PASS' else 'ROLLED_BACK' if result=='RECOVERED' else 'BLOCKED'
+    return {'result':result,'execution_status':status,'target_commit':target,'site_commit':site,
+            'candidate_code_sha':manifest['target_commit'],'controlled':manifest['controlled'],
+            'operator':manifest['operator'],'started_at':manifest['created_at'],'completed_at':datetime.now(timezone.utc).isoformat(),
+            'command':manifest['command'],'queue':queue,'evidence':{'canary':manifest['canary'],'ci':manifest['ci'],'app':manifest['app'],
+                'rollback':manifest['code_recovery'],'authority':manifest['owner_scope_authorization'],'failures':failures,'service_commands':commands,'queue_records':queue_records},
+            'deviations':manifest['deviations'],'daily_timer_state':daily,
+            'operational_status':'HEALTHY_DASHBOARD_DAILY_TIMER' if daily=='active' else 'HOLD_DAILY_TIMER_UNAVAILABLE',
+            'protected_data':'UNCHANGED' if result!='NO_MUTATION' else 'NO_MUTATION_AUTHORIZED',
+            'backup':'INDEPENDENT_DRIVE_RESTORE_UNVERIFIED'}
+
 def activation_worker(path,recover=False):
     manifest,manifest_sha=bound_file(path,'ar-local-owner-local-activation-v1');commits(manifest)
     local_checkout_owner()
-    need(Path('/proc/self/cgroup').read_text().strip()=='0::/system.slice/ar-local-owner-local-'+manifest_sha[:24]+'.service','exact actual ordinary owner service required before any live action')
+    actual_queue_binding(idle=True)
     source,site_source,operation=plan_paths(manifest);need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');work=operation/'transaction';context=context_for(manifest,work)
     terminal=work/'result.json';intent=work/'intent.json'
-    if recover and (not intent.exists() or not any(work.glob('manual-lease-*.json'))):
-        # No durable manual handoff means no live mutation was authorized.
-        need(not (work/'mutation-started.json').exists(),'mutation without manual lease evidence')
-        return {'result':'NO_RECOVERY_REQUIRED'}
-    if recover and not (work/'mutation-started.json').exists():
+    queue_attempt(operation,manifest_sha,'recover-local' if recover else 'upgrade-local-worker')
+    if recover and not terminal.exists() and not (work/'mutation-started.json').exists():
+        # If no actual manually retained lease was ever published, the sealed
+        # predecessor can be proven under the ordinary lock and terminalized.
+        # Never erase an ambiguous manual lock or a published mutation intent.
+        need(intent.exists(),'no retained transaction intent')
         try:current=lock_record()
-        except FileNotFoundError:return {'result':'NO_RECOVERY_REQUIRED'}
-        if current['values'].get('recovery')!='manual':
-            # Crash before atomic manual handoff: original ordinary lock may
-            # be stale or already recovered, but no live change was started.
-            return {'result':'NO_RECOVERY_REQUIRED'}
+        except FileNotFoundError:current=None
+        if current is None or current['values'].get('recovery')!='manual':
+            return no_mutation_terminal(manifest,work)
+        manual_record(work,current)
+    if recover:
+        need(intent.exists() and any(work.glob('manual-lease-*.json')),'retained recovery custody unavailable')
     if terminal.exists():
         result=private_read(terminal)
         if not recover:return result
+        if result.get('result')=='NO_MUTATION':return result
         releases=[private_read(p) for p in work.glob('manual-release-*.json')]
         if any(r.get('terminal_sha256')==sha(terminal) for r in releases):
             try:current=lock_record()
@@ -402,44 +486,54 @@ def activation_worker(path,recover=False):
         local_readback(SITE,manifest['site_previous_commit'],manifest['maps']['site_predecessor'],lambda:lease(role))
         local_switch_paths(PRODUCTION,manifest['maps']['producer_predecessor'],manifest['maps']['producer_candidate'])
         local_switch_paths(SITE,manifest['maps']['site_predecessor'],manifest['maps']['site_candidate'])
-        timers={unit:D.active(unit) for unit in TIMERS};need(all(x in ('active','inactive') for x in timers.values()) and D.active('ar-local-dashboard.service')=='active','actual production timer/dashboard state ambiguous')
-        macro=macro_state();protected(manifest,macro);work.mkdir(mode=0o700,exist_ok=False)
+        timers={unit:D.active(unit) for unit in TIMERS};need(DAILY_TIMER not in TIMERS and D.active(DAILY_TIMER)=='active' and all(x in ('active','inactive') for x in timers.values()) and D.active('ar-local-dashboard.service')=='active','actual mandatory daily timer/coordination/dashboard state ambiguous before mutation')
+        macro=macro_state();protected(manifest,macro);prepare_empty_transaction(work)
         private_write(intent,{'macro':macro,'timers':timers,'manifest':str(path),'previous_commit':manifest['previous_commit'],'site_previous_commit':manifest['site_previous_commit']})
         retain_manual(work,role,ownership)
         private_write(work/'mutation-started.json',{'manifest':str(path)})
+        phase='coordination-stop'
         try:
             for unit,state in timers.items():
-                if state=='active':D.run(['sudo','-n','systemctl','stop',unit])
+                if state=='active':service_action(work,'stop',unit)
             need(all(D.active(unit) in ('inactive','failed') for unit in ('ar-local-daily-watchdog.service','ar-local-runtime-health.service')),'coordination service still running')
+            phase='pre-switch-smoke'
             D.smoke(source,operation=work,phase='pre-switch',commit=manifest['target_commit'],files=manifest['maps']['producer_candidate'])
             protected(manifest,macro);D.activation_admission(manifest)
             private_write(work/'switch-intent.json',{'target':manifest['target_commit'],'site_target':manifest['site_target_commit']})
-            D.run(['sudo','-n','systemctl','stop','ar-local-dashboard.service'])
+            phase='paired-switch'
+            service_action(work,'stop','ar-local-dashboard.service')
             with native_backend(context,role) as backend:
                 if manifest['site_target_commit']!=manifest['site_previous_commit']:
                     local_checkout(context,backend,SITE,'site_candidate',manifest['site_target_commit'],'forward-site')
                 local_checkout(context,backend,PRODUCTION,'producer_candidate',manifest['target_commit'],'forward-producer')
                 local_readback(PRODUCTION,manifest['target_commit'],manifest['maps']['producer_candidate'],backend.guard)
                 local_readback(SITE,manifest['site_target_commit'],manifest['maps']['site_candidate'],backend.guard)
-            protected(manifest,macro);D.run(['sudo','-n','systemctl','start','ar-local-dashboard.service'])
+            phase='post-switch-smoke'
+            protected(manifest,macro);service_action(work,'start','ar-local-dashboard.service')
             D.verify_runtime(PRODUCTION,manifest['target_commit'],manifest['maps']['producer_candidate'],DATA,manifest['protected_files'],operation=work,verifier_source=source)
-            protected(manifest,macro);restore_timers(timers)
+            phase='restore-coordination'
+            protected(manifest,macro);restore_timers(timers,work)
             require_controls(DATA,manifest['publication_controls'],manifest['rollback_contract'])
             need(D.active('ar-local-dashboard.service')=='active' and D.active('ar-local-daily.timer')=='active','actual final dashboard/daily timer not active')
-        except BaseException:
+        except BaseException as error:
+            try:private_write(work/('forward-failure-'+uuid.uuid4().hex+'.json'),{'type':type(error).__name__,'message':str(error)[:1024],'phase':phase,'utc':datetime.now(timezone.utc).isoformat()})
+            except (OSError,ValueError):pass  # Failure evidence cannot prevent the inverse.
             # Normal failure restores under the SAME manually retained lease.
             # If that inverse itself fails, the exact manual successor remains
             # held for the ordinary native stop hook; no natural ingest gap.
             return recover_under_lease(manifest,context,role,macro,timers,terminal)
-        private_write(terminal,{'result':'PASS','target_commit':manifest['target_commit'],'site_commit':manifest['site_target_commit'],'protected_data':'UNCHANGED','backup':'INDEPENDENT_DRIVE_RESTORE_UNVERIFIED'})
+        private_write(terminal,terminal_record(manifest,'PASS',manifest['target_commit'],manifest['site_target_commit'],work,daily=D.active(DAILY_TIMER)))
         clear_manual(work,role);return private_read(terminal)
 
 def recover_under_lease(manifest,context,role,macro,timers,terminal):
     work=context['work'];lease(role,work);protected(manifest,macro)
     if (work/'switch-intent.json').exists():
+        for unit in timers:
+            if D.active(unit)=='active':service_action(work,'stop',unit)
+        need(all(D.active(unit) in ('inactive','failed') for unit in ('ar-local-daily-watchdog.service','ar-local-runtime-health.service')),'coordination service still running during inverse')
         need(private_read(work/'switch-intent.json')=={'target':manifest['target_commit'],'site_target':manifest['site_target_commit']},'durable switch intent differs')
-        D.run(['sudo','-n','systemctl','stop','ar-local-dashboard.service']);restore_pair(manifest,context,role)
-        D.run(['sudo','-n','systemctl','start','ar-local-dashboard.service'])
+        service_action(work,'stop','ar-local-dashboard.service');restore_pair(manifest,context,role)
+        service_action(work,'start','ar-local-dashboard.service')
         require_predecessor(PRODUCTION,manifest['rollback_contract'])
         smoke_root=work/('rollback-smoke-'+manual_record(work)['nonce']);smoke_root.mkdir(mode=0o700)
         D.smoke(PRODUCTION,operation=smoke_root,phase='rollback',commit=manifest['previous_commit'],files=manifest['maps']['producer_predecessor'])
@@ -447,21 +541,23 @@ def recover_under_lease(manifest,context,role,macro,timers,terminal):
         local_readback(PRODUCTION,manifest['previous_commit'],manifest['maps']['producer_predecessor'],lambda:lease(role,work))
         local_readback(SITE,manifest['site_previous_commit'],manifest['maps']['site_predecessor'],lambda:lease(role,work))
         if D.active('ar-local-dashboard.service')!='active':
-            D.run(['sudo','-n','systemctl','start','ar-local-dashboard.service'])
+            service_action(work,'start','ar-local-dashboard.service')
             smoke_root=work/('rollback-smoke-'+manual_record(work)['nonce']);smoke_root.mkdir(mode=0o700)
             D.smoke(PRODUCTION,operation=smoke_root,phase='rollback',commit=manifest['previous_commit'],files=manifest['maps']['producer_predecessor'])
-    protected(manifest,macro);restore_timers(timers)
+    protected(manifest,macro);restore_timers(timers,work)
     require_controls(DATA,manifest['publication_controls'],manifest['rollback_contract'])
-    need(D.active('ar-local-dashboard.service')=='active' and D.active('ar-local-daily.timer')=='active','actual recovered dashboard/daily timer not active')
-    private_write(terminal,{'result':'RECOVERED','target_commit':manifest['previous_commit'],'site_commit':manifest['site_previous_commit'],'protected_data':'UNCHANGED','backup':'INDEPENDENT_DRIVE_RESTORE_UNVERIFIED'})
+    need(D.active('ar-local-dashboard.service')=='active','actual recovered dashboard not active')
+    daily=D.active(DAILY_TIMER)
+    private_write(terminal,terminal_record(manifest,'RECOVERED',manifest['previous_commit'],manifest['site_previous_commit'],work,daily=daily))
     clear_manual(work,role);return private_read(terminal)
 
 def native_terminal(unit):
-    result=subprocess.run(['/usr/bin/systemctl','show',unit,'-p','LoadState','-p','ActiveState','-p','MainPID','-p','ControlGroup'],
+    need(re.fullmatch(UNIT_RE,unit),'actual retained native queue unit identity differs')
+    result=subprocess.run(['/usr/bin/systemctl','show',unit,'-p','Id','-p','LoadState','-p','ActiveState','-p','MainPID','-p','ControlGroup','-p','InvocationID'],
                           capture_output=True,text=True,timeout=10,check=False)
     values=dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
     group='/system.slice/'+unit
-    need(values.get('LoadState') in ('loaded','not-found') and values.get('ActiveState') in ('inactive','failed')
+    need((result.returncode==0 or result.returncode==1 and values.get('LoadState')=='not-found') and values.get('Id')==unit and values.get('LoadState') in ('loaded','not-found') and values.get('ActiveState') in ('inactive','failed')
          and values.get('MainPID')=='0' and values.get('ControlGroup','') in ('',group),
          'actual local native unit terminal identity unavailable')
     directory=Path('/sys/fs/cgroup')/group.lstrip('/')
@@ -489,13 +585,18 @@ def terminal_admission(work,unit,*,record_forward=False):
         if any(owner.get('new',{}).get('inode')==inode for owner in leases):return None
     except FileNotFoundError:
         pass
+    claim=private_read(QUEUE_STATE)
+    need(isinstance(claim.get('jobs'),list) and not any(j.get('unit')==unit for j in claim['jobs']),'actual terminal queue claim still retained')
+    if result.get('result')=='NO_MUTATION':
+        need(not (work/'mutation-started.json').exists() and not (work/'switch-intent.json').exists(),'no-mutation terminal conflicts with durable intent')
+        return result
     need(matching,'actual manual release journal does not bind terminal result')
     need(result.get('result') in ('PASS','RECOVERED'),'actual local terminal not successful or restored')
     if result['result']=='PASS':
         invocation=work/'native-forward-success.json'
         expected={'schema':'ar-local-native-invocation-success-v1','unit':unit,'terminal_sha256':sha(terminal),'service_exit':0,'result':'PASS'}
         if record_forward and not invocation.exists():
-            need(native_state.get('ActiveState')=='inactive','actual successful native unit did not finish inactive')
+            need(result.get('queue',{}).get('unit')==unit and native_state.get('ActiveState')=='inactive','actual successful native unit did not finish inactive')
             private_write(invocation,{**expected,'native_state':native_state})
         need(invocation.exists(),'actual successful forward native invocation receipt missing; no PASS inferred')
         observed=private_read(invocation)
@@ -504,6 +605,72 @@ def terminal_admission(work,unit,*,record_forward=False):
     return result
 
 
+def controlled_identity(source):
+    plan='docs/PI_INGEST_PAYLOAD_RECOVERY_RUNBOOK.md';handoff='docs/PI_INGEST_PAYLOAD_RECOVERY_HANDOFF.md'
+    plan_path=source/plan;handoff_path=source/handoff
+    raw=plan_path.read_bytes();text=raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')
+    digest=re.search(r'Controlled plan SHA-256 \| `([0-9a-f]{64})`',text)
+    need(digest is not None and text.count(digest[1])==2 and '| Document ID | `ARL-OPS-001` |' in text
+         and '| Version | `1.5` |' in text,'controlled runbook identity unavailable')
+    need(hashlib.sha256(text.replace(digest[1],'PLAN_SHA256_PENDING').encode()).hexdigest()==digest[1],'controlled runbook canonical digest differs')
+    need(D.git(source,'rev-parse','--is-shallow-repository')=='false','complete document source history required')
+    plan_commit=D.git(source,'log','-1','--format=%H','--',plan)
+    handoff_commit=D.git(source,'log','-1','--format=%H','--',handoff)
+    need(all(re.fullmatch('[0-9a-f]{40}',x) for x in (plan_commit,handoff_commit)),'controlled document commit unavailable')
+    ledger=handoff_path.read_text(encoding='utf-8')
+    need('append-only operational continuation ledger' in ledger and ledger.strip(),'actual latest recovery handoff unavailable')
+    return {'document_id':'ARL-OPS-001','version':'1.5','document_commit':plan_commit,'controlled_sha256':digest[1],
+            'raw_sha256':hashlib.sha256(raw).hexdigest(),'handoff_commit':handoff_commit,'handoff_raw_sha256':sha(handoff_path)}
+
+def controlled_authority(plan,source):
+    control=controlled_identity(source)
+    need(plan.get('controlled')==control,'exact current controlled runbook/latest recovery handoff differs')
+    ref=plan['owner_scope_authorization'];authorization=checked(ref);auth=private_read(authorization,ref['sha256'])
+    need(ref['sha256']=='4db82a1d698775d610929e0b4d2c49208373b83f39897ea793fd0a91d702b9b3'
+         and auth.get('schema')=='jan-local-only-qualification-scope-v1' and auth.get('record_kind')=='verified_user_decision_receipt'
+         and auth.get('selection')==0 and auth.get('exact_user_choice')=='Approve local-only one-shot (recommended)'
+         and isinstance(auth.get('compensating_controls'),list) and len(auth['compensating_controls'])==6,
+         'actual owner local-only controlled deviation unavailable')
+    need(plan.get('operator')=='pi','ordinary owner operator identity required')
+    return control,[plan['owner_scope_authorization']]
+
+def queue_attempts(operation,manifest_path):
+    entries=sorted(operation.glob('queue-attempt-*.json'));need(len(entries)<=16,'actual queue attempt journal exceeds bound')
+    rows=[]
+    for path in entries:
+        row=private_read(path)
+        need(row.get('schema')=='ar-local-owner-queue-attempt-v1' and row.get('manifest_sha256')==sha(manifest_path)
+             and row.get('action') in ('upgrade-local-worker','recover-local'),'actual queue attempt identity differs')
+        binding=row['binding'];unit=binding['unit']
+        need(re.fullmatch(UNIT_RE,unit) and path.name=='queue-attempt-'+unit.removesuffix('.service')+'.json'
+             and binding['cgroup']=='/system.slice/'+unit,'actual queue attempt name differs')
+        rows.append(row)
+    return rows
+
+def latest_attempt(operation,manifest_path):
+    rows=queue_attempts(operation,manifest_path)
+    need(len({r['binding']['sequence'] for r in rows})==len(rows),'actual queue attempt ordering ambiguous')
+    return max(rows,key=lambda r:r['binding']['sequence']) if rows else None
+
+def queue_submit(manifest,manifest_path,action):
+    source,site_source,operation=plan_paths(manifest)
+    execpath=Path(manifest['interpreter']['path']);script=safe_path(source/'pi_cdr_quality_activate.py')
+    info=QUEUE.lstat();need(stat.S_ISREG(info.st_mode) and not QUEUE.is_symlink() and info.st_uid==0 and not info.st_mode&0o022 and os.access(QUEUE,os.X_OK),
+                           'installed trusted shared queue launcher unavailable')
+    need(not re.search(r'(?:ar-local-queue-task-|shared-pi-task-)[0-9a-f]{32}\.service',Path('/proc/self/cgroup').read_text()),
+         'outer dispatch must not nest an existing queue')
+    before={r['binding']['unit'] for r in queue_attempts(operation,manifest_path)}
+    cmd=[str(QUEUE),'--project','ar-local','--resource','ar-local','--mode','exclusive','--cpu-slots','2',
+        '--max-runtime','2700','--wait-timeout','600','--',str(execpath),'-B',str(script),action,'--plan',str(manifest_path)]
+    private_write(operation/('queue-submission-'+uuid.uuid4().hex+'.json'),{'manifest_sha256':sha(manifest_path),'command':cmd,'action':action,'utc':datetime.now(timezone.utc).isoformat()})
+    failed=None
+    try:D.run(cmd,timeout=3450,output=operation/('local-service-'+str(time.time_ns())+'.txt'))
+    except (RuntimeError,subprocess.SubprocessError) as error:failed=error
+    new=[r for r in queue_attempts(operation,manifest_path) if r['binding']['unit'] not in before]
+    need(len(new)==1 and new[0]['action']==action,'actual shared queue invocation unavailable or ambiguous')
+    row=new[0];unit=row['binding']['unit'];native_terminal(unit)
+    return unit,failed
+
 def dispatch(command,path):
     local_checkout_owner()
     os.umask(0o077)
@@ -511,17 +678,22 @@ def dispatch(command,path):
     if command!='upgrade-local':return activation_worker(path,recover=command=='recover-local')
     plan,_=bound_file(path,'ar-local-owner-local-upgrade-v1');commits(plan)
     source,site_source,operation=plan_paths(plan)
-    need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
     existing=list(operation.glob('local-activation-*.json')) if operation.exists() else []
     need(len(existing)<=1,'ambiguous existing local manifests')
     if existing:
         manifest_path=existing[0];manifest,_=bound_file(manifest_path,'ar-local-owner-local-activation-v1')
         need(manifest['plan_sha256']==sha(path),'existing local activation belongs to different plan')
+        # Never require remote main for retained recovery. Bind both original
+        # sealed local source trees and exact rollback bundles, not new heads.
+        need(D.clean_commit(source)==manifest['target_commit'] and D.source_files(source)==manifest['maps']['producer_candidate']
+             and D.clean_commit(site_source)==manifest['site_target_commit'] and D.source_files(site_source)==manifest['maps']['site_candidate'],
+             'retained sealed source identity differs')
+        controlled_authority(manifest,source)
     else:
+        need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
+        control,deviations=controlled_authority(plan,source)
         need(D.clean_commit(PRODUCTION)==plan['previous_commit'] and D.clean_commit(SITE)==plan['site_previous_commit'],'actual deployed predecessor differs')
         canary,payload=selected_canary(plan,source,operation)
-        # Fail before bundle preparation if required receipts are unavailable;
-        # the ordinary action-time worker performs the full semantic checks once.
         ci=read(checked(plan['ci']));app=read(checked(plan['app']))
         need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
              and app.get('producer_commit')==plan['target_commit'] and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],
@@ -534,32 +706,29 @@ def dispatch(command,path):
         created=datetime.now(timezone.utc);expires=min(created+timedelta(hours=6),deadline(created,extension));need(expires>created,'actual activation window expired')
         manifest={**plan,'schema':'ar-local-owner-local-activation-v1','plan_sha256':sha(path),'maps':maps,'code_recovery':recovery,
                   'protected_files':canary['protected_files'],'publication_controls':canary['publication_controls'],'rollback_contract':canary['rollback_contract'],
-                  'canary':record(operation/'canary.json'),'interpreter':interpreter_binding(),'created_at':created.isoformat(),'expires_at':expires.isoformat()}
+                  'canary':record(operation/'canary.json'),'interpreter':interpreter_binding(),'created_at':created.isoformat(),'expires_at':expires.isoformat(),
+                  'controlled':control,'deviations':deviations,'command':[sys.executable,'-B',str(source/'pi_cdr_quality_activate.py'),'upgrade-local','--plan',str(path)]}
         body=(json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode();digest=hashlib.sha256(body).hexdigest()
         manifest_path=operation/('local-activation-'+digest+'.json');private_write(manifest_path,manifest)
     work=operation/'transaction';terminal=work/'result.json'
-    unit='ar-local-owner-local-'+sha(manifest_path)[:24]+'.service'
+    prior=latest_attempt(operation,manifest_path)
+    if prior:native_terminal(prior['binding']['unit'])
     if terminal.exists():
-        accepted=terminal_admission(work,unit)
+        need(prior is not None,'actual terminal has no native queue invocation')
+        accepted=terminal_admission(work,prior['binding']['unit'])
         if accepted is not None:return accepted
-        # The exact prior unit is closed but its own durable manual lease
-        # remains. Resume only the existing inverse/final release path.
     recovering=(work/'intent.json').exists()
-    if recovering:native_terminal(unit)
-    need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');execpath=Path(manifest['interpreter']['path']);script=safe_path(source/'pi_cdr_quality_activate.py');manifest_path=safe_path(manifest_path)
-    # No retained root foundation, no SSH changes, no nested queue lease.
-    action='recover-local' if recovering else 'upgrade-local-worker'
-    if not recovering:D.activation_admission(manifest)
-    final=f'{execpath} -B {script} recover-local --plan {manifest_path}'
-    cmd=['sudo','-n','/usr/bin/systemd-run','--wait','--pipe','--collect',f'--unit={unit}',
-         '--property=User=pi',f'--property=WorkingDirectory={source}','--property=KillMode=control-group',
-         '--property=RuntimeMaxSec=1800','--property=TimeoutStopSec=900','--property=CPUQuota=200%','--property=IOWeight=10']
-    if not recovering:cmd.append(f'--property=ExecStopPost={final}')
-    cmd += [str(execpath),'-B',str(script),action,'--plan',str(manifest_path)]
-    D.run(['sudo','-n','-l','--',*cmd[2:]],timeout=10)
-    failed=None
-    try:D.run(cmd,timeout=2760,output=operation/('local-service-'+str(time.time_ns())+'.txt'))
-    except RuntimeError as error:failed=error
+    if not recovering:
+        # A previously prepared but never admitted forward plan must still
+        # use current GitHub main. Retained inverse never consults remote main.
+        need(D.main_commit(source)==manifest['target_commit'] and site_main(site_source)==manifest['site_target_commit'],'authoritative main advanced')
+        D.activation_admission(manifest)
+    need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs')
+    unit,failed=queue_submit(manifest,manifest_path,'recover-local' if recovering else 'upgrade-local-worker')
+    if failed is not None and not recovering and (work/'intent.json').exists() and (not terminal.exists() or terminal_admission(work,unit) is None):
+        # One actual recovery invocation after exact original unit closure,
+        # never a second forward switch. Manual lease retains protection.
+        unit,failed=queue_submit(manifest,manifest_path,'recover-local');recovering=True
     accepted=terminal_admission(work,unit,record_forward=failed is None and not recovering)
     if accepted is None:
         raise RuntimeError('actual local terminal/owned manual lease closure unproven; retain intent for recovery') from failed

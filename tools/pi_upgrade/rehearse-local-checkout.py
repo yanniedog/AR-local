@@ -110,7 +110,16 @@ def main():
             need(libc.inotify_add_watch(fd,os.fsencode(repo),0x00000008)>=0,'native close-write watch unavailable')
             release.write(work/'forward-producer-checkout-intent.json',{'repo':str(repo),'commit':a.target,'index_lock_absent_at_ns':time.time_ns()})
             with (work/'interrupted-checkout.log').open('xb') as log:
-                proc=subprocess.Popen(activate.local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',a.target,owner=pi),env=activate.ENV,cwd='/',stdin=subprocess.DEVNULL,stdout=log,stderr=log,close_fds=True)
+                # Exact source commit was validated above; use the shared ordinary
+                # checkout argv and confirm the privileged wrapper and fixed command.
+                argv=activate.local_git_args(repo,'checkout','--no-overwrite-ignore','--detach',a.target,owner=pi)
+                need(argv[:10]==['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
+                     '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all','--','/usr/bin/git'] and
+                     argv[-6:]==['-C',str(repo),'checkout','--no-overwrite-ignore','--detach',a.target],
+                     'actual ordinary checkout argv differs')
+                # ENV is the fixed imported Git environment, never caller environment;
+                # no shell evaluation, no inherited descriptors or stdin.
+                proc=subprocess.Popen(argv,env=activate.ENV,cwd='/',stdin=subprocess.DEVNULL,stdout=log,stderr=log,shell=False,close_fds=True)
                 observer.worker_active=True;pidfd=os.pidfd_open(proc.pid)
                 until=time.monotonic()+10
                 while time.monotonic()<until and proc.poll() is None and observed is None:
