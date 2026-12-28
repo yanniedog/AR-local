@@ -10,7 +10,7 @@ test "${GITHUB_ACTIONS:-}" = true
 test "${GITHUB_REPOSITORY:-}" = yanniedog/AR-local
 case "${GITHUB_EVENT_NAME:-}:${GITHUB_REF:-}" in
   pull_request:refs/pull/*/merge|push:refs/heads/main|workflow_dispatch:refs/heads/main|push:refs/heads/rehearsal/pi-arm64-20261228) ;;
-  *) echo 'HOLD: unexpected native acquisition event/ref' >&2; exit 2 ;;
+  *) echo 'HOLD: unexpected actual workflow event/ref' >&2; exit 2 ;;
 esac
 test "$(uname -m)" = aarch64
 test "$(cat /proc/1/comm)" = systemd
@@ -43,8 +43,11 @@ cmp "$out/native-queue-src/pi-shared-task" /usr/local/bin/pi-shared-task
 # Same genuine baseline source and public network collection, on native ARM.
 # Environment stripped; no GitHub token, owner credential, publisher or private data.
 cd "$prod"
+capture_limit=$((8*1024*1024*1024))
+reserve=$((3*1024*1024*1024))
 free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
-test "$free" -ge 5368709120
+printf 'native capture preflight free_bytes=%s scoped_logical_limit=%s minimum_reserve=%s\n' "$free" "$capture_limit" "$reserve"
+test "$free" -ge "$((2*capture_limit+reserve))"
 clean=(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 TZ=Australia/Hobart AR_LOCAL_PORTABLE_ROOT="$R" AR_LOCAL_DATA_ROOT="$data")
 # Use the exact predecessor project dependency declaration; Ubuntu system jsonschema 4.10.3 is below its >=4.23 requirement.
 venv="$out/native-producer-venv"
@@ -65,6 +68,10 @@ for schema in schemas.values(): Draft202012Validator.check_schema(schema)
 _registry(schemas)
 print("native production import preflight PASS", "jsonschema="+version("jsonschema"), "referencing="+version("referencing"), "zstandard="+version("zstandard"), "Pillow="+version("Pillow"), "contract_sha256="+contract_sha256(),flush=True)
 PYIMPORT
+free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
+needed=$((2*capture_limit+reserve))
+printf 'native immediate pre-GET storage free_bytes=%s required_bytes=%s logical_limit=%s reserve=%s\n' "$free" "$needed" "$capture_limit" "$reserve"
+test "$free" -ge "$needed"
 timeout --signal=TERM --kill-after=120s "$capture_budget" "${clean[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 2400 -- "${clean[@]}" "$producer_python" -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8 &
 capture_pid=$!
 verify_capture_terminal() {
@@ -84,9 +91,10 @@ capture_failure_cleanup() {
 trap capture_failure_cleanup EXIT
 while kill -0 "$capture_pid" 2>/dev/null; do
   free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
-  bytes=$(du -sb "$data" | cut -f1)
-  if [[ "$free" -lt 3221225472 || "$bytes" -gt 2147483648 ]]; then
-    echo 'HOLD: native capture storage reserve/cap'; exit 2
+  bytes=$(du -sb --count-links "$data" | cut -f1)
+  needed=$((bytes+reserve))
+  if [[ "$free" -lt "$needed" || "$bytes" -gt "$capture_limit" ]]; then
+    printf 'HOLD: native capture storage bytes=%s logical_limit=%s host_free=%s required_copy_plus_reserve=%s\n' "$bytes" "$capture_limit" "$free" "$needed" >&2; exit 2
   fi
   sleep 10
 done
@@ -97,6 +105,7 @@ set -e
 trap - EXIT
 verify_capture_terminal || { echo "HOLD: native capture terminal queue/cgroup not proved" >&2; exit 2; }
 echo "native capture terminal queue empty; no active queue units"
+printf 'native capture terminal storage logical_bytes=%s host_free=%s cap=%s reserve=%s\n' "$(du -sb --count-links "$data" | cut -f1)" "$(df -PB1 "$data" | awk 'NR==2 {print $4}')" "$capture_limit" "$reserve"
 if [[ "$capture_rc" != 0 ]]; then echo "HOLD: native capture exit=$capture_rc" >&2; exit 2; fi
 # Queue terminal and source bytes stable before transfer. No new ingest in guest.
 "${clean[@]}" "$producer_python" -B - "$data" "$out/native-selected.json" <<'PY'

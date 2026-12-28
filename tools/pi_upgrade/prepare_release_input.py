@@ -76,6 +76,10 @@ def main():
     try:
         value,source=build(a.bundle,a.bundle_sha256,a.commit,a.destination,a.project)
         with a.descriptor.open('x',encoding='utf-8') as f:json.dump(value,f,sort_keys=True,separators=(',',':'));f.write('\n');f.flush();os.fsync(f.fileno())
-        print(json.dumps({'result':'EXACT_IMMUTABLE_RELEASE_INPUT','commit':a.commit,'project':a.project,'source_files':len(source),'all_files':len(value['files']),'descriptor_sha256':release.sha(a.descriptor)},sort_keys=True));return 0
+        print(json.dumps({'schema':'ar-local-bundle-import-closure-v1','result':'EXACT_IMMUTABLE_RELEASE_INPUT','commit':a.commit,'project':a.project,
+            'bundle_sha256':a.bundle_sha256,'object_closure':'FRESH_STANDALONE_IMPORT_VERIFIED',
+            'source_files':len(source),'all_files':len(value['files']),
+            'source_files_sha256':hashlib.sha256(json.dumps(source,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
+            'descriptor_sha256':release.sha(a.descriptor)},sort_keys=True));return 0
     except (ValueError,OSError,subprocess.SubprocessError) as e:print(json.dumps({'result':'HOLD','reason':str(e)}));return 2
 if __name__=='__main__':raise SystemExit(main())

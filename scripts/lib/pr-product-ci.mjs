@@ -159,16 +159,24 @@ export function readProductCi(prNumber, { repository, api = githubApi, expectedH
     if (files.length !== meta.changedFiles) throw new Error('Changed-file list incomplete; cannot determine applicable product CI');
     let genuineEvidence;
     if (requestsGenuinePiRoute(files)) {
-      const compare=api(`${prefix}/compare/${meta.baseSha}...${meta.headSha}`);
-      if(!['ahead','identical'].includes(compare.status)||compare.merge_base_commit?.sha!==meta.baseSha||compare.base_commit?.sha!==meta.baseSha)throw new Error('Genuine upgrade base must be actual head ancestor');
       const commit=api(`${prefix}/git/commits/${meta.headSha}`);
       if(commit.sha!==meta.headSha||!SHA.test(commit.tree?.sha||''))throw new Error('Actual genuine target commit/tree unavailable');
+      let qualificationBase=meta.baseSha;
+      if(meta.merged===true){
+        const merged=api(`${prefix}/git/commits/${meta.mergeSha}`);
+        if(merged.sha!==meta.mergeSha||merged.tree?.sha!==commit.tree.sha||!Array.isArray(merged.parents)||
+          ![1,2].includes(merged.parents.length)||!SHA.test(merged.parents[0]?.sha||'')||
+          (merged.parents.length===2&&merged.parents[1]?.sha!==meta.headSha))throw new Error('Actual merged genuine tree/parent identity differs');
+        qualificationBase=merged.parents[0].sha;
+      }
+      const compare=api(`${prefix}/compare/${qualificationBase}...${meta.headSha}`);
+      if(!['ahead','identical'].includes(compare.status)||compare.merge_base_commit?.sha!==qualificationBase||compare.base_commit?.sha!==qualificationBase)throw new Error('Genuine upgrade base must be actual head ancestor');
       const tree=api(`${prefix}/git/trees/${commit.tree.sha}?recursive=1`);
       if(tree.sha!==commit.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree))throw new Error('Actual complete genuine tree unavailable');
-      genuineEvidence={ancestor:true,baseSha:meta.baseSha,headSha:meta.headSha,tree:tree.tree};
+      genuineEvidence={ancestor:true,baseSha:qualificationBase,headSha:meta.headSha,tree:tree.tree};
       if(requestsGenuinePiBootstrap(files)){
-        const previous=api(`${prefix}/git/commits/${meta.baseSha}`);
-        if(previous.sha!==meta.baseSha||!SHA.test(previous.tree?.sha||''))throw new Error('Actual bootstrap predecessor commit/tree unavailable');
+        const previous=api(`${prefix}/git/commits/${qualificationBase}`);
+        if(previous.sha!==qualificationBase||!SHA.test(previous.tree?.sha||''))throw new Error('Actual bootstrap predecessor commit/tree unavailable');
         const previousTree=api(`${prefix}/git/trees/${previous.tree.sha}?recursive=1`);
         if(previousTree.sha!==previous.tree.sha||previousTree.truncated!==false||!Array.isArray(previousTree.tree))throw new Error('Actual complete bootstrap predecessor tree unavailable');
         genuineEvidence.baseTree=previousTree.tree;

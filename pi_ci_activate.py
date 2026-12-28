@@ -199,15 +199,33 @@ def validate_local_recovery_approval(plan,sealed,qualification,approval):
     if (ref.get('sha256')!=plan['recovery_approval_sha256']
             or approval!=release.read(Path(ref['path']),ref['sha256'])
             or approval.get('schema')!='ar-local-local-code-rollback-v1'
-            or any(approval.get(k)!=plan[k] for k in ('target_commit','previous_commit','site_previous_commit'))
+            or any(approval.get(k)!=plan[k] for k in ('target_commit','previous_commit','site_target_commit','site_previous_commit'))
             or approval.get('generation_id')!=sealed.get('source_generation_id')
             or set(approval.get('evidence',{}))!={'producer_candidate','producer_predecessor','site_candidate','site_predecessor'}):
         raise ValueError('exact owner-approved local code-rollback binding missing')
-    for entry in approval['evidence'].values():
-        if set(entry)!={'path','sha256'} or not release.HEX.fullmatch(str(entry['sha256'])):
+    exact={
+        'producer_candidate':('ar-local','target_commit','release_manifest_sha256'),
+        'producer_predecessor':('ar-local','previous_commit','predecessor_manifest_sha256'),
+        'site_candidate':('website','site_target_commit','site_release_manifest_sha256'),
+        'site_predecessor':('website','site_previous_commit','site_predecessor_manifest_sha256')}
+    for name,entry in approval['evidence'].items():
+        if set(entry)!={'path','sha256','verification'} or not release.HEX.fullmatch(str(entry['sha256'])):
             raise ValueError('invalid local recovery evidence reference')
         path=release.protected(Path(entry['path']));worker_evidence_access(path)
         if release.sha(path)!=entry['sha256']:raise ValueError('local recovery evidence digest differs')
+        proof=entry['verification']
+        if set(proof)!={'path','sha256'} or not release.HEX.fullmatch(str(proof['sha256'])):
+            raise ValueError('actual standalone bundle import proof reference missing')
+        proof_path=release.protected(Path(proof['path']));worker_evidence_access(proof_path)
+        observed=release.read(proof_path,proof['sha256'])
+        project,commit_key,manifest_key=exact[name]
+        if (observed.get('schema')!='ar-local-bundle-import-closure-v1' or observed.get('result')!='EXACT_IMMUTABLE_RELEASE_INPUT'
+                or observed.get('object_closure')!='FRESH_STANDALONE_IMPORT_VERIFIED' or observed.get('project')!=project
+                or observed.get('commit')!=plan[commit_key] or observed.get('bundle_sha256')!=entry['sha256']
+                or observed.get('descriptor_sha256')!=plan[manifest_key] or not release.HEX.fullmatch(str(observed.get('source_files_sha256','')))
+                or type(observed.get('source_files')) is not int or observed['source_files']<=0
+                or type(observed.get('all_files')) is not int or observed['all_files']<observed['source_files']):
+            raise ValueError('actual complete standalone bundle import receipt differs')
 
 
 def validate_genuine_qualification(plan,sealed,qualification):
@@ -456,9 +474,31 @@ def monitored_worker(argv, binding, guard, output, observer, *, timeout=450):
                 time.sleep(.1)
             if process.returncode:
                 raise RuntimeError('bounded read-only worker failed')
-            if members(binding['cgroup']) - set(observer.excluded):
-                raise RuntimeError('worker exited with surviving descendants')
+            if time.monotonic()>=deadline or stream.tell()>8*1024**2:
+                raise RuntimeError('verification resource or deadline guard failed')
+            # A successful Git/native parent can exit immediately before its
+            # last child is reaped. Require natural zero within the existing
+            # deadline, rather than treating the first point sample as final.
+            pending=members(binding['cgroup'])-set(observer.excluded)
+            if pending:
+                initial=len(pending);started=time.monotonic();closure=min(deadline,started+3.0)
+                while pending and time.monotonic()<closure:
+                    observer.check();guard()
+                    if stream.tell()>8*1024**2:raise RuntimeError('verification resource or deadline guard failed')
+                    remaining=closure-time.monotonic()
+                    if remaining<=0:break
+                    time.sleep(min(0.05,remaining))
+                    pending=members(binding['cgroup'])-set(observer.excluded)
+                if time.monotonic()>closure:raise RuntimeError('natural child closure observation exceeded the worker deadline')
+                if stream.tell()>8*1024**2-512:raise RuntimeError('verification output reserve unavailable')
+                stream.write((json.dumps({'owned_descendants_at_parent_exit':initial,
+                    'owned_descendants_after_natural_wait':len(pending),
+                    'natural_wait_seconds':round(time.monotonic()-started,3)},sort_keys=True)+'\n').encode())
+                stream.flush()
+                if pending:raise RuntimeError('worker exited with surviving descendants after bounded natural closure')
             guard()
+            if time.monotonic()>=deadline or stream.tell()>8*1024**2:
+                raise RuntimeError('verification resource or deadline guard failed')
         finally:
             clean = kill_scope(binding['cgroup'], observer.excluded)
             observer.worker_active = False
@@ -722,7 +762,7 @@ def local_git_args(repo,*args,file_transport=False,owner=None):
     return ['/usr/bin/setpriv',f'--reuid={pi.pw_uid}',f'--regid={pi.pw_gid}',
             '--clear-groups','--no-new-privs','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all',
             '--','/usr/bin/git','--no-replace-objects','--no-optional-locks','--literal-pathspecs',
-            '-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','protocol.allow=never',
+            '-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','maintenance.auto=false','-c','gc.auto=0','-c','protocol.allow=never',
             '-c','protocol.file.allow='+('always' if file_transport else 'never'),'-C',str(repo),*map(str,args)]
 
 

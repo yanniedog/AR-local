@@ -212,7 +212,7 @@ def local_canonical_restore_checks(binding: dict, *, target: str, previous: str,
 def local_code_bundle_checks(binding: dict, *, target: str, previous: str, site_target: str,
                              site_previous: str, generation: str) -> None:
     """Original D-027 complete code bundles, never a claim of data/Drive restore."""
-    from pi_cdr_quality_activate_evidence import checked
+    from pi_cdr_quality_activate_evidence import checked,read
     from pi_cdr_quality_activate import git
     expected={'producer_candidate':target,'producer_predecessor':previous,
               'site_candidate':site_target,'site_predecessor':site_previous}
@@ -221,7 +221,12 @@ def local_code_bundle_checks(binding: dict, *, target: str, previous: str, site_
             or set(binding.get('evidence',{}))!=set(expected)):
         raise ValueError('exact local code rollback bundles missing')
     for name,commit in expected.items():
-        p=checked(binding['evidence'][name])
+        entry=binding['evidence'][name];p=checked(entry)
+        proof=read(checked(entry['verification']))
+        if (proof.get('schema')!='ar-local-bundle-import-closure-v1' or proof.get('result')!='EXACT_IMMUTABLE_RELEASE_INPUT'
+                or proof.get('object_closure')!='FRESH_STANDALONE_IMPORT_VERIFIED' or proof.get('commit')!=commit
+                or proof.get('bundle_sha256')!=entry['sha256'] or proof.get('project')!=('ar-local' if name.startswith('producer') else 'website')):
+            raise ValueError('actual complete standalone bundle import evidence differs')
         with p.open('rb') as f:
             if f.readline(128) not in (b'# v2 git bundle\n',b'# v3 git bundle\n'):raise ValueError('invalid actual standalone code bundle')
             total=0;heads=[]

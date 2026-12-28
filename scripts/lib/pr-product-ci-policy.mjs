@@ -48,7 +48,7 @@ export const PRODUCT_CI_WORKFLOWS = [
  * and trusted exact-head policy migration; not a fallback for mixed product PRs. */
 export const GENUINE_PI_PATHS = [
   'pi_ci_access.py', 'pi_ci_activate.py', 'pi_ci_install.py',
-  'pi_ci_release.py', 'pi_ci_snapshot.py', 'pi_ci_worker.py',
+  'pi_ci_release.py', 'pi_ci_snapshot.py', 'pi_ci_worker.py', 'pi_ci_resources.py',
   'pi_shared_queue_post_hooks.py', 'pi_cdr_quality_activate_checks.py',
   'genuine_app.py', 'genuine_source_binding.py',
   'tools/pi_upgrade/**',
@@ -71,203 +71,203 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
   bootstrapFiles: {
     ".github/workflows/app-ci.yml": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "154a6670e8de1944a7d01f6a2001bb8c6c459230",
       "prior_blob": "a75245aef0e350bc98273f3122aa20484d01c14d",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "154a6670e8de1944a7d01f6a2001bb8c6c459230",
+      "status": "modified",
+      "type": "blob"
     },
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "ce9c77a231d7d111a1835af438c9d4104561e89f",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "b95473491c2bebe4ddb9cc274ebea3f9b76ca03e",
+      "status": "added",
+      "type": "blob"
     },
     "genuine_app.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "4c84ee7b2a71f7b7e1ca606a24f8efe4b52d7e93",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "4c84ee7b2a71f7b7e1ca606a24f8efe4b52d7e93",
+      "status": "added",
+      "type": "blob"
     },
     "genuine_source_binding.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "af6b10a46ab4166bce7e96347a974e566f18454d",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "af6b10a46ab4166bce7e96347a974e566f18454d",
+      "status": "added",
+      "type": "blob"
     },
     "pi_cdr_quality_activate_checks.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "0deca124b7d4f594edb64942c1bcbb0421a3a561",
       "prior_blob": "66fee8e2c81f4ba3e913a614429e0822a42e1d8b",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "ddedc115f0f9c7671fcf27bb5a5927d4baa53440",
+      "status": "modified",
+      "type": "blob"
     },
     "pi_ci_access.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "5d58c93ea53b2178e256eaf6bde7a4e5233b0d97",
       "prior_blob": "607becf41d26547c2d8763be65838e9add106d4c",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "5d58c93ea53b2178e256eaf6bde7a4e5233b0d97",
+      "status": "modified",
+      "type": "blob"
     },
     "pi_ci_activate.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "c02280804822de934226ad5d873730defa3b56ad",
       "prior_blob": "9f35e0e6ade53665b6692ea9e8e1aee7b1dab060",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "7732195b7de6f76a2990685b2803f2435b0235bc",
+      "status": "modified",
+      "type": "blob"
     },
     "pi_ci_install.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "c5ae4753f7aa9bcf6e9dbd281492dd26640d5190",
       "prior_blob": "227b9bd0378f5bd1d606aa40e4fb80ed82698896",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "c5ae4753f7aa9bcf6e9dbd281492dd26640d5190",
+      "status": "modified",
+      "type": "blob"
     },
     "pi_ci_release.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "fa86d5592f16d2b674bb5984b9ebade1274f3860",
       "prior_blob": "544940a4c7da88febf08a673640329b1936303fa",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "fa86d5592f16d2b674bb5984b9ebade1274f3860",
+      "status": "modified",
+      "type": "blob"
     },
     "pi_ci_snapshot.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "6ec00bc9f15f4adcc5ff092bfb6d39eab8d97c83",
       "prior_blob": "fd4176a20dc0ec445fd22d4757e9b10683774484",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "6ec00bc9f15f4adcc5ff092bfb6d39eab8d97c83",
+      "status": "modified",
+      "type": "blob"
     },
     "pi_ci_worker.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "12297659eef1e5cf8e1312e20ae103d280bc1813",
       "prior_blob": "c34a448f1be69c72f3c1cc4bb36a90766d72f461",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "12297659eef1e5cf8e1312e20ae103d280bc1813",
+      "status": "modified",
+      "type": "blob"
     },
     "pi_shared_queue_post_hooks.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "modified",
-      "sha": "c71b436bd13b1764b92bdf4fcbb3643ae0ba3a59",
       "prior_blob": "e93014adf8329983afd7c604e3d405292b1dd715",
-      "prior_mode": "100644"
+      "prior_mode": "100644",
+      "sha": "c71b436bd13b1764b92bdf4fcbb3643ae0ba3a59",
+      "status": "modified",
+      "type": "blob"
     },
     "tools/pi_upgrade/README.md": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "7fa47c63c2ec7da2dca4d9d4a907b9294b1182a3",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "7fa47c63c2ec7da2dca4d9d4a907b9294b1182a3",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/capture-inventory.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "c0f679c440ebfc3d9bbd99653bc428272a7be1de",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "02e2e0f5375153167243200f53344b731bf6e3b5",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/guest-rehearsal.sh": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "9932efdaf16415024a0cce01cf9d1d624261557a",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "9932efdaf16415024a0cce01cf9d1d624261557a",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/native-acquire.sh": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "463d961fdfdbb9742f63f19f185d10f357b25b67",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "cec12ca8135b897e35f64b53f3e8d660798b88b6",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/observe-app-revision.cjs": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "e8c518a0ce1c517a54e22f74a83fabb50c677a1e",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "e8c518a0ce1c517a54e22f74a83fabb50c677a1e",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/pi_upgrade.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "5cb8ff8c429cfa72db7f75e1e232e9419970952a",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "5cb8ff8c429cfa72db7f75e1e232e9419970952a",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/prepare_release_input.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "3d1d55f74a3a142aba275487e8ea2908b316288d",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "5b75cacbef19ffdb3d734eec919baf721f1d2515",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/public_core.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "42ca329e9b743d417b2a068246b91a8d1b3ec79e",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "42ca329e9b743d417b2a068246b91a8d1b3ec79e",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/rehearsal_service.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "cb8cba0b79392998237696acd07dc559597eb0d9",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "cb8cba0b79392998237696acd07dc559597eb0d9",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/rehearse-arm64.sh": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "f11dd0e677d1db1ff656e573f70e0486f17ccc2b",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "c934dda615bdd44e06bbdb09bd0e7285bd318593",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/rehearse-local-checkout.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "286fe7af538b65f73d16fec27f75290716fc9d1a",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "a704602f4346af15ef26cc03fd6ae2a2ea1fc94f",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/retained_source.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "50344811c1b5635df583c5c0e2136af75fed8644",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "50344811c1b5635df583c5c0e2136af75fed8644",
+      "status": "added",
+      "type": "blob"
     },
     "tools/pi_upgrade/sandbox_boundary.py": {
       "mode": "100644",
-      "type": "blob",
-      "status": "added",
-      "sha": "94770b765a3c9e1c03ca30dbc2626c1035eca52e",
       "prior_blob": null,
-      "prior_mode": null
+      "prior_mode": null,
+      "sha": "94770b765a3c9e1c03ca30dbc2626c1035eca52e",
+      "status": "added",
+      "type": "blob"
     }
   },
   ordinaryPaths: [], // genuine ordinary source scope not yet admitted
@@ -275,12 +275,37 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "ce9c77a231d7d111a1835af438c9d4104561e89f"
+      "sha": "b95473491c2bebe4ddb9cc274ebea3f9b76ca03e"
+    },
+    "genuine_app.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4c84ee7b2a71f7b7e1ca606a24f8efe4b52d7e93"
+    },
+    "genuine_source_binding.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "af6b10a46ab4166bce7e96347a974e566f18454d"
+    },
+    "pi_cdr_quality_activate_checks.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ddedc115f0f9c7671fcf27bb5a5927d4baa53440"
+    },
+    "pi_ci_access.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5d58c93ea53b2178e256eaf6bde7a4e5233b0d97"
     },
     "pi_ci_activate.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "c02280804822de934226ad5d873730defa3b56ad"
+      "sha": "7732195b7de6f76a2990685b2803f2435b0235bc"
+    },
+    "pi_ci_install.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c5ae4753f7aa9bcf6e9dbd281492dd26640d5190"
     },
     "pi_ci_release.py": {
       "mode": "100644",
@@ -289,13 +314,28 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     },
     "pi_ci_resources.py": {
       "mode": "100644",
+      "sha": "5f21ab7c238f78a10461e32126399de975ff7b4b",
+      "type": "blob"
+    },
+    "pi_ci_snapshot.py": {
+      "mode": "100644",
       "type": "blob",
-      "sha": "5f21ab7c238f78a10461e32126399de975ff7b4b"
+      "sha": "6ec00bc9f15f4adcc5ff092bfb6d39eab8d97c83"
+    },
+    "pi_ci_worker.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "12297659eef1e5cf8e1312e20ae103d280bc1813"
+    },
+    "pi_shared_queue_post_hooks.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c71b436bd13b1764b92bdf4fcbb3643ae0ba3a59"
     },
     "tools/pi_upgrade/capture-inventory.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "c0f679c440ebfc3d9bbd99653bc428272a7be1de"
+      "sha": "02e2e0f5375153167243200f53344b731bf6e3b5"
     },
     "tools/pi_upgrade/guest-rehearsal.sh": {
       "mode": "100644",
@@ -305,7 +345,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "tools/pi_upgrade/native-acquire.sh": {
       "mode": "100644",
       "type": "blob",
-      "sha": "463d961fdfdbb9742f63f19f185d10f357b25b67"
+      "sha": "cec12ca8135b897e35f64b53f3e8d660798b88b6"
     },
     "tools/pi_upgrade/observe-app-revision.cjs": {
       "mode": "100644",
@@ -316,6 +356,11 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "type": "blob",
       "sha": "5cb8ff8c429cfa72db7f75e1e232e9419970952a"
+    },
+    "tools/pi_upgrade/prepare_release_input.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5b75cacbef19ffdb3d734eec919baf721f1d2515"
     },
     "tools/pi_upgrade/public_core.py": {
       "mode": "100644",
@@ -330,12 +375,12 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "tools/pi_upgrade/rehearse-arm64.sh": {
       "mode": "100644",
       "type": "blob",
-      "sha": "f11dd0e677d1db1ff656e573f70e0486f17ccc2b"
+      "sha": "c934dda615bdd44e06bbdb09bd0e7285bd318593"
     },
     "tools/pi_upgrade/rehearse-local-checkout.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "286fe7af538b65f73d16fec27f75290716fc9d1a"
+      "sha": "a704602f4346af15ef26cc03fd6ae2a2ea1fc94f"
     },
     "tools/pi_upgrade/retained_source.py": {
       "mode": "100644",
@@ -362,7 +407,8 @@ function namesOf(files) {
 }
 export function requestsGenuinePiRoute(files) {
   const names=namesOf(files),a=GENUINE_PI_ADMISSION;
-  return names.some(name=>GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||Object.hasOwn(a.bootstrapFiles,name));
+  return requestsGenuinePiBootstrap(files) || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
+    (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||Object.hasOwn(a.bootstrapFiles,name)||Object.hasOwn(a.closure,name)));
 }
 export function requestsGenuinePiBootstrap(files) {
   const expected=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles);

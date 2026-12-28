@@ -3,7 +3,7 @@
 import hashlib,json,os,stat,sys
 from pathlib import Path
 
-LIMIT=2*1024**3
+LIMIT=8*1024**3
 MAX_FILES=150000
 MAX_RECEIPT=64*1024**2
 def require(x,msg):
