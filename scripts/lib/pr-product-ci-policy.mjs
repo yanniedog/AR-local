@@ -73,7 +73,7 @@ export const GENUINE_PI_WORKFLOW = {
   // dependency scope above. Dependency-only paths are NOT admitted: they
   // fail closed in getApplicableProductCi before any app-ci is omitted.
   paths: [
-    'cdr_quality_cache.py', 'pi_cdr_quality_activate.py', 'pi_cdr_quality_activate_checks.py',
+    'pi_cdr_quality_activate.py', 'pi_cdr_quality_activate_checks.py',
     'pi_cdr_quality_local_checkout.py', 'pi_cdr_quality_local_upgrade.py',
     'pi_ci_release.py', 'pi_ci_resources.py', 'genuine_app.py',
     'tools/pi_upgrade/**', '.github/workflows/arm64-pi-upgrade-rehearsal.yml',
@@ -93,7 +93,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": "07173c7a021e6608befb57967257b5df86184312",
       "prior_mode": "100644",
-      "sha": "7cd5ba8708106522b9ccea0abde33263532d2ed8",
+      "sha": "3cda8d433d7672de22bd16b0e8cd25937724c2fc",
       "status": "modified",
       "type": "blob"
     },
@@ -132,7 +132,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "7cd5ba8708106522b9ccea0abde33263532d2ed8"
+      "sha": "3cda8d433d7672de22bd16b0e8cd25937724c2fc"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
