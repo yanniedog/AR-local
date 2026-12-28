@@ -45,7 +45,7 @@ reserve=$((3*1024*1024*1024))
 free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
 printf 'native capture preflight free_bytes=%s scoped_logical_limit=%s minimum_reserve=%s\n' "$free" "$capture_limit" "$reserve"
 test "$free" -ge "$((2*capture_limit+reserve))"
-clean=(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 TZ=Australia/Hobart AR_LOCAL_PORTABLE_ROOT="$R" AR_LOCAL_DATA_ROOT="$data")
+clean=(env -i PATH=/usr/local/lib/ar-rehearsal-node24/bin:/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 TZ=Australia/Hobart AR_LOCAL_PORTABLE_ROOT="$R" AR_LOCAL_DATA_ROOT="$data")
 # Use the exact predecessor project dependency declaration; Ubuntu system jsonschema 4.10.3 is below its >=4.23 requirement.
 venv="$out/native-producer-venv"
 test ! -e "$venv" && test ! -L "$venv"
@@ -59,6 +59,10 @@ import inspect
 import cdr_daily, cdr_outputs, cdr_clean_export, app_payload_build, pi_cdr_quality_activate
 from cdr_domain.contract_validation import load_schemas, _registry, contract_sha256
 from jsonschema import Draft202012Validator
+from app_payload_bank_history_ready_asset import node_runtime,compiler_identity
+assert node_runtime()=="/usr/local/lib/ar-rehearsal-node24/bin/node"
+compiler,identity=compiler_identity()
+print("native actual production compiler identity",identity,flush=True)
 schemas=load_schemas()
 assert "registry" in inspect.signature(Draft202012Validator).parameters
 for schema in schemas.values(): Draft202012Validator.check_schema(schema)

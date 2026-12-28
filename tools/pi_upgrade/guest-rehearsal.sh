@@ -81,6 +81,10 @@ import inspect
 import cdr_daily, cdr_outputs, cdr_clean_export, app_payload_build, pi_cdr_quality_activate
 from cdr_domain.contract_validation import load_schemas, _registry, contract_sha256
 from jsonschema import Draft202012Validator
+from app_payload_bank_history_ready_asset import node_runtime,compiler_identity
+assert node_runtime()=="/usr/bin/node"
+compiler,identity=compiler_identity()
+print("guest actual predecessor production compiler identity",identity,flush=True)
 schemas=load_schemas()
 assert "registry" in inspect.signature(Draft202012Validator).parameters
 for schema in schemas.values(): Draft202012Validator.check_schema(schema)
