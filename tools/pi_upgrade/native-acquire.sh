@@ -19,11 +19,11 @@ test "$(realpath "$out")" = "$out"
 test "$(dirname "$out")" = "$(realpath "$RUNNER_TEMP")"
 [[ "$(basename "$out")" =~ ^ar-arm64-rehearsal\.[a-zA-Z0-9]+$ ]]
 R=/srv/ar-local; prod=$R/AR-local; data=$R/data
-for p in "$R" /etc/ar-local /var/lib/ar-local-drive-backup/credentials /usr/local/lib/shared-pi-queue /usr/local/bin/pi-shared-task /var/lib/shared-pi-queue; do
+for p in "$R" /etc/ar-local /var/lib/ar-local-drive-backup/credentials /var/lib/ar-local-day-archives /usr/local/lib/shared-pi-queue /usr/local/bin/pi-shared-task /var/lib/shared-pi-queue; do
   test ! -e "$p" && test ! -L "$p"
 done
-sudo -n apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-referencing python3-venv python3-zstandard python3-pil python3-cryptography tzdata
-sudo -n install -d -o "$(id -u)" -g "$(id -g)" -m 0700 "$R" "$data" "$data/runs" "$data/state" /var/lib/shared-pi-queue
+sudo -n apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync rclone python3-jsonschema python3-referencing python3-venv python3-zstandard python3-pil python3-cryptography tzdata
+sudo -n install -d -o "$(id -u)" -g "$(id -g)" -m 0700 "$R" "$data" "$data/runs" "$data/state" "$R/canary" /var/lib/shared-pi-queue
 git -C "$repo" -c core.hooksPath=/dev/null worktree add --detach "$prod" "$previous"
 test "$(git -C "$prod" rev-parse HEAD)" = "$previous"
 test -z "$(git -C "$prod" status --porcelain --untracked-files=all)"
@@ -65,6 +65,47 @@ for schema in schemas.values(): Draft202012Validator.check_schema(schema)
 _registry(schemas)
 print("native production import preflight PASS", "jsonschema="+version("jsonschema"), "referencing="+version("referencing"), "zstandard="+version("zstandard"), "Pillow="+version("Pillow"), "contract_sha256="+contract_sha256(),flush=True)
 PYIMPORT
+# Real predecessor local archive path used by normal evening capture. No production spool, Drive or credentials.
+archive_env=$("${clean[@]}" "$producer_python" -B - "$capture_budget" <<'PYARCHIVE'
+import os,stat,sys
+from datetime import datetime,timedelta
+from pathlib import Path
+from ar_local_ingest_schedule import DAILY_INGEST_TZ
+from pi_daily_cdr_day_archive import in_quiet_window
+from pi_evening_ingest import configure_local_archive
+from pi_daily_cdr_day_archive_transport import DayArchiveRclone
+now=datetime.now(DAILY_INGEST_TZ)
+quiet=now.replace(hour=0,minute=30,second=0,microsecond=0)
+if quiet<=now: quiet+=timedelta(days=1)
+assert not in_quiet_window(now) and (quiet-now).total_seconds()>int(sys.argv[1])+120, "local archive window too short before source GET"
+assert not Path('/etc/ar-local').exists() and not Path('/var/lib/ar-local-drive-backup/credentials').exists()
+rclone=Path('/usr/bin/rclone');st=rclone.lstat()
+assert rclone.resolve()==rclone and stat.S_ISREG(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022 and os.access(rclone,os.X_OK)
+root=configure_local_archive(now.date().isoformat())
+assert root.parent==Path('/srv/ar-local/canary') and root.resolve()==root and root.stat().st_uid==os.geteuid()
+spool=root/'spool'
+spool.mkdir(mode=0o700)
+for name in ('requests','work','verify','locks','meta','blocked'):
+ p=spool/name;p.mkdir(mode=0o700)
+ assert p.resolve()==p and p.stat().st_uid==os.geteuid() and os.access(p,os.R_OK|os.W_OK|os.X_OK)
+env=root/'config/day-archive.env';conf=root/'config/rclone.conf'
+assert env.resolve()==env and conf.resolve()==conf
+assert conf.read_text()=='[evening]\ntype = local\n'
+assert os.environ['AR_LOCAL_DAY_ARCHIVE_SPOOL']==str(spool) and os.environ['RCLONE_CONFIG']==str(conf)
+backend=DayArchiveRclone(conf,os.environ['AR_LOCAL_DAY_ARCHIVE_REMOTE'],'')
+assert backend.local_backend and backend.remote==f'evening:{root}/archive/daily-cdr-raw-records'
+backend.ensure_folder()
+destination=root/'archive/daily-cdr-raw-records'
+assert destination.resolve()==destination and destination.is_dir() and destination.stat().st_uid==os.geteuid()
+print(env)
+PYARCHIVE
+)
+archive_root=$(dirname "$(dirname "$archive_env")")
+test "$(realpath "$archive_env")" = "$archive_env"
+test "$(dirname "$archive_root")" = "$R/canary"
+test "$(stat -c %d "$data")" = "$(stat -c %d "$archive_root")"
+clean+=(AR_LOCAL_DAY_ARCHIVE_ENV="$archive_env")
+echo "native genuine isolated local rclone archive preflight PASS; no Drive or credentials"
 free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
 needed=$((2*capture_limit+reserve))
 printf 'native immediate pre-GET storage free_bytes=%s required_bytes=%s logical_limit=%s reserve=%s\n' "$free" "$needed" "$capture_limit" "$reserve"
@@ -88,12 +129,12 @@ capture_failure_cleanup() {
 trap capture_failure_cleanup EXIT
 while kill -0 "$capture_pid" 2>/dev/null; do
   free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
-  measurement=$(timeout --signal=TERM --kill-after=5s 30s "${clean[@]}" /usr/bin/python3 -B "$repo/tools/pi_upgrade/capture-inventory.py" measure-live "$data" "$capture_limit") || { echo "HOLD: mutable capture size measurement failed" >&2; exit 2; }
+  measurement=$(timeout --signal=TERM --kill-after=5s 30s "${clean[@]}" /usr/bin/python3 -B "$repo/tools/pi_upgrade/capture-inventory.py" measure-live "$data" "$capture_limit" "$archive_root") || { echo "HOLD: mutable capture size measurement failed" >&2; exit 2; }
   read -r bytes vanished extra <<< "$measurement"
   [[ "$bytes" =~ ^[0-9]+$ && "$vanished" =~ ^[0-9]+$ && -z "${extra:-}" ]] || { echo "HOLD: invalid mutable capture measurement" >&2; exit 2; }
   if [[ "$vanished" -gt 0 ]]; then
     printf 'native mutable inventory logical_bytes=%s vanished_temp_entries=%s (not frozen)\n' "$bytes" "$vanished"
-    repeat=$(timeout --signal=TERM --kill-after=5s 30s "${clean[@]}" /usr/bin/python3 -B "$repo/tools/pi_upgrade/capture-inventory.py" measure-live "$data" "$capture_limit") || { echo "HOLD: mutable capture size repeat failed" >&2; exit 2; }
+    repeat=$(timeout --signal=TERM --kill-after=5s 30s "${clean[@]}" /usr/bin/python3 -B "$repo/tools/pi_upgrade/capture-inventory.py" measure-live "$data" "$capture_limit" "$archive_root") || { echo "HOLD: mutable capture size repeat failed" >&2; exit 2; }
     read -r repeat_bytes repeat_vanished repeat_extra <<< "$repeat"
     [[ "$repeat_bytes" =~ ^[0-9]+$ && "$repeat_vanished" =~ ^[0-9]+$ && -z "${repeat_extra:-}" ]] || { echo "HOLD: invalid mutable capture repeat" >&2; exit 2; }
     printf 'native mutable inventory repeat logical_bytes=%s vanished_temp_entries=%s (not frozen)\n' "$repeat_bytes" "$repeat_vanished"
@@ -114,7 +155,12 @@ set -e
 trap - EXIT
 verify_capture_terminal || { echo "HOLD: native capture terminal queue/cgroup not proved" >&2; exit 2; }
 echo "native capture terminal queue empty; no active queue units"
-printf 'native capture terminal storage logical_bytes=%s host_free=%s cap=%s reserve=%s\n' "$(du -sb --count-links "$data" | cut -f1)" "$(df -PB1 "$data" | awk 'NR==2 {print $4}')" "$capture_limit" "$reserve"
+data_bytes=$(du -sb --count-links -- "$data" | cut -f1)
+archive_bytes=$(du -sb --count-links -- "$archive_root" | cut -f1)
+free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
+bytes=$((data_bytes+archive_bytes))
+printf 'native capture terminal storage data_bytes=%s archive_bytes=%s logical_total=%s host_free=%s cap=%s reserve=%s\n' "$data_bytes" "$archive_bytes" "$bytes" "$free" "$capture_limit" "$reserve"
+test "$bytes" -le "$capture_limit" && test "$free" -ge "$reserve" || { echo "HOLD: frozen capture+archive storage bound" >&2; exit 2; }
 if [[ "$capture_rc" != 0 ]]; then echo "HOLD: native capture exit=$capture_rc" >&2; exit 2; fi
 # Queue terminal and source bytes stable before transfer. No new ingest in guest.
 "${clean[@]}" "$producer_python" -B - "$data" "$out/native-selected.json" <<'PY'
@@ -123,6 +169,8 @@ from pathlib import Path
 from pi_cdr_quality_activate import current_state,_selection_budget,_selected_pointer,require_canary_register
 from cdr_observation_selection import load_pointer_observation
 from app_payload_observation_gate import contract_coverage
+from pi_daily_cdr_day_archive import progress_path
+from pi_daily_cdr_day_archive_ingest import generation_progress, load_day_archive_env
 data,out=map(Path,sys.argv[1:])
 queue=json.loads(Path('/var/lib/shared-pi-queue/state.json').read_bytes())
 assert queue['jobs']==[] and not (data/'state/daily-ingest.lock').exists()
@@ -131,6 +179,10 @@ budget=_selection_budget();pointer=_selected_pointer(data,budget)
 selected=load_pointer_observation(data/'state',pointer,budget=budget);contract=selected['contract']
 assert selected['export_root']==exports and contract['generation_id']==generation and contract['observation_date']==date
 require_canary_register(contract_coverage(contract))
+load_day_archive_env()
+archive=generation_progress(progress_path(Path(os.environ['AR_LOCAL_DAY_ARCHIVE_SPOOL']))).get(f'{date}#{generation}')
+assert archive and archive.get('result')=='PASS' and archive.get('generation_id')==generation and isinstance(archive.get('sha256'),str) and len(archive['sha256'])==64
+print("native genuine local archive PASS", "generation="+generation, "sha256="+archive['sha256'], flush=True)
 value={k:contract[k] for k in ('generation_id','observation_date','observation_state','contract_digest','source_path')}
 value['ledger_event_digest']=selected['event']['event_digest']
 with out.open('x') as f:

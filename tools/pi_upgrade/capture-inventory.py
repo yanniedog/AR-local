@@ -49,7 +49,7 @@ def bounded_json(path,maximum):
     with path.open('rb') as f:raw=f.read(maximum+1)
     require(len(raw)<=maximum,'receipt bound exceeded')
     return raw,json.loads(raw)
-def measure_live(root,limit):
+def measure_live(root,limit,archive=None):
     """Bounded apparent-size observation of an actively mutating owned tree.
 
     Only a real ENOENT during entry discovery/stat/open is a transient loss.
@@ -62,7 +62,7 @@ def measure_live(root,limit):
     flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
     def temporary(name):
         return name.startswith(".") and (".copy-" in name or ".promote-" in name)
-    def walk(fd,depth,transient_scope=False):
+    def walk(fd,depth,transient_scope=False,archive_tree=False):
         nonlocal total,vanished,entries
         require(depth<=64,'live capture directory depth exceeds bound')
         here=os.fstat(fd)
@@ -72,7 +72,10 @@ def measure_live(root,limit):
             for entry in listing:
                 entries+=1
                 require(entries<=2*MAX_FILES+MAX_FILES,'live capture entry bound exceeded')
-                transient=transient_scope or temporary(entry.name)
+                # The dedicated archive output lifecycle legitimately creates/removes work,
+                # verification, request, metadata and local-rclone files. Source
+                # capture and archive config retain the stricter original rule.
+                transient=transient_scope or temporary(entry.name) or (archive_tree and depth==0 and entry.name in ("spool","archive"))
                 try: st=entry.stat(follow_symlinks=False)
                 except FileNotFoundError:
                     require(transient,"non-temporary live capture entry disappeared");vanished+=1;continue
@@ -81,7 +84,7 @@ def measure_live(root,limit):
                     try: child=os.open(entry.name,flags,dir_fd=fd)
                     except FileNotFoundError:
                         require(transient,"non-temporary live capture directory disappeared");vanished+=1;continue
-                    try: walk(child,depth+1,transient)
+                    try: walk(child,depth+1,transient,archive_tree)
                     finally: os.close(child)
                 else:
                     require(stat.S_ISREG(st.st_mode),'live capture entry type differs')
@@ -92,11 +95,17 @@ def measure_live(root,limit):
     fd=os.open(root,flags)
     try: walk(fd,0)
     finally: os.close(fd)
+    if archive is not None:
+        require(archive.is_absolute() and archive.resolve()==archive and archive.parent==Path("/srv/ar-local/canary") and archive.name.startswith("evening-gap-") and archive.is_dir() and not any(p.is_symlink() for p in (archive,*archive.parents)),"noncanonical local archive root")
+        if total<=limit:
+            fd=os.open(archive,flags)
+            try: walk(fd,0,archive_tree=True)
+            finally: os.close(fd)
     print(total,vanished,flush=True)
 def main():
     if sys.argv[1:2]==['measure-live']:
-        require(len(sys.argv)==4,'exact mutable measurement arguments required')
-        measure_live(Path(sys.argv[2]),int(sys.argv[3]));return
+        require(len(sys.argv) in (4,5),'exact mutable measurement arguments required')
+        measure_live(Path(sys.argv[2]),int(sys.argv[3]),Path(sys.argv[4]) if len(sys.argv)==5 else None);return
     mode,rootpath,receiptpath,*arg=sys.argv[1:]
     root,receipt=map(Path,(rootpath,receiptpath))
     if mode=='seal':
