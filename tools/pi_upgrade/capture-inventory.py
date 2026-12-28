@@ -49,7 +49,54 @@ def bounded_json(path,maximum):
     with path.open('rb') as f:raw=f.read(maximum+1)
     require(len(raw)<=maximum,'receipt bound exceeded')
     return raw,json.loads(raw)
+def measure_live(root,limit):
+    """Bounded apparent-size observation of an actively mutating owned tree.
+
+    Only a real ENOENT during entry discovery/stat/open is a transient loss.
+    The count is diagnostic, never a frozen inventory or proof of completeness.
+    The independent final inventory still requires exact stable files/hashes.
+    """
+    require(root.is_absolute() and root.resolve()==root and root.is_dir() and not any(p.is_symlink() for p in (root,*root.parents)),'noncanonical live capture root')
+    require(type(limit) is int and limit==LIMIT and os.geteuid()!=0,'invalid live capture scope')
+    total=0; vanished=0; entries=0
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+    def temporary(name):
+        return name.startswith(".") and (".copy-" in name or ".promote-" in name)
+    def walk(fd,depth,transient_scope=False):
+        nonlocal total,vanished,entries
+        require(depth<=64,'live capture directory depth exceeds bound')
+        here=os.fstat(fd)
+        require(stat.S_ISDIR(here.st_mode) and here.st_uid==os.geteuid(),'live capture directory owner/type differs')
+        total+=here.st_size
+        with os.scandir(fd) as listing:
+            for entry in listing:
+                entries+=1
+                require(entries<=2*MAX_FILES+MAX_FILES,'live capture entry bound exceeded')
+                transient=transient_scope or temporary(entry.name)
+                try: st=entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    require(transient,"non-temporary live capture entry disappeared");vanished+=1;continue
+                require(st.st_uid==os.geteuid(),'live capture entry owner differs')
+                if stat.S_ISDIR(st.st_mode):
+                    try: child=os.open(entry.name,flags,dir_fd=fd)
+                    except FileNotFoundError:
+                        require(transient,"non-temporary live capture directory disappeared");vanished+=1;continue
+                    try: walk(child,depth+1,transient)
+                    finally: os.close(child)
+                else:
+                    require(stat.S_ISREG(st.st_mode),'live capture entry type differs')
+                    total+=st.st_size
+                # An observed over-limit value is sufficient to stop, rather
+                # than continuing an expensive traversal of a mutating tree.
+                if total>limit:return
+    fd=os.open(root,flags)
+    try: walk(fd,0)
+    finally: os.close(fd)
+    print(total,vanished,flush=True)
 def main():
+    if sys.argv[1:2]==['measure-live']:
+        require(len(sys.argv)==4,'exact mutable measurement arguments required')
+        measure_live(Path(sys.argv[2]),int(sys.argv[3]));return
     mode,rootpath,receiptpath,*arg=sys.argv[1:]
     root,receipt=map(Path,(rootpath,receiptpath))
     if mode=='seal':
