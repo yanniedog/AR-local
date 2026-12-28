@@ -29,7 +29,11 @@ approval is required for the local-only code deployment.
 ```
 
 The command verifies exact producer and site main/predecessors, reuses the
-existing protected real-source canary when its observation is unchanged,
+existing protected real-source canary only when its exact scope and genuine
+queue/child closure proof are unchanged. A fresh canary runs through the same
+installed exclusive ordinary AR-local queue with the supported bounded protected
+child service and verified child/queue closure; it does not run outside
+admission. Then the command
 checks the exact current controlled runbook and latest recovery handoff, the
 owner-authorized local-only scope, actual merged-source/native/app evidence,
 and prepares complete paired standalone rollback bundles once. It submits

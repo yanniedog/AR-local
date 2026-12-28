@@ -74,7 +74,15 @@ def site_main(repo):
     need(len(rows)==2 and rows[1]=='refs/heads/main','cannot verify actual site main')
     return rows[0]
 
-def selected_canary(plan,source,operation):
+def canary_scope(plan,source,operation):
+    value={'target_commit':plan['target_commit'],'previous_commit':plan['previous_commit'],
+        'source':str(source),'production':str(PRODUCTION),'data':str(DATA),'operation':str(operation),
+        'window_authorization':plan.get('window_authorization'),'dispositions':plan.get('dispositions'),
+        'controlled':plan['controlled'],'owner_scope_authorization':plan['owner_scope_authorization'],
+        'interpreter':interpreter_binding()}
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+def selected_canary(plan,source,operation,plan_path):
     path=operation/'canary.json'
     disposition=plan.get('dispositions')
     if disposition:
@@ -82,13 +90,72 @@ def selected_canary(plan,source,operation):
         need(reviewed==source/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'
              and D.source_files(source).get(reviewed.relative_to(source).as_posix())==disposition['sha256'],'historical disposition is not exact reviewed source')
     if not path.exists():
-        ref=plan.get('window_authorization') or {}
-        args=argparse.Namespace(source=source,production=PRODUCTION,data_root=DATA,operation=operation,python=Path(sys.executable),
-            expected_commit=plan['target_commit'],local_only=True,dispositions=Path(plan['dispositions']['path']) if plan.get('dispositions') else None,
-            verified_cache=None,verified_cache_sha256=None,pressure_profile='legacy',hosted_quality=False,canary_minutes=90,
-            window_authorization=Path(ref['path']) if ref else None,window_authorization_sha256=ref.get('sha256'))
-        D.canary(args)
+        need(not operation.exists(),'retained incomplete canary operation requires exact review; no duplicate launch')
+        cmd=queue_launch_command(interpreter_binding()['path'],safe_path(source/'pi_cdr_quality_activate.py'),
+                                 'upgrade-local-canary',safe_path(plan_path),6000)
+        D.run(cmd,timeout=6750,output=operation.parent/('local-canary-queue-'+str(time.time_ns())+'.txt'))
     return validate_canary(plan,source,operation,path)
+
+def queue_launch_command(executable,script,action,path,runtime):
+    info=QUEUE.lstat();need(stat.S_ISREG(info.st_mode) and not QUEUE.is_symlink() and info.st_uid==0 and not info.st_mode&0o022 and os.access(QUEUE,os.X_OK),
+                           'installed trusted shared queue launcher unavailable')
+    need(not re.search(r'(?:ar-local-queue-task-|shared-pi-task-)[0-9a-f]{32}\.service',Path('/proc/self/cgroup').read_text()),
+         'outer dispatch must not nest an existing queue')
+    need((action=='upgrade-local-canary' and runtime==6000) or (action in ('upgrade-local-worker','recover-local') and runtime==2700),'exact local queue action/runtime differs')
+    return [str(QUEUE),'--project','ar-local','--resource','ar-local','--mode','exclusive','--cpu-slots','2',
+        '--max-runtime',str(runtime),'--wait-timeout','600','--',str(executable),'-B',str(script),action,'--plan',str(path)]
+
+def actual_canary_child(plan,source,operation,*,deadline):
+    marker=operation/'canary-unit.json'
+    if not marker.exists():return None
+    row=private_read(marker);unit=row.get('unit')
+    need(row.get('schema_version')==1 and row.get('source')==str(source) and row.get('operation')==str(operation)
+         and row.get('expected_commit')==plan['target_commit'] and re.fullmatch(r'ar-local-quality-canary-[0-9a-f]{12}\.service',unit or ''),
+         'actual protected canary unit identity differs')
+    group='/system.slice/'+unit
+    while True:
+        result=subprocess.run(['/usr/bin/systemctl','show',unit,'-p','Id','-p','LoadState','-p','ActiveState','-p','MainPID','-p','ControlGroup'],
+                              capture_output=True,text=True,timeout=10,check=False)
+        values=dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
+        need(values.get('Id')==unit and (result.returncode==0 or result.returncode==1 and values.get('LoadState')=='not-found'),
+             'actual protected canary unit observation unavailable')
+        cgroup=Path('/sys/fs/cgroup')/group.lstrip('/')
+        closed=values.get('LoadState') in ('loaded','not-found') and values.get('ActiveState') in ('inactive','failed') and values.get('MainPID')=='0' and values.get('ControlGroup','') in ('',group)
+        if closed:
+            if not cgroup.exists():return {'unit':unit,'manager':values}
+            try:
+                events=dict(line.split() for line in (cgroup/'cgroup.events').read_text().splitlines())
+                if events.get('populated')=='0' and not members(group):return {'unit':unit,'manager':values}
+            except FileNotFoundError:
+                if not cgroup.exists():return {'unit':unit,'manager':values}
+        need(time.monotonic()<deadline,'protected canary child closure not proved within admitting queue deadline')
+        time.sleep(min(1,max(0,deadline-time.monotonic())))
+
+def fresh_canary_worker(path):
+    plan,plan_sha=bound_file(path,'ar-local-owner-local-upgrade-v1');commits(plan)
+    source,site_source,operation=plan_paths(plan);binding=actual_queue_binding(idle=True)
+    need(binding['max_runtime']==6000 and not operation.exists(),'fresh exact admitted canary required')
+    controlled_authority(plan,source)
+    need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'],'exact current canary source required')
+    disposition=plan.get('dispositions')
+    if disposition:
+        reviewed=checked(disposition)
+        need(reviewed==source/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'
+             and D.source_files(source).get(reviewed.relative_to(source).as_posix())==disposition['sha256'],'historical disposition is not exact reviewed source')
+    ref=plan.get('window_authorization') or {}
+    args=argparse.Namespace(source=source,production=PRODUCTION,data_root=DATA,operation=operation,python=Path(sys.executable),
+        expected_commit=plan['target_commit'],local_only=True,dispositions=Path(plan['dispositions']['path']) if plan.get('dispositions') else None,
+        verified_cache=None,verified_cache_sha256=None,pressure_profile='legacy',hosted_quality=True,canary_minutes=90,
+        window_authorization=Path(ref['path']) if ref else None,window_authorization_sha256=ref.get('sha256'))
+    end=time.monotonic()+5900
+    try:D.canary(args)
+    finally:child=actual_canary_child(plan,source,operation,deadline=end)
+    need(child is not None and actual_queue_binding(idle=True)==binding,'actual canary closure/admitting claim differs')
+    canary=operation/'canary.json';actual=read(canary)
+    need(actual.get('schema')=='ar-local-quality-local-canary-v1' and actual.get('result')=='PASS_GENUINE_RETAINED_SOURCE' and actual.get('target_commit')==plan['target_commit'],'actual genuine canary did not qualify')
+    private_write(operation/'canary-queue.json',{'schema':'ar-local-owner-canary-queue-v1','original_plan_sha256':plan_sha,'scope_sha256':canary_scope(plan,source,operation),
+        'binding':binding,'child':child,'canary_sha256':sha(canary),'command':[sys.executable,*sys.argv]})
+    return {'result':'PASS','scope':'GENUINE_RETAINED_SOURCE_CANARY_ONLY'}
 
 def validate_canary(plan,source,operation,path):
     disposition=plan.get('dispositions')
@@ -97,6 +164,13 @@ def validate_canary(plan,source,operation,path):
         need(reviewed==source/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'
              and D.source_files(source).get(reviewed.relative_to(source).as_posix())==disposition['sha256'],'historical disposition is not exact reviewed source')
     canary=read(path)
+    queue=private_read(operation/'canary-queue.json');binding=queue['binding']
+    need(queue.get('schema')=='ar-local-owner-canary-queue-v1' and queue.get('canary_sha256')==sha(path)
+         and queue.get('scope_sha256')==canary_scope(plan,source,operation) and binding.get('max_runtime')==6000,'actual admitted canary queue proof differs')
+    native_terminal(binding['unit']);claims=private_read(QUEUE_STATE)
+    need(isinstance(claims.get('jobs'),list) and not any(j.get('unit')==binding['unit'] for j in claims['jobs']),'actual completed canary queue claim retained')
+    child=actual_canary_child(plan,source,operation,deadline=time.monotonic()+10)
+    need(child is not None and child['unit']==queue['child']['unit'],'actual canary child closure differs')
     need(canary.get('schema')=='ar-local-quality-local-canary-v1' and canary.get('result')=='PASS_GENUINE_RETAINED_SOURCE' and canary.get('target_commit')==plan['target_commit'] and 'tests' not in canary,'genuine retained-source canary unavailable')
     need(canary.get('window_authorization')==plan.get('window_authorization') and canary.get('dispositions')==(read(checked(disposition)) if disposition else {}),'canary window or reviewed dispositions differ')
     from pi_cdr_quality_resources import require_receipt
@@ -196,7 +270,7 @@ def actual_queue_binding(*,idle=False):
     need(len(rows)==1,'actual queue claim not unique')
     job=rows[0];pid=job.get('pid')
     need(job.get('project')=='ar-local' and job.get('mode')=='exclusive' and job.get('state')=='running'
-         and job.get('resources')==['ar-local'] and job.get('cpu_slots')==2 and job.get('boot_id')==boot()
+         and job.get('resources')==['ar-local'] and job.get('cpu_slots')==2 and job.get('max_duration_seconds') in (2700,6000) and job.get('boot_id')==boot()
          and type(pid) is int and pid==os.getppid() and job.get('cgroup')==group and job.get('start_ticks')==ticks(pid)
          and re.fullmatch('[0-9a-f]{32}',job.get('invocation_id','')),'actual admitting exclusive AR-local queue identity differs')
     status=D.run(['/usr/bin/systemctl','show',unit,'-p','Id','-p','MainPID','-p','InvocationID','-p','ControlGroup','-p','ActiveState','-p','LoadState'],timeout=10)
@@ -206,12 +280,12 @@ def actual_queue_binding(*,idle=False):
          'actual admitting systemd invocation differs')
     actual=members(group);need({pid,os.getpid()}<=actual and (not idle or actual=={pid,os.getpid()}),'actual queue scope membership differs')
     return {'unit':unit,'cgroup':group,'owner_pid':pid,'owner_ticks':job['start_ticks'],'boot_id':job['boot_id'],
-            'invocation_id':job['invocation_id'],'job_id':job['id'],'sequence':job['sequence']}
+            'invocation_id':job['invocation_id'],'job_id':job['id'],'sequence':job['sequence'],'max_runtime':job['max_duration_seconds']}
 
 def queue_attempt(operation,manifest_sha,action):
     binding=actual_queue_binding(idle=True)
     p=operation/('queue-attempt-'+binding['unit'].removesuffix('.service')+'.json')
-    need(action in ('upgrade-local-worker','recover-local'),'unknown exact queue action')
+    need(action in ('upgrade-local-worker','recover-local') and binding['max_runtime']==2700,'unknown exact queue action/runtime')
     private_write(p,{'schema':'ar-local-owner-queue-attempt-v1','manifest_sha256':manifest_sha,'action':action,'binding':binding,'command':[sys.executable,*sys.argv]})
     return binding
 
@@ -740,13 +814,8 @@ def latest_attempt(operation,manifest_path):
 def queue_submit(manifest,manifest_path,action):
     source,site_source,operation=plan_paths(manifest)
     execpath=Path(manifest['interpreter']['path']);script=safe_path(source/'pi_cdr_quality_activate.py')
-    info=QUEUE.lstat();need(stat.S_ISREG(info.st_mode) and not QUEUE.is_symlink() and info.st_uid==0 and not info.st_mode&0o022 and os.access(QUEUE,os.X_OK),
-                           'installed trusted shared queue launcher unavailable')
-    need(not re.search(r'(?:ar-local-queue-task-|shared-pi-task-)[0-9a-f]{32}\.service',Path('/proc/self/cgroup').read_text()),
-         'outer dispatch must not nest an existing queue')
     before={r['binding']['unit'] for r in queue_attempts(operation,manifest_path)}
-    cmd=[str(QUEUE),'--project','ar-local','--resource','ar-local','--mode','exclusive','--cpu-slots','2',
-        '--max-runtime','2700','--wait-timeout','600','--',str(execpath),'-B',str(script),action,'--plan',str(manifest_path)]
+    cmd=queue_launch_command(execpath,script,action,manifest_path,2700)
     private_write(operation/('queue-submission-'+uuid.uuid4().hex+'.json'),{'manifest_sha256':sha(manifest_path),'command':cmd,'action':action,'utc':datetime.now(timezone.utc).isoformat()})
     failed=None
     try:D.run(cmd,timeout=3450,output=operation/('local-service-'+str(time.time_ns())+'.txt'))
@@ -760,6 +829,7 @@ def dispatch(command,path):
     local_checkout_owner()
     os.umask(0o077)
     need(path is not None,'exact local plan required')
+    if command=='upgrade-local-canary':return fresh_canary_worker(path)
     if command!='upgrade-local':return activation_worker(path,recover=command=='recover-local')
     plan,_=bound_file(path,'ar-local-owner-local-upgrade-v1');commits(plan)
     source,site_source,operation=plan_paths(plan)
@@ -778,7 +848,7 @@ def dispatch(command,path):
         need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
         control,deviations=controlled_authority(plan,source)
         need(D.clean_commit(PRODUCTION)==plan['previous_commit'] and D.clean_commit(SITE)==plan['site_previous_commit'],'actual deployed predecessor differs')
-        canary,payload=selected_canary(plan,source,operation)
+        canary,payload=selected_canary(plan,source,operation,path)
         ci=read(checked(plan['ci']));app=read(checked(plan['app']))
         need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
              and app.get('producer_commit')==plan['target_commit'] and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],
