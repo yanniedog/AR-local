@@ -65,6 +65,10 @@ for schema in schemas.values(): Draft202012Validator.check_schema(schema)
 _registry(schemas)
 print("native production import preflight PASS", "jsonschema="+version("jsonschema"), "referencing="+version("referencing"), "zstandard="+version("zstandard"), "Pillow="+version("Pillow"), "contract_sha256="+contract_sha256(),flush=True)
 PYIMPORT
+free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
+needed=$((2*capture_limit+reserve))
+printf 'native immediate pre-GET storage free_bytes=%s required_bytes=%s logical_limit=%s reserve=%s\n' "$free" "$needed" "$capture_limit" "$reserve"
+test "$free" -ge "$needed"
 timeout --signal=TERM --kill-after=120s "$capture_budget" "${clean[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 2400 -- "${clean[@]}" "$producer_python" -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8 &
 capture_pid=$!
 verify_capture_terminal() {
