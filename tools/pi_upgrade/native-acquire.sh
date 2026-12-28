@@ -88,7 +88,19 @@ capture_failure_cleanup() {
 trap capture_failure_cleanup EXIT
 while kill -0 "$capture_pid" 2>/dev/null; do
   free=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
-  bytes=$(du -sb --count-links "$data" | cut -f1)
+  measurement=$(timeout --signal=TERM --kill-after=5s 30s "${clean[@]}" /usr/bin/python3 -B "$repo/tools/pi_upgrade/capture-inventory.py" measure-live "$data" "$capture_limit") || { echo "HOLD: mutable capture size measurement failed" >&2; exit 2; }
+  read -r bytes vanished extra <<< "$measurement"
+  [[ "$bytes" =~ ^[0-9]+$ && "$vanished" =~ ^[0-9]+$ && -z "${extra:-}" ]] || { echo "HOLD: invalid mutable capture measurement" >&2; exit 2; }
+  if [[ "$vanished" -gt 0 ]]; then
+    printf 'native mutable inventory logical_bytes=%s vanished_temp_entries=%s (not frozen)\n' "$bytes" "$vanished"
+    repeat=$(timeout --signal=TERM --kill-after=5s 30s "${clean[@]}" /usr/bin/python3 -B "$repo/tools/pi_upgrade/capture-inventory.py" measure-live "$data" "$capture_limit") || { echo "HOLD: mutable capture size repeat failed" >&2; exit 2; }
+    read -r repeat_bytes repeat_vanished repeat_extra <<< "$repeat"
+    [[ "$repeat_bytes" =~ ^[0-9]+$ && "$repeat_vanished" =~ ^[0-9]+$ && -z "${repeat_extra:-}" ]] || { echo "HOLD: invalid mutable capture repeat" >&2; exit 2; }
+    printf 'native mutable inventory repeat logical_bytes=%s vanished_temp_entries=%s (not frozen)\n' "$repeat_bytes" "$repeat_vanished"
+    if [[ "$repeat_bytes" -gt "$bytes" ]]; then bytes=$repeat_bytes; fi
+  fi
+  free_after=$(df -PB1 "$data" | awk 'NR==2 {print $4}')
+  if [[ "$free_after" -lt "$free" ]]; then free=$free_after; fi
   needed=$((bytes+reserve))
   if [[ "$free" -lt "$needed" || "$bytes" -gt "$capture_limit" ]]; then
     printf 'HOLD: native capture storage bytes=%s logical_limit=%s host_free=%s required_copy_plus_reserve=%s\n' "$bytes" "$capture_limit" "$free" "$needed" >&2; exit 2
