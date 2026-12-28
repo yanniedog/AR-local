@@ -364,7 +364,7 @@ export function renderIssue(items, cfg, notes = [], pending = [], awaitingRedRef
   const lines = ['Maintained by `.github/workflows/pr-closeout-monitor.yml`. Clear an item with a merged follow-up PR that links it, a green re-run, or a trusted disposition reply.', ''];
   for (const n of notes) lines.push(`> ${n}`);
   if (notes.length) lines.push('');
-  if (!items.length) lines.push('All merged and closed PRs in scope are clear.');
+  if (!items.length) lines.push(notes.length || pending.length ? 'No outstanding findings recorded; audit incomplete.' : 'All merged and closed PRs in scope are clear.');
   else {
     const overdue = items.filter((i) => i.overdue).length;
     lines.push(`**${items.length}** item(s) on **${groups.size}** PR(s); **${overdue}** overdue without follow-up.`, '',
@@ -375,10 +375,10 @@ export function renderIssue(items, cfg, notes = [], pending = [], awaitingRedRef
       const total = late.reduce((s, i) => s + (i.count || 1), 0);
       const links = late.slice(0, 3).map((i, k) => `[${k + 1}](${i.url})`).join(' ');
       const fu = [...new Set(list.filter((i) => i.followUp).map((i) => `#${i.followUp.by} ${i.followUp.state}`))].join(', ');
-      return `| [#${pr}](${prUrl(pr)}) | ${red ? esc(red.detail, 160) : ''} | ${late.length ? `${total} (${esc(late[0].author, 30)}) ${links}${late.length > 3 ? ' …' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : awaitingRedRefresh.has(pr) ? 'check refresh pending' : 'in grace')} |`;
+      return `| [#${pr}](${prUrl(pr)}) | ${red ? esc(red.detail, 160) : ''} | ${late.length ? `${total} (${esc(late[0].author, 30)}) ${links}${late.length > 3 ? ' â€¦' : ''}` : ''} | ${fu || (list.some((i) => i.overdue) ? '**none**' : awaitingRedRefresh.has(pr) ? 'check refresh pending' : 'in grace')} |`;
     });
     lines.push(...rows.slice(0, 250));
-    if (rows.length > 250) lines.push('', `…and ${rows.length - 250} more PRs (see the run summary).`);
+    if (rows.length > 250) lines.push('', `â€¦and ${rows.length - 250} more PRs (see the run summary).`);
   }
   if (pending.length) lines.push('', `${pending.length} PR(s) queued for the next run (budget or incomplete read).`);
   lines.push('', `<!-- closeout-state:v3:${encodeState(items, pending)} -->`);
@@ -437,13 +437,68 @@ async function graphql(query, variables) {
 
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
  repository(owner:$owner,name:$name){issueOrPullRequest(number:$n){__typename ... on PullRequest{
- number title body url state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
- reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:100){pageInfo{hasNextPage}
+ id number title body url state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
+ reviewThreads(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){pageInfo{hasNextPage}
   nodes{databaseId author{__typename login} authorAssociation body createdAt url pullRequestReview{databaseId submittedAt}}}}}
  reviews(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId author{__typename login} authorAssociation state body submittedAt url}}
  comments(last:100){pageInfo{hasPreviousPage startCursor} nodes{databaseId url author{__typename login} authorAssociation body createdAt}}
  timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){pageInfo{hasPreviousPage startCursor} nodes{... on CrossReferencedEvent{source{
   ... on PullRequest{number url title state merged mergedAt body baseRefName repository{nameWithOwner defaultBranchRef{name}}}}}}}}}}}`;
+
+
+// Re-read the complete, lightweight ordered thread inventory after all PR detail pages.
+const THREAD_INVENTORY_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){rateLimit{remaining}
+ repository(owner:$owner,name:$name){issueOrPullRequest(number:$n){__typename ... on PullRequest{
+ id number state merged mergedAt closedAt headRefOid baseRefName mergeCommit{oid}
+ reviewThreads(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id isResolved}}}}}}`;
+
+function prIdentity(pr, n) {
+  if (pr?.__typename !== 'PullRequest' || pr.number !== n || typeof pr.id !== 'string' || !pr.id
+      || typeof pr.headRefOid !== 'string' || !pr.headRefOid
+      || !['OPEN', 'CLOSED', 'MERGED'].includes(pr.state) || typeof pr.merged !== 'boolean'
+      || typeof pr.baseRefName !== 'string' || !pr.baseRefName
+      || ![pr.mergedAt, pr.closedAt].every((v) => v === null || typeof v === 'string')
+      || !(pr.mergeCommit === null || (typeof pr.mergeCommit?.oid === 'string' && pr.mergeCommit.oid))) {
+    throw new Error('incomplete PR identity; not evaluated, previous items kept');
+  }
+  return JSON.stringify([pr.id, pr.number, pr.headRefOid, pr.baseRefName, pr.state, pr.merged,
+    pr.mergedAt, pr.closedAt, pr.mergeCommit?.oid ?? null]);
+}
+
+function readThreadPage(page, expectedIdentity, n, inventory) {
+  if (prIdentity(page, n) !== expectedIdentity) {
+    throw new Error('PR identity or state changed during review thread read; not evaluated, previous items kept');
+  }
+  const threads = page.reviewThreads;
+  const info = threads?.pageInfo;
+  if (!Number.isSafeInteger(threads?.totalCount) || threads.totalCount < 0
+      || typeof info?.hasNextPage !== 'boolean' || !Array.isArray(threads.nodes)
+      || (inventory.total !== null && threads.totalCount !== inventory.total)) {
+    throw new Error('incomplete or changed review thread count; not evaluated, previous items kept');
+  }
+  inventory.total = threads.totalCount;
+  for (const t of threads.nodes) {
+    if (typeof t?.id !== 'string' || !t.id || typeof t.isResolved !== 'boolean' || inventory.ids.has(t.id)) {
+      throw new Error('incomplete or duplicate review thread identity; not evaluated, previous items kept');
+    }
+    inventory.ids.add(t.id);
+    inventory.order.push([t.id, t.isResolved]);
+  }
+  if (inventory.ids.size > inventory.total
+      || (info.hasNextPage && (!threads.nodes.length || inventory.ids.size >= inventory.total))
+      || (!info.hasNextPage && inventory.ids.size !== inventory.total)) {
+    throw new Error('review thread count does not match pagination; not evaluated, previous items kept');
+  }
+  if (!info.hasNextPage) return null;
+  const cursor = info.endCursor;
+  if (typeof cursor !== 'string' || !cursor || inventory.cursors.has(cursor)) {
+    throw new Error('incomplete review thread pagination; not evaluated, previous items kept');
+  }
+  inventory.cursors.add(cursor);
+  return cursor;
+}
+
+const newThreadInventory = () => ({ total: null, ids: new Set(), order: [], cursors: new Set() });
 
 // Older pages of the PR-level connections (each fetched only when a PR has over 100 entries).
 const PAGE_FIELDS = {
@@ -464,16 +519,22 @@ const RUNS_QUERY = `query($id:ID!,$after:String!){rateLimit{remaining} node(id:$
  checkRuns(first:100,after:$after,filterBy:{checkType:ALL}){${CHECK_RUN_FIELDS}}}}}`;
 
 export async function fetchPr(cfg, n, warn, query = graphql) {
-  let pr = null, after = null;
-  do {
+  let pr = null, after = null, expectedIdentity = null;
+  const inventory = newThreadInventory();
+  while (true) {
     const data = await query(PR_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
-    const page = data.repository?.issueOrPullRequest;
-    if (!page || page.__typename !== 'PullRequest') return null;
+    const page = data?.repository?.issueOrPullRequest;
+    if (page === null || page?.__typename === 'Issue') {
+      if (!pr) return null;
+      throw new Error('PR disappeared during review thread pagination; not evaluated, previous items kept');
+    }
+    if (!pr) expectedIdentity = prIdentity(page, n);
+    after = readThreadPage(page, expectedIdentity, n, inventory);
     if (!pr) pr = page;
     else pr.reviewThreads.nodes.push(...page.reviewThreads.nodes);
-    after = page.reviewThreads.pageInfo.hasNextPage ? page.reviewThreads.pageInfo.endCursor : null;
-  } while (after);
-  if (pr.reviewThreads.nodes.some((t) => t.comments.pageInfo.hasNextPage)) warn(`#${n}: a review thread has over 100 comments; later ones were not read`);
+    if (after === null) break;
+  }
+  if (pr.reviewThreads.nodes.some((t) => t.comments.pageInfo.hasNextPage)) throw new Error(`a review thread has over 100 comments; not evaluated, previous items kept`);
   for (const conn of Object.keys(PAGE_FIELDS)) {
     let info = pr[conn].pageInfo;
     for (let guard = 0; info.hasPreviousPage && guard < 20; guard += 1) {
@@ -482,6 +543,14 @@ export async function fetchPr(cfg, n, warn, query = graphql) {
       info = page.pageInfo;
     }
     if (info.hasPreviousPage) throw new Error(`over 2,000 ${conn}; not evaluated, previous items kept`);
+  }
+  const finalInventory = newThreadInventory();
+  do {
+    const data = await query(THREAD_INVENTORY_QUERY, { owner: cfg.owner, name: cfg.repo, n, after });
+    after = readThreadPage(data?.repository?.issueOrPullRequest, expectedIdentity, n, finalInventory);
+  } while (after !== null);
+  if (inventory.total !== finalInventory.total || JSON.stringify(inventory.order) !== JSON.stringify(finalInventory.order)) {
+    throw new Error('review thread inventory changed during read; not evaluated, previous items kept');
   }
   return pr;
 }
@@ -548,10 +617,13 @@ async function main() {
   const { items: prior, pending: priorPending } = decodeState(issue?.body);
 
   let queue;
-  if (cfg.prNumber) queue = [cfg.prNumber];
+  // A missing GraphQL PR must never clear a known actual carried/pending or explicitly requested PR.
+  const knownPrs = new Set([...prior.map((i) => i.pr), ...priorPending]);
+  if (cfg.prNumber) { knownPrs.add(cfg.prNumber); queue = [cfg.prNumber]; }
   else {
     const since = new Date(Date.now() - cfg.lookbackHours * 3600e3).toISOString();
     const set = new Set((await closedPrsSince(cfg, since)).map((p) => p.number));
+    for (const n of set) knownPrs.add(n);
     if (cfg.refreshCarried) for (const i of prior) set.add(i.pr);
     else for (const n of carriedRedRefreshPrs(prior)) set.add(n);
     // Resume PRs a budget-limited run left unaudited before new work.
@@ -576,7 +648,7 @@ async function main() {
     try {
       const pr = await fetchPr(cfg, n, warn);
       if (!pr) {
-        if (prior.some((i) => i.pr === n && i.kind === 'red')) throw new Error('could not read carried red PR');
+        if (knownPrs.has(n)) throw new Error('could not read known carried, pending, closed or explicitly requested PR; previous findings kept');
         checked.add(n); continue;
       }
       if (pr.state === 'OPEN') { checked.add(n); continue; }
@@ -618,7 +690,7 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body.replace(STATE_RE, '')}\n`);
 
   if (!cfg.dryRun) {
-    const dirty = items.length > 0 || pending.length > 0;
+    const dirty = items.length > 0 || pending.length > 0 || problems.length > 0;
     if (issue) {
       const state = dirty ? 'open' : 'closed';
       if (issue.body !== body || issue.state !== state) {
@@ -631,7 +703,7 @@ async function main() {
   }
 
   console.log(`Outstanding ${items.length}; overdue ${items.filter((i) => i.overdue).length} (newly ${newlyOverdue.length}); read problems ${problems.length}.`);
-  if (!cfg.dryRun && (newlyOverdue.length || problems.length)) process.exitCode = 1;
+  if (problems.length || (!cfg.dryRun && newlyOverdue.length)) process.exitCode = 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

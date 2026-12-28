@@ -11,7 +11,7 @@ migration.
 Run checks appropriate to changed paths. For PR automation changes, run:
 
 ```sh
-npm run pr:automation:verify
+npm run pr:automation:verify -- --pr <actual-PR-number>
 git diff --check
 ```
 
@@ -132,8 +132,7 @@ The final GitHub request pins the reviewed head SHA and performs a direct
 squash. A branch update parks closeout until a later invocation can verify the
 new head. Missing CI, API errors and stale evidence park closeout. Keep product
 path rules and expected job
-identities synchronized in `scripts/lib/pr-product-ci-policy.mjs`; the automation
-tests detect drift. GitHub's own path-filter limits may leave a large PR without
+identities synchronized in `scripts/lib/pr-product-ci-policy.mjs`; the genuine closeout contract checks the actual workflow paths and expected jobs for drift. GitHub's own path-filter limits may leave a large PR without
 an expected run; that PR stays blocked until the CI scope is corrected.
 
 Fix actionable state immediately. When only GitHub checks or merge processing
@@ -164,3 +163,5 @@ The GitHub Pi deployment watchdog must fail when SSH/Tailscale configuration is
 missing or verification fails. A skipped verification is not Pi acceptance.
 Its schedule remains observation-only; changing gate policy never activates a
 Pi deployment, timer, repair or backup.
+
+The CI closeout contract runs against the real GitHub event and exact head. For a local check, use the actual open PR number and its exact checked-out head; the command observes real read-only checks and feedback, not merge authorization. Before opening a PR, ordinary source syntax checks remain available; do not fabricate workflow events or run the retired synthetic closeout verifier chain.

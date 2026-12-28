@@ -5,21 +5,32 @@ import { readCheckResult, selectLatestChecks } from './pr-check-history.mjs';
 import { readProductCi, readApiPages, githubApi } from './pr-product-ci.mjs';
 
 /** Custom reporter checks have no workflow/job identity in gh pr checks JSON. */
-export function readUniversalCheck(prNumber, { repository, headSha, api = githubApi } = {}) {
+function readBoundUniversalCheck(prNumber, { repository, headSha, mergeSha, api = githubApi } = {}) {
   if (!Number.isSafeInteger(prNumber) || prNumber <= 0 ||
-      !/^[\w.-]+\/[\w.-]+$/.test(repository || '') || !/^[0-9a-f]{40}$/.test(headSha || '')) {
+      !/^[\w.-]+\/[\w.-]+$/.test(repository || '') || !/^[0-9a-f]{40}$/.test(headSha || '') || (mergeSha!==undefined && !/^[0-9a-f]{40}$/.test(mergeSha))) {
     throw new Error('Current repository/head unavailable for required check verification');
   }
   const rows = readApiPages(api, `repos/${repository}/commits/${headSha}/check-runs?check_name=bot-feedback-gate&filter=all`, 'check_runs');
   const trusted = rows.filter((check) => check.name === 'bot-feedback-gate' && check.head_sha === headSha &&
     check.app?.id === 15368 && check.app?.slug === 'github-actions' &&
-    check.external_id === `ar-local-required:${prNumber}:${headSha}`);
+    (check.external_id === `ar-local-required:${prNumber}:${headSha}` || (mergeSha!==undefined && check.external_id===`ar-local-merged-required:${prNumber}:${headSha}:${mergeSha}`)));
   if (trusted.some((check) => !Number.isSafeInteger(check.id))) throw new Error('Required check has invalid identity');
   const latest = trusted.sort((a, b) => b.id - a.id)[0];
   return { name: 'bot-feedback-gate', appId: 15368, id: latest?.id,
     bucket: !latest || latest.status !== 'completed' ? 'pending' : latest.conclusion === 'success' ? 'pass' : 'fail',
     state: latest?.conclusion || latest?.status || 'PENDING', link: latest?.details_url,
     firstObservedAt: trusted.at(-1)?.started_at, startedAt: latest?.started_at, completedAt: latest?.completed_at };
+}
+
+/** Ordinary open gate cannot accept merged-only recovery. */
+export function readUniversalCheck(prNumber, {repository,headSha,api=githubApi}={}) {
+  return readBoundUniversalCheck(prNumber,{repository,headSha,api});
+}
+/** A merged closeout observes the latest exact ordinary or explicit recovery
+ * check for its exact head AND merge identity. No unrelated check is accepted. */
+export function readMergedUniversalCheck(prNumber,{repository,headSha,mergeSha,api=githubApi}={}) {
+  if(!/^[0-9a-f]{40}$/.test(mergeSha||''))throw new Error('Exact merged check identity unavailable');
+  return readBoundUniversalCheck(prNumber,{repository,headSha,mergeSha,api});
 }
 
 export function readRequiredCi(prNumber, { ignoredNames = [], run = spawnSync, ...options } = {}) {
