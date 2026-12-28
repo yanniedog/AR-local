@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Only within the ephemeral Debian ARM64 QEMU guest constructed by the workflow.
+set -euo pipefail
+umask 077
+test "$#" = 6
+previous=$1; target=$2; queue_commit=$3; site_previous=$4; site_target=$5; orchestration_commit=$6
+for commit in "$@"; do [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; done
+test "$(id -u)" = 0
+test "$(uname -m)" = aarch64
+test "$(cat /proc/1/comm)" = systemd
+case "$(systemd-detect-virt --vm)" in qemu|kvm) ;; *) echo 'HOLD: not a QEMU/KVM rehearsal guest'; exit 2;; esac
+test "$(id -u rehearsal)" = 1000
+test "$(id -g rehearsal)" = 1000
+test ! -e /srv/ar-local
+test ! -L /srv/ar-local
+test ! -e /etc/ar-local
+test ! -e /var/lib/ar-local-drive-backup/credentials
+printf 'Actual guest architecture=%s kernel=%s systemd=%s virtualization=%s\n' "$(uname -m)" "$(uname -r)" "$(systemctl --version | head -1)" "$(systemd-detect-virt --vm)"
+test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+cloud-init status --wait
+apt-get update
+apt-get install -y --no-install-recommends git curl sudo sqlite3 rsync python3-jsonschema python3-zstandard python3-pil python3-cryptography tzdata
+R=/srv/ar-local
+prod=$R/AR-local
+bundle_store=$R/rehearsal-source.git
+src=$R/rehearsal-target
+ctrl=$R/rehearsal-control
+orchestrator=$ctrl/orchestrator
+site_store=$ctrl/site.git
+site_src=$ctrl/site-source
+site=$R/australianrates
+data=$R/data
+owner=(runuser -u rehearsal -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/rehearsal LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 TZ=Australia/Hobart AR_LOCAL_PORTABLE_ROOT="$R" AR_LOCAL_DATA_ROOT="$data")
+install -d -o rehearsal -g rehearsal -m 0700 "$R" "$ctrl" "$data" "$data/runs" "$data/state"
+test -f /home/rehearsal/source.bundle && test ! -L /home/rehearsal/source.bundle
+"${owner[@]}" git init --bare "$bundle_store"
+"${owner[@]}" git --git-dir="$bundle_store" bundle verify /home/rehearsal/source.bundle
+"${owner[@]}" git --git-dir="$bundle_store" fetch --no-tags /home/rehearsal/source.bundle 'refs/heads/*:refs/heads/*'
+for commit in "$previous" "$target" "$queue_commit" "$orchestration_commit"; do
+  "${owner[@]}" git --git-dir="$bundle_store" cat-file -e "$commit^{commit}"
+done
+"${owner[@]}" git --git-dir="$bundle_store" remote add origin https://github.com/yanniedog/AR-local.git
+"${owner[@]}" git --git-dir="$bundle_store" worktree add --detach "$orchestrator" "$orchestration_commit"
+"${owner[@]}" git --git-dir="$bundle_store" worktree add --detach "$src" "$target"
+test "$("${owner[@]}" git -C "$src" rev-parse HEAD)" = "$target"
+test "$("${owner[@]}" git -C "$src" remote get-url origin)" = https://github.com/yanniedog/AR-local.git
+"${owner[@]}" git init "$prod"
+"${owner[@]}" git -C "$prod" fetch --no-tags "$bundle_store" "$previous"
+"${owner[@]}" git -C "$prod" checkout --detach "$previous"
+test "$("${owner[@]}" git -C "$prod" rev-parse HEAD)" = "$previous"
+# Exact actual site source is a separate public repository. The site revision is
+# changes from the actual deployed predecessor to the current exact site main.
+"${owner[@]}" git init --bare "$site_store"
+"${owner[@]}" git --git-dir="$site_store" fetch --no-tags https://github.com/yanniedog/AustralianRates.git "$site_previous" "$site_target"
+"${owner[@]}" git --git-dir="$site_store" update-ref refs/heads/rehearsal-site-previous "$site_previous"
+"${owner[@]}" git --git-dir="$site_store" update-ref refs/heads/rehearsal-site-target "$site_target"
+"${owner[@]}" git --git-dir="$site_store" remote add origin https://github.com/yanniedog/AustralianRates.git
+"${owner[@]}" git --git-dir="$site_store" worktree add --detach "$site_src" "$site_target"
+test "$("${owner[@]}" git -C "$site_src" remote get-url origin)" = https://github.com/yanniedog/AustralianRates.git
+"${owner[@]}" git init "$site"
+"${owner[@]}" git -C "$site" fetch --no-tags "$site_store" "$site_previous"
+"${owner[@]}" git -C "$site" checkout --detach "$site_previous"
+test "$("${owner[@]}" git -C "$site" rev-parse HEAD)" = "$site_previous"
+# Install exact known genuine deployed queue closure, inside this fresh guest only.
+install -d -o root -g root -m 0755 /usr/local/lib/shared-pi-queue
+for name in pi_shared_queue.py pi_shared_queue_store.py pi_shared_queue_policy.py pi_shared_queue_native.py pi_shared_queue_post_hooks.py pi_shared_task.py; do
+  "${owner[@]}" git --git-dir="$bundle_store" show "$queue_commit:$name" > "/usr/local/lib/shared-pi-queue/$name"
+  chown root:root "/usr/local/lib/shared-pi-queue/$name"
+  chmod 0644 "/usr/local/lib/shared-pi-queue/$name"
+done
+"${owner[@]}" git --git-dir="$bundle_store" show "$queue_commit:deploy/pi/pi-shared-task" > /usr/local/bin/pi-shared-task
+chown root:root /usr/local/bin/pi-shared-task
+chmod 0755 /usr/local/bin/pi-shared-task
+install -d -o rehearsal -g rehearsal -m 0700 /var/lib/shared-pi-queue
+cd "$prod"
+# One genuine baseline collection against public banking Product APIs. No
+# publication, credentials, production timers, synthetic banks or test fixtures.
+"${owner[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 2400 -- /usr/bin/python3 -B "$prod/cdr_daily.py" --banks-only --runs "$data/runs" --state "$data/state" --no-ram-stage --workers 8
+# Baseline payload generation and exact selected-data binding are provided by
+# the existing production canary helper, never inferred from a public-only core.
+# No network/publish flags are passed.
+install -d -o rehearsal -g rehearsal -m 0700 "$data/rehearsal-baseline-payload"
+"${owner[@]}" /usr/bin/python3 -B - "$data" "$data/rehearsal-baseline-payload" <<'PY'
+import json, sys
+from pathlib import Path
+from pi_cdr_quality_activate import current_state, _selection_budget, _selected_pointer, require_canary_register
+from cdr_observation_selection import load_pointer_observation
+from app_payload_observation_gate import contract_coverage
+from app_payload_build import build_payload
+data, output = map(Path, sys.argv[1:])
+date, generation, exports = current_state(data)
+budget = _selection_budget()
+pointer = _selected_pointer(data, budget)
+selected = load_pointer_observation(data / "state", pointer, budget=budget)
+contract = selected["contract"]
+identity = {k: contract[k] for k in ("generation_id", "observation_date", "observation_state", "contract_digest", "source_path")}
+assert selected["export_root"] == exports and identity["generation_id"] == generation and identity["observation_date"] == date
+coverage = contract_coverage(contract)
+require_canary_register(coverage)
+# Actual local production publisher function, no audit row fabricated or claimed,
+# no release publication, no credentials, and no raw private source data.
+manifest = build_payload(exports, output, contract_coverage=coverage, source_observation=identity)
+assert (output / "manifest.json").is_file() and manifest.get("source_observation")
+print(json.dumps({"baseline_generation": generation, "run_date": date, "manifest": str(output / "manifest.json")}, sort_keys=True))
+PY
+# Keep underlying genuine data read-only for all subsequent qualification and
+# transaction work. This is a real guest VFS mount, not a fake flag or fixture.
+mount --bind "$data" "$data"
+mount -o remount,bind,ro "$data"
+findmnt -n -o TARGET,OPTIONS --target "$data"
+findmnt -n -o OPTIONS --target "$data" | grep -Eq '(^|,)ro(,|$)'
+unit=ar-local-upgrade-rehearsal.service
+cat >"/etc/systemd/system/$unit" <<UNIT
+[Unit]
+Description=Isolated genuine AR-local dashboard rehearsal
+After=local-fs.target
+
+[Service]
+Type=simple
+User=rehearsal
+Group=rehearsal
+WorkingDirectory=$prod
+Environment=AR_LOCAL_PORTABLE_ROOT=$R
+Environment=AR_LOCAL_DATA_ROOT=$data
+ExecStart=/usr/bin/python3 -B $prod/cdr_dashboard_server.py --exports latest --runs $data/runs --host 127.0.0.1 --port 18808 --site-root $site/site --preload
+Restart=no
+KillMode=control-group
+TimeoutStopSec=45s
+UNIT
+chmod 0644 "/etc/systemd/system/$unit"
+systemctl daemon-reload
+systemctl start "$unit"
+for _ in $(seq 1 30); do
+  if curl -fsS --max-time 2 http://127.0.0.1:18808/api/latest -o /dev/null; then break; fi
+  sleep 1
+done
+curl -fsS --max-time 5 http://127.0.0.1:18808/api/latest -o /dev/null
+systemctl is-active "$unit"
+# Build exact immutable plan from actual source and local baseline output.
+"${owner[@]}" /usr/bin/python3 -B - "$R" "$ctrl" "$src" "$prod" "$data" "$previous" "$target" "$site_src" "$site" "$site_previous" "$site_target" "$unit" <<'PY'
+import datetime, hashlib, json, os, pathlib, sys
+R,ctrl,src,prod,data,previous,target,site_src,site,site_previous,site_target,unit=sys.argv[1:]
+base=pathlib.Path(data)/"rehearsal-baseline-payload"
+manifest=base/"manifest.json"
+raw=manifest.read_bytes()
+m=json.loads(raw)
+entry=m["files"]["core"]
+name=entry["name"]
+assert pathlib.PurePath(name).name == name
+core=base/name
+assert core.is_file() and not core.is_symlink()
+core_hash=hashlib.sha256(core.read_bytes()).hexdigest()
+assert core_hash == entry["sha256"] and core.stat().st_size == entry["bytes"]
+fragment=pathlib.Path("/etc/systemd/system")/unit
+def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+plan={"schema":"ar-local-pi-upgrade-plan-v1","mode":"rehearsal","rehearsal_root":R,"operation_root":str(pathlib.Path(ctrl)/"transaction"),"source_repository":src,"production_root":prod,"data_root":data,"previous_commit":previous,"target_commit":target,"site":{"source_repository":site_src,"production_root":site,"previous_commit":site_previous,"target_commit":site_target},"qualification":{"kind":"retained-source","manifest":str(manifest),"manifest_sha256":digest(manifest),"core":str(core),"core_sha256":core_hash},"service":{"unit":unit,"fragment_sha256":digest(fragment),"health_url":"http://127.0.0.1:18808/"},"deadline_utc":(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=18)).isoformat()}
+path=pathlib.Path(ctrl)/"approved-plan.json"
+fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
+with os.fdopen(fd,"w") as f:
+ json.dump(plan,f,sort_keys=True,separators=(",",":"));f.flush();os.fsync(f.fileno())
+print(json.dumps({"actual_plan_sha256":digest(path),"qualification":"retained-source","previous":previous,"target":target},sort_keys=True))
+PY
+# One reviewed real transaction command. Native queue is actual, not a mock.
+# The same tools/pi_upgrade/pi_upgrade.py is the proposed live operator entry.
+cd "$orchestrator"
+"${owner[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 1200 -- /usr/bin/python3 -B "$orchestrator/tools/pi_upgrade/pi_upgrade.py" --plan "$ctrl/approved-plan.json"
+"${owner[@]}" /usr/bin/python3 /usr/local/lib/shared-pi-queue/pi_shared_queue.py status
+systemctl show "$unit" --property=ActiveState,SubState,MainPID
