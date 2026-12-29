@@ -1,0 +1,34 @@
+name: ARM64 real lease alias topology only (no bank GET)
+on:
+  push:
+    branches: [rehearsal/pi-arm64-lease-alias-private-20261229]
+    paths:
+      - '.github/workflows/arm64-native-lease-alias-no-get.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ar-local-native-lease-alias-no-get
+  cancel-in-progress: false
+jobs:
+  topology:
+    if: github.repository == 'yanniedog/AR-local' && github.ref == 'refs/heads/rehearsal/pi-arm64-lease-alias-private-20261229'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - name: Exact public topology source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init "$RUNNER_TEMP/ar-rehearsal-source"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" remote add origin https://github.com/yanniedog/AR-local.git
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" fetch --no-tags origin "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" checkout --detach "$GITHUB_SHA"
+          test "$(git -C "$RUNNER_TEMP/ar-rehearsal-source" rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C "$RUNNER_TEMP/ar-rehearsal-source" rev-parse HEAD^)" = c743435642d400304068dfb71ed5185657010bb9
+      - name: Actual disposable Debian lease alias mount topology, no capture
+        shell: bash
+        env:
+          REHEARSAL_SOURCE: ${{ runner.temp }}/ar-rehearsal-source
+        run: bash "$REHEARSAL_SOURCE/tools/pi_upgrade/rehearse-arm64-lease-alias-no-get.sh"
