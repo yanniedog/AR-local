@@ -1,0 +1,34 @@
+name: ARM64 native host topology only (no bank GET)
+on:
+  push:
+    branches: [rehearsal/pi-arm64-topology-20261229]
+    paths:
+      - '.github/workflows/arm64-native-topology-no-get.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ar-local-native-topology-no-get
+  cancel-in-progress: false
+jobs:
+  topology:
+    if: github.repository == 'yanniedog/AR-local' && github.ref == 'refs/heads/rehearsal/pi-arm64-topology-20261229'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Exact public topology source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init "$RUNNER_TEMP/ar-rehearsal-source"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" remote add origin https://github.com/yanniedog/AR-local.git
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" fetch --no-tags origin "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/ar-rehearsal-source" checkout --detach "$GITHUB_SHA"
+          test "$(git -C "$RUNNER_TEMP/ar-rehearsal-source" rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C "$RUNNER_TEMP/ar-rehearsal-source" rev-parse HEAD^)" = c4d5b958c762115e994710d72c81c3b662666a73
+      - name: Actual disposable ARM64 native host lease topology, no capture
+        shell: bash
+        env:
+          REHEARSAL_SOURCE: ${{ runner.temp }}/ar-rehearsal-source
+        run: bash "$REHEARSAL_SOURCE/tools/pi_upgrade/rehearse-arm64-topology-no-get.sh"
