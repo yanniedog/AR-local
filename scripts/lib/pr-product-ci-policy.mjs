@@ -91,73 +91,17 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
   bootstrapFiles: {
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
-      "prior_blob": "f88deaafbfabb1bc6875222d58f9a70c423e299b",
+      "prior_blob": "7350b7bee95962dc1876c23ae586b4a0ce5c3e9f",
       "prior_mode": "100644",
-      "sha": "7350b7bee95962dc1876c23ae586b4a0ce5c3e9f",
-      "status": "modified",
-      "type": "blob"
-    },
-    "genuine_app_github_receipt.py": {
-      "mode": "100644",
-      "prior_blob": null,
-      "prior_mode": null,
-      "sha": "9a9c3ad611635a2438922672e770a055de270c2d",
-      "status": "added",
-      "type": "blob"
-    },
-    "pi_cdr_quality_local_upgrade.py": {
-      "mode": "100644",
-      "prior_blob": "dca619b21ab04803c3b99908f8ededcfb1f76ff0",
-      "prior_mode": "100644",
-      "sha": "3e3d2fca9fe6a7545e3e6c11e4a47453f2496e74",
-      "status": "modified",
-      "type": "blob"
-    },
-    "tools/pi_upgrade/capture-inventory.py": {
-      "mode": "100644",
-      "prior_blob": "7a759bfb3a4aaae716d7d5487cf4edff5058020c",
-      "prior_mode": "100644",
-      "sha": "116644b6c2914443bed7db2a0ef4d754fe7df74c",
+      "sha": "1357b783370a1e995987e0641f72dc538992e724",
       "status": "modified",
       "type": "blob"
     },
     "tools/pi_upgrade/guest-rehearsal.sh": {
       "mode": "100644",
-      "prior_blob": "9932efdaf16415024a0cce01cf9d1d624261557a",
+      "prior_blob": "cafb6875b553430bc20802aea1e38440bbede590",
       "prior_mode": "100644",
-      "sha": "cafb6875b553430bc20802aea1e38440bbede590",
-      "status": "modified",
-      "type": "blob"
-    },
-    "tools/pi_upgrade/native-acquire.sh": {
-      "mode": "100644",
-      "prior_blob": "0eac304c0061a743ed65daf2b82dcd47d1441cc4",
-      "prior_mode": "100644",
-      "sha": "33879348b1c0c96bddf93bb568d7fa33fec1571b",
-      "status": "modified",
-      "type": "blob"
-    },
-    "tools/pi_upgrade/pi_upgrade.py": {
-      "mode": "100644",
-      "prior_blob": "785c01e4597f3ad82e4660455c2be252db5f34e0",
-      "prior_mode": "100644",
-      "sha": "36a28e5d2540db3412cb1aac5d90f8beb88f3549",
-      "status": "modified",
-      "type": "blob"
-    },
-    "tools/pi_upgrade/rehearse-arm64.sh": {
-      "mode": "100644",
-      "prior_blob": "c934dda615bdd44e06bbdb09bd0e7285bd318593",
-      "prior_mode": "100644",
-      "sha": "517590ecec07b50834110c9d25d93bf96d90fb96",
-      "status": "modified",
-      "type": "blob"
-    },
-    "tools/pi_upgrade/sandbox_boundary.py": {
-      "mode": "100644",
-      "prior_blob": "94770b765a3c9e1c03ca30dbc2626c1035eca52e",
-      "prior_mode": "100644",
-      "sha": "bcb4a689c8bde79e948d0c34705e542965d12089",
+      "sha": "13175731a718359548e797a85217705cd137768e",
       "status": "modified",
       "type": "blob"
     }
@@ -172,7 +116,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "7350b7bee95962dc1876c23ae586b4a0ce5c3e9f"
+      "sha": "1357b783370a1e995987e0641f72dc538992e724"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
@@ -302,7 +246,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "tools/pi_upgrade/guest-rehearsal.sh": {
       "mode": "100644",
       "type": "blob",
-      "sha": "cafb6875b553430bc20802aea1e38440bbede590"
+      "sha": "13175731a718359548e797a85217705cd137768e"
     },
     "tools/pi_upgrade/native-acquire.sh": {
       "mode": "100644",
