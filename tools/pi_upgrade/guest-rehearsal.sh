@@ -139,6 +139,10 @@ PY
 # lease in the configured /srv/ar-local/data/state. Use a distinct exact state
 # copy for that single host-side writable mount; the original state remains
 # visible at the immutable alias and is rebound read-only inside Bwrap workers.
+# Isolate propagation within this already-guarded disposable VM, before binding state.
+mount --make-rprivate /
+test "$(findmnt -n --raw -o TARGET --mountpoint /)" = /
+test "$(findmnt -n --raw -o PROPAGATION --mountpoint /)" = private
 mount --bind "$data" "$data"
 mount -o remount,bind,ro "$data"
 findmnt -n -o TARGET,OPTIONS --target "$data"
