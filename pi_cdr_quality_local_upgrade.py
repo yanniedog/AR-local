@@ -236,8 +236,12 @@ def genuine_acceptance(plan,canary,payload):
     import genuine_app
     genuine_app.validate_headless_reader(read(checked(app['headless_audit'])),manifest=payload,manifest_sha256=canary['candidate_manifest']['sha256'],app_commit=app['app_commit'])
     need(app.get('reader_binding'),'actual applicable shipping reader evidence missing')
-    genuine_app.validate_native_phase_chain(app['reader_binding'],app_commit=app['app_commit'],checked=checked)
-    genuine_app.validate_reader_refusals(app['reader_binding'],app_commit=app['app_commit'],checked=checked)
+    if app['reader_binding'].get('kind')=='verified-github-reader-v1':
+        from genuine_app_github_receipt import validate_github_reader_receipt
+        validate_github_reader_receipt(app['reader_binding'],app_commit=app['app_commit'],checked=checked)
+    else:
+        genuine_app.validate_native_phase_chain(app['reader_binding'],app_commit=app['app_commit'],checked=checked)
+        genuine_app.validate_reader_refusals(app['reader_binding'],app_commit=app['app_commit'],checked=checked)
     if app.get('native_financial') is not None:
         genuine_app.validate_rate_evidence(read(checked(app['native_financial'])),core_sha256=payload['files']['core']['sha256'],run_date=canary['run_date'])
     else:

@@ -4,11 +4,10 @@ set -euo pipefail
 umask 077
 test "${GITHUB_ACTIONS:-}" = true
 test "${GITHUB_REPOSITORY:-}" = yanniedog/AR-local
-case "${GITHUB_EVENT_NAME:-}:${GITHUB_REF:-}" in
-  pull_request:refs/pull/*/merge|push:refs/heads/main|workflow_dispatch:refs/heads/main|push:refs/heads/rehearsal/pi-arm64-20261228) ;;
-  *) echo 'HOLD: unexpected actual workflow event/ref' >&2; exit 2 ;;
-esac
+test "${GITHUB_REF:-}" = refs/heads/main
+test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
 test "$(uname -m)" = aarch64
+case "${REHEARSAL_PREFLIGHT_ONLY:-}" in 0|1) ;; *) exit 2;; esac
 for commit in "$BASELINE_COMMIT" "$TARGET_COMMIT" "$QUEUE_COMMIT" "$SITE_PREVIOUS" "$SITE_TARGET" "$CONTROLLER_COMMIT" "$GITHUB_SHA"; do
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
 done
@@ -16,6 +15,18 @@ repo=$(realpath "$REHEARSAL_SOURCE")
 test "$repo" = "$(realpath "$RUNNER_TEMP/ar-rehearsal-source")"
 test "$(git -C "$repo" rev-parse HEAD)" = "$GITHUB_SHA"
 start=$(date +%s)
+# Actions hard cap is 140 minutes; this host admits each whole remaining phase
+# within 135 minutes, reserving real timeout grace, seal and terminal cleanup.
+host_deadline=$((start+135*60))
+capture_budget=3600
+capture_grace=120
+seal_reserve=60
+transfer_budget=$((5*60+20+8*60+20))
+guest_timeout=$((35*60))
+guest_grace=15
+close_reserve=60
+latest_get_start=$((host_deadline-capture_budget-capture_grace-seal_reserve-transfer_budget-guest_timeout-guest_grace-close_reserve))
+printf 'rehearsal independent budgets host_seconds=8100 capture_seconds=%s capture_grace=%s seal_reserve=%s transfer_seconds=%s guest_seconds=%s guest_grace=%s cleanup_reserve=%s\n' "$capture_budget" "$capture_grace" "$seal_reserve" "$transfer_budget" "$guest_timeout" "$guest_grace" "$close_reserve"
 root=$(mktemp -d "$RUNNER_TEMP/ar-arm64-rehearsal.XXXXXXXX")
 qpid=
 cleanup() {
@@ -34,7 +45,34 @@ cleanup() {
 }
 trap cleanup EXIT
 sudo -n apt-get update
-sudo -n apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 cloud-image-utils openssh-client ipxe-qemu
+sudo -n apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 cloud-image-utils openssh-client ipxe-qemu gnupg xz-utils
+# Exact signed official ARM64 Node LTS binary, only inside this disposable runner.
+node_version=v24.24.0
+node_file=node-v24.24.0-linux-arm64.tar.xz
+node_base=https://nodejs.org/dist/v24.24.0
+node_signer=5BE8A3F6C8A5C01D106C0AD820B1A390B168D356
+node_archive_sha=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31
+curl --fail --silent --show-error --proto '=https' --max-time 60 --max-filesize 16384 "$node_base/SHASUMS256.txt" -o "$root/node-shasums"
+curl --fail --silent --show-error --proto '=https' --max-time 60 --max-filesize 16384 "$node_base/SHASUMS256.txt.sig" -o "$root/node-signature"
+curl --fail --silent --show-error --proto '=https' --max-time 60 --max-filesize 16384 "https://raw.githubusercontent.com/nodejs/release-keys/main/keys/$node_signer.asc" -o "$root/node-key.asc"
+printf '%s  %s\n' b32739fdcdf461db1b6a446350f9fbc8fe147e65bc38976015c6553181de21cb "$root/node-shasums" fb4a75d822d095c3aae58b81dec0606aa898f4a0aacbe712d97c4ef5e56759af "$root/node-signature" 5115095e2f8010c75da052ecb1cfb3af630e084f0f8daa93a863557b01b0f90a "$root/node-key.asc" | sha256sum -c -
+gpg --batch --dearmor < "$root/node-key.asc" > "$root/node-key.gpg"
+gpgv --keyring "$root/node-key.gpg" --status-fd 1 "$root/node-signature" "$root/node-shasums" > "$root/node-signature-status"
+grep -F "[GNUPG:] VALIDSIG $node_signer " "$root/node-signature-status"
+grep -Fx "$node_archive_sha  $node_file" "$root/node-shasums"
+curl --fail --silent --show-error --proto '=https' --max-time 180 --max-filesize 83886080 "$node_base/$node_file" -o "$root/$node_file"
+printf '%s  %s\n' "$node_archive_sha" "$root/$node_file" | sha256sum -c -
+tar -xJOf "$root/$node_file" "node-v24.24.0-linux-arm64/bin/node" > "$root/node24"
+test -s "$root/node24"
+node_binary_sha=$(sha256sum "$root/node24" | cut -d' ' -f1)
+node_bin=/usr/local/lib/ar-rehearsal-node24/bin
+test ! -e /usr/local/lib/ar-rehearsal-node24 && test ! -L /usr/local/lib/ar-rehearsal-node24
+sudo -n install -d -o root -g root -m 0755 "$node_bin"
+sudo -n install -o root -g root -m 0755 "$root/node24" "$node_bin/node"
+test "$(sha256sum "$node_bin/node" | cut -d' ' -f1)" = "$node_binary_sha"
+test "$("$node_bin/node" --version)" = "$node_version"
+test "$("$node_bin/node" -p process.arch)" = arm64
+printf 'official signed Node ARM64 host PASS version=%s binary_sha256=%s\n' "$node_version" "$node_binary_sha"
 # The exact genuine Debian generic ARM64 image checksum observed in the official
 # SHA512SUMS; drift is a HOLD, never a silent image change.
 image_url=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-arm64.qcow2
@@ -139,6 +177,70 @@ git -C "$repo" update-ref refs/heads/rehearsal-orchestrator "$CONTROLLER_COMMIT"
 git -C "$repo" bundle create "$root/source.bundle" refs/heads/rehearsal-previous refs/heads/rehearsal-target refs/heads/rehearsal-queue refs/heads/rehearsal-orchestrator
 git -C "$repo" bundle verify "$root/source.bundle"
 sha256sum "$root/source.bundle"
+# Resolve the exact production compiler on both actual runtimes before any
+# bank traffic. This six-file public import closure is the real source from
+# each pinned Git commit; no invented catalogue or fixture is executed.
+mkdir -m 0700 "$root/node-preflight"
+for lane in predecessor target; do
+  if [[ "$lane" = predecessor ]]; then commit=$BASELINE_COMMIT; else commit=$TARGET_COMMIT; fi
+  mkdir -p -m 0700 "$root/node-preflight/$lane/contracts/history_ready"
+  for path in app_payload_bank_history_ready_asset.py app_payload_bank_history_asset.py app_payload_bank_history_packed_asset.py app_payload_history_packed.py contracts/history_ready/compiler.cjs contracts/history_ready/compiler-manifest.json; do
+    git -C "$repo" show "$commit:$path" > "$root/node-preflight/$lane/$path"
+    test "$(git -C "$repo" hash-object --no-filters "$root/node-preflight/$lane/$path")" = "$(git -C "$repo" rev-parse "$commit:$path")"
+  done
+done
+cat > "$root/node-preflight/check.py" <<'PYNODE'
+import hashlib, os, stat, subprocess, sys
+from pathlib import Path
+root=Path(sys.argv[1]).resolve(); expected=Path(sys.argv[2]); binary_sha=sys.argv[3]
+sys.path.insert(0,str(root))
+import app_payload_bank_history_ready_asset as actual
+assert Path(actual.__file__).resolve()==root/'app_payload_bank_history_ready_asset.py'
+node=Path(actual.node_runtime())
+compiler,identity=actual.compiler_identity()
+assert node==expected and node.resolve()==node and stat.S_ISREG(node.stat().st_mode) and node.stat().st_uid==0 and not node.stat().st_mode&0o022
+with node.open('rb') as f:
+ digest=hashlib.sha256()
+ for block in iter(lambda:f.read(1024*1024),b''):digest.update(block)
+assert digest.hexdigest()==binary_sha
+assert compiler.resolve()==root/'contracts/history_ready/compiler.cjs'
+assert subprocess.check_output([str(node),'--version'],timeout=10).decode().strip()=='v24.24.0'
+assert subprocess.check_output([str(node),'-p','process.arch'],timeout=10).decode().strip()=='arm64'
+subprocess.run([str(node),'--optimize-for-size','--check',str(compiler)],check=True,timeout=30)
+print("actual production ready compiler preflight PASS",root.name,identity,str(node),flush=True)
+PYNODE
+for lane in predecessor target; do
+  env -i PATH="$node_bin:/usr/local/bin:/usr/bin:/bin" HOME=/nonexistent LANG=C.UTF-8 /usr/bin/python3 -I -B "$root/node-preflight/check.py" "$root/node-preflight/$lane" "$node_bin/node" "$node_binary_sha"
+done
+tar -C "$root" -cf "$root/node-preflight.tar" node-preflight
+preflight_sha=$(sha256sum "$root/node-preflight.tar" | cut -d' ' -f1)
+timeout --signal=TERM --kill-after=5s 20s ssh -p 22389 -i "$root/guest-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$root/known-hosts" rehearsal@127.0.0.1 'set -e; for p in /home/rehearsal/node24 /home/rehearsal/node-preflight.tar /home/rehearsal/node-preflight /usr/bin/node; do test ! -e "$p" && test ! -L "$p"; done'
+timeout --signal=TERM --kill-after=10s 120s scp -P 22389 -i "$root/guest-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$root/known-hosts" "$root/node24" "$root/node-preflight.tar" rehearsal@127.0.0.1:/home/rehearsal/
+timeout --signal=TERM --kill-after=10s 120s ssh "${ssh_args[@]}" rehearsal@127.0.0.1 "sudo -n bash -s -- '$node_binary_sha' '$preflight_sha'" <<'NODEGUEST'
+set -euo pipefail
+umask 077
+binary_sha=$1; preflight_sha=$2
+[[ "$binary_sha" =~ ^[0-9a-f]{64}$ && "$preflight_sha" =~ ^[0-9a-f]{64}$ ]]
+test ! -e /usr/bin/node && test ! -L /usr/bin/node
+test ! -e /home/rehearsal/node-preflight && test ! -L /home/rehearsal/node-preflight
+test -f /home/rehearsal/node24 && test ! -L /home/rehearsal/node24
+test -f /home/rehearsal/node-preflight.tar && test ! -L /home/rehearsal/node-preflight.tar
+printf '%s  %s\n' "$binary_sha" /home/rehearsal/node24 "$preflight_sha" /home/rehearsal/node-preflight.tar | sha256sum -c -
+install -o root -g root -m 0755 /home/rehearsal/node24 /usr/bin/node
+test "$(sha256sum /usr/bin/node | cut -d' ' -f1)" = "$binary_sha"
+runuser -u rehearsal -- tar -C /home/rehearsal -xf /home/rehearsal/node-preflight.tar
+for lane in predecessor target; do
+  for actual_path in /usr/bin:/bin /usr/local/bin:/usr/bin:/bin; do
+    runuser -u rehearsal -- env -i PATH="$actual_path" HOME=/nonexistent LANG=C.UTF-8 /usr/bin/python3 -I -B /home/rehearsal/node-preflight/check.py "/home/rehearsal/node-preflight/$lane" /usr/bin/node "$binary_sha"
+  done
+done
+echo "actual Debian guest fixed production subprocess PATH ready compiler preflight PASS"
+NODEGUEST
+printf 'official signed Node and exact predecessor+target compiler both-runtime preflight PASS elapsed_seconds=%s\n' "$(( $(date +%s)-start ))"
+if [[ "$REHEARSAL_PREFLIGHT_ONLY" = 1 ]]; then
+  echo 'PREFLIGHT_ONLY_GENUINE_ARM_AND_DEBIAN_NODE_COMPILER_PASS; no bank GET, no transaction'
+  exit 0
+fi
 # Measure BOTH actual volumes after genuine guest boot and before any bank GET.
 bundle_bytes=$(stat -c %s "$root/source.bundle")
 receipt_max=$((64*1024*1024))
@@ -151,11 +253,15 @@ printf 'capture admission host_free=%s host_required=%s guest_free=%s guest_requ
 test "$host_free" -ge "$host_needed" && test "$guest_free" -ge "$guest_needed"
 # The guest boot/kernel preflight remains exact. Acquire once on native ARM now;
 # the idle TCG guest does not perform the network/parse baseline acquisition.
-elapsed=$(( $(date +%s)-start ))
-capture_budget=$((85*60-elapsed-30*60-120))
-test "$capture_budget" -ge 600
-capture_budget=$((capture_budget<40*60?capture_budget:40*60))
-bash "$repo/tools/pi_upgrade/native-acquire.sh" "$repo" "$BASELINE_COMMIT" "$QUEUE_COMMIT" "$root" "$capture_budget"
+now=$(date +%s)
+printf 'native independent admission setup_elapsed_seconds=%s latest_get_start=%s setup_headroom_seconds=%s\n' "$((now-start))" "$latest_get_start" "$((latest_get_start-now))"
+test "$now" -le "$latest_get_start" || { echo "HOLD: host setup left insufficient complete independent budgets before GET" >&2; exit 2; }
+bash "$repo/tools/pi_upgrade/native-acquire.sh" "$repo" "$BASELINE_COMMIT" "$QUEUE_COMMIT" "$root" "$capture_budget" "$latest_get_start"
+now=$(date +%s)
+remaining=$((host_deadline-now))
+required=$((transfer_budget+guest_timeout+guest_grace+close_reserve))
+printf 'capture terminal budget elapsed_seconds=%s host_remaining_seconds=%s required_transfer_guest_cleanup_seconds=%s\n' "$((now-start))" "$remaining" "$required"
+test "$remaining" -ge "$required" || { echo "HOLD: insufficient complete transfer and guest/rollback reserve after capture; do not transfer" >&2; exit 2; }
 receipt="$root/native-capture-inventory.json"
 capture_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
 capture_bytes=$(python3 -B - "$receipt" <<'PYBYTES'
@@ -183,11 +289,12 @@ post_host_free=$(df -PB1 "$root" | awk 'NR==2 {print $4}')
 post_guest_free=$(ssh "${ssh_args[@]}" rehearsal@127.0.0.1 "df -PB1 /home/rehearsal | awk 'NR==2 {print \$4}'")
 printf 'capture post-stream reserves host_free=%s guest_free=%s required_each=%s\n' "$post_host_free" "$post_guest_free" "$reserve"
 test "$post_host_free" -ge "$reserve" && test "$post_guest_free" -ge "$reserve"
-# Original native queue transaction has its own 18m plan and 20m job;
-# allow setup/readback while staying within this 90m Actions job.
-elapsed=$(( $(date +%s)-start ))
-remaining=$(( 85*60-elapsed-15 ))
-test "$remaining" -ge "$((25*60))"
-guest_timeout=$((remaining<35*60?remaining:35*60))
+# The original native transaction keeps its 18m plan and 20m job.
+# Never silently shorten the complete guest/rollback allowance.
+now=$(date +%s)
+remaining=$((host_deadline-now))
+required=$((guest_timeout+guest_grace+close_reserve))
+printf 'guest independent admission elapsed_seconds=%s host_remaining_seconds=%s required_guest_cleanup_seconds=%s\n' "$((now-start))" "$remaining" "$required"
+test "$remaining" -ge "$required" || { echo "HOLD: insufficient complete guest and rollback reserve; do not launch transaction" >&2; exit 2; }
 timeout --signal=TERM --kill-after=15s "$guest_timeout" ssh "${ssh_args[@]}" rehearsal@127.0.0.1 \
   "sudo -n bash /home/rehearsal/guest-rehearsal.sh '$BASELINE_COMMIT' '$TARGET_COMMIT' '$QUEUE_COMMIT' '$SITE_PREVIOUS' '$SITE_TARGET' '$CONTROLLER_COMMIT' '$capture_sha'"
