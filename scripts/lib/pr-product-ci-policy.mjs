@@ -91,17 +91,17 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
   bootstrapFiles: {
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
-      "prior_blob": "7350b7bee95962dc1876c23ae586b4a0ce5c3e9f",
+      "prior_blob": "1357b783370a1e995987e0641f72dc538992e724",
       "prior_mode": "100644",
-      "sha": "1357b783370a1e995987e0641f72dc538992e724",
+      "sha": "871989b824a744d18a8f4d713d7d40e4b7f18788",
       "status": "modified",
       "type": "blob"
     },
     "tools/pi_upgrade/guest-rehearsal.sh": {
       "mode": "100644",
-      "prior_blob": "cafb6875b553430bc20802aea1e38440bbede590",
+      "prior_blob": "13175731a718359548e797a85217705cd137768e",
       "prior_mode": "100644",
-      "sha": "13175731a718359548e797a85217705cd137768e",
+      "sha": "733cf2dc07e3455f9eb2b1f90d8a014e22d08af0",
       "status": "modified",
       "type": "blob"
     }
@@ -116,7 +116,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "1357b783370a1e995987e0641f72dc538992e724"
+      "sha": "871989b824a744d18a8f4d713d7d40e4b7f18788"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
@@ -246,7 +246,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "tools/pi_upgrade/guest-rehearsal.sh": {
       "mode": "100644",
       "type": "blob",
-      "sha": "13175731a718359548e797a85217705cd137768e"
+      "sha": "733cf2dc07e3455f9eb2b1f90d8a014e22d08af0"
     },
     "tools/pi_upgrade/native-acquire.sh": {
       "mode": "100644",
