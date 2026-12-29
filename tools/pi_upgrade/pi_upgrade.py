@@ -30,7 +30,7 @@ SCHEMA = 'ar-local-pi-upgrade-plan-v1'
 HEX40 = re.compile(r'[0-9a-f]{40}')
 HEX64 = re.compile(r'[0-9a-f]{64}')
 CONTROL = Path(__file__).resolve().parents[2]
-UNIT = 'ar-local-upgrade-rehearsal.service'
+UNIT = 'ar-local-dashboard.service'
 ROLLBACK_RESERVE = 300
 AR_ORIGIN = 'https://github.com/yanniedog/AR-local.git'
 SITE_ORIGIN = 'https://github.com/yanniedog/AustralianRates.git'
@@ -271,6 +271,29 @@ def worker(run,script,readonly,writable,args,*,timeout):
     if writable is not None:bwrap+=['--bind',str(writable),str(writable)]
     for p in (control,*readonly):
         bwrap+=['--ro-bind',str(p),str(p)]
+    # A genuine hosted guest may hold its deployed native lease in a separate
+    # writable state copy. Financial workers must instead see original state
+    # from the immutable full-capture mount, never the writable lease copy.
+    data=Path(run.plan['data_root'])
+    state_origin=data/'state'
+    if data in readonly and not os.statvfs(state_origin).f_flag&os.ST_RDONLY:
+        immutable_state=Path('/srv/ar-local/rehearsal-control/retained-state')
+        require(data==Path('/srv/ar-local/data') and Path(run.plan['rehearsal_root'])==Path('/srv/ar-local')
+                and Path(run.plan['operation_root']).parent==immutable_state.parent
+                and immutable_state.resolve()==immutable_state and immutable_state.is_dir()
+                and immutable_state.stat().st_uid==os.geteuid()
+                and os.statvfs(immutable_state).f_flag&os.ST_RDONLY,
+                'actual isolated immutable state alias required')
+        rows=[line.split() for line in Path('/proc/self/mountinfo').read_text().splitlines()]
+        require(any(len(row)>6 and row[4]==str(immutable_state) and 'ro' in row[5].split(',') for row in rows),
+                'immutable state alias must be actual read-only mount')
+        bwrap+=['--ro-bind',str(immutable_state),str(data/'state')]
+        state_origin=immutable_state
+    require(data in readonly and state_origin.resolve()==state_origin
+            and state_origin.is_dir() and os.statvfs(state_origin).f_flag&os.ST_RDONLY,
+            'actual worker original state identity required')
+    identity=state_origin.stat()
+    bwrap+=['--setenv','AR_REHEARSAL_ORIGINAL_STATE_ID',f'{identity.st_dev}:{identity.st_ino}']
     for key,value in {'PATH':'/usr/bin:/bin','HOME':'/nonexistent','LANG':'C.UTF-8','TZ':'Australia/Hobart','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_NO_REPLACE_OBJECTS':'1','GIT_NO_LAZY_FETCH':'1','GIT_OPTIONAL_LOCKS':'0','GIT_TERMINAL_PROMPT':'0','AR_REHEARSAL_PARENT_NET':os.readlink('/proc/self/ns/net'),'AR_LOCAL_PORTABLE_ROOT':run.plan['rehearsal_root'],'AR_LOCAL_DATA_ROOT':run.plan['data_root']}.items():
         bwrap+=['--setenv',key,value]
     return run.command([*bwrap,'--chdir',str(control),'--','/usr/bin/python3','-I','-B',str(control/script),*args],timeout=timeout)
@@ -297,6 +320,16 @@ def service_state(run,service,production,*,rollback=False):
     require(x.get('NoNewPrivileges')=='yes' and x.get('ProtectSystem')=='strict' and x.get('ProtectHome')=='yes' and x.get('PrivateTmp')=='yes' and x.get('RestrictSUIDSGID')=='yes','actual service hardening differs')
     if x.get('ActiveState')=='active':
         pid=int(x['MainPID']);require(pid>1,'invalid actual service PID');proc=Path('/proc')/str(pid)
+        # Confirm the actual dashboard namespace sees the original immutable
+        # state rather than the host's transient writable native lease copy.
+        data=Path(run.plan['data_root'])
+        if not os.statvfs(data/'state').f_flag&os.ST_RDONLY:
+            original=Path('/srv/ar-local/rehearsal-control/retained-state')
+            shown=proc/'root'/str(data/'state').lstrip('/')
+            require(data==Path('/srv/ar-local/data') and original.resolve()==original
+                    and os.statvfs(shown).f_flag&os.ST_RDONLY
+                    and os.path.samestat(shown.stat(),original.stat()),
+                    'actual dashboard original state mount differs')
         status=dict(line.split(':',1) for line in (proc/'status').read_text().splitlines() if ':' in line)
         require(status.get('NoNewPrivs','').strip()=='1' and all(status.get(k,'').strip()=='0000000000000000' for k in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb')),'native service privilege scope differs')
         require((proc/'exe').resolve()==Path('/usr/bin/python3').resolve(),'native service executable differs')
