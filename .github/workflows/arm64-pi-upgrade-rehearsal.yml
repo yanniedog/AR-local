@@ -96,7 +96,7 @@ jobs:
           git -C "$repo" checkout --detach "$TARGET_COMMIT"
           test "$(git -C "$repo" rev-parse HEAD)" = "$TARGET_COMMIT"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-arm64.sh)" = "$(printf '100644 blob 517590ecec07b50834110c9d25d93bf96d90fb96\ttools/pi_upgrade/rehearse-arm64.sh')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/guest-rehearsal.sh)" = "$(printf '100644 blob cafb6875b553430bc20802aea1e38440bbede590\ttools/pi_upgrade/guest-rehearsal.sh')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/guest-rehearsal.sh)" = "$(printf '100644 blob 13175731a718359548e797a85217705cd137768e\ttools/pi_upgrade/guest-rehearsal.sh')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/native-acquire.sh)" = "$(printf '100644 blob 33879348b1c0c96bddf93bb568d7fa33fec1571b\ttools/pi_upgrade/native-acquire.sh')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/capture-inventory.py)" = "$(printf '100644 blob 116644b6c2914443bed7db2a0ef4d754fe7df74c\ttools/pi_upgrade/capture-inventory.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/pi_upgrade.py)" = "$(printf '100644 blob 36a28e5d2540db3412cb1aac5d90f8beb88f3549\ttools/pi_upgrade/pi_upgrade.py')"
