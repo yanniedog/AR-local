@@ -259,6 +259,43 @@ def stage_repo(run,name,source,production,previous,target,origin):
     sys.path.insert(0,str(CONTROL));from pi_ci_release import identity
     return {'name':name,'production':production,'stage':stage,'previous':previous,'target':target,'before':before,'desired':desired,'old_dir':identity(production),'new_dir':identity(stage)}
 
+def state_identity(path):
+    value=path.stat()
+    require(stat.S_ISDIR(value.st_mode),'actual state directory required')
+    return f'{value.st_dev}:{value.st_ino}'
+
+
+def state_topology(plan):
+    # Root-created plan binds the original inode before the lease copy overlays
+    # data/state. Never derive the expected original from that selected path.
+    binding=plan['state_binding']
+    require(isinstance(binding,dict) and set(binding)=={'original','lease'}
+            and all(isinstance(v,str) and re.fullmatch(r'[0-9]+:[1-9][0-9]*',v) for v in binding.values())
+            and binding['original']!=binding['lease'],'root-approved original/lease state identities differ')
+    data=Path(plan['data_root'])
+    original=Path('/srv/ar-local/rehearsal-control/retained-state')
+    lease=original.parent/'native-lease-state'
+    selected=data/'state'
+    require(data==Path('/srv/ar-local/data') and Path(plan['rehearsal_root'])==Path('/srv/ar-local')
+            and Path(plan['operation_root']).parent==original.parent,
+            'actual isolated state topology paths differ')
+    for item in (data,original,lease,selected):
+        require(item.resolve()==item and item.is_dir() and item.stat().st_uid==os.geteuid(),
+                'actual canonical ordinary state directory differs')
+    rows=[line.split() for line in Path('/proc/self/mountinfo').read_text().splitlines()]
+    for item,mode in ((data,'ro'),(original,'ro'),(selected,'rw')):
+        mounts=[row for row in rows if len(row)>6 and row[4]==str(item)]
+        require(len(mounts)==1 and mode in mounts[0][5].split(','),
+                'actual state mountpoint/mode differs')
+        require(bool(os.statvfs(item).f_flag&os.ST_RDONLY)==(mode=='ro'),
+                'actual state VFS mode differs')
+    require(not os.statvfs(lease).f_flag&os.ST_RDONLY
+            and state_identity(original)==binding['original']
+            and state_identity(lease)==state_identity(selected)==binding['lease'],
+            'actual original state or writable lease-copy binding differs')
+    return original,binding['original']
+
+
 def worker(run,script,readonly,writable,args,*,timeout):
     # Only in the root-authorized disposable rehearsal; no ambient host mounts,
     # homes, sudo configuration, credentials or host network. Candidate and data RO.
@@ -271,29 +308,13 @@ def worker(run,script,readonly,writable,args,*,timeout):
     if writable is not None:bwrap+=['--bind',str(writable),str(writable)]
     for p in (control,*readonly):
         bwrap+=['--ro-bind',str(p),str(p)]
-    # A genuine hosted guest may hold its deployed native lease in a separate
-    # writable state copy. Financial workers must instead see original state
-    # from the immutable full-capture mount, never the writable lease copy.
+    # The host must present the independently pinned writable lease copy,
+    # and workers always receive precisely the separately pinned immutable state.
     data=Path(run.plan['data_root'])
-    state_origin=data/'state'
-    if data in readonly and not os.statvfs(state_origin).f_flag&os.ST_RDONLY:
-        immutable_state=Path('/srv/ar-local/rehearsal-control/retained-state')
-        require(data==Path('/srv/ar-local/data') and Path(run.plan['rehearsal_root'])==Path('/srv/ar-local')
-                and Path(run.plan['operation_root']).parent==immutable_state.parent
-                and immutable_state.resolve()==immutable_state and immutable_state.is_dir()
-                and immutable_state.stat().st_uid==os.geteuid()
-                and os.statvfs(immutable_state).f_flag&os.ST_RDONLY,
-                'actual isolated immutable state alias required')
-        rows=[line.split() for line in Path('/proc/self/mountinfo').read_text().splitlines()]
-        require(any(len(row)>6 and row[4]==str(immutable_state) and 'ro' in row[5].split(',') for row in rows),
-                'immutable state alias must be actual read-only mount')
-        bwrap+=['--ro-bind',str(immutable_state),str(data/'state')]
-        state_origin=immutable_state
-    require(data in readonly and state_origin.resolve()==state_origin
-            and state_origin.is_dir() and os.statvfs(state_origin).f_flag&os.ST_RDONLY,
-            'actual worker original state identity required')
-    identity=state_origin.stat()
-    bwrap+=['--setenv','AR_REHEARSAL_ORIGINAL_STATE_ID',f'{identity.st_dev}:{identity.st_ino}']
+    require(data in readonly,'worker data root must be bound read-only')
+    original,expected=state_topology(run.plan)
+    bwrap+=['--ro-bind',str(original),str(data/'state')]
+    bwrap+=['--setenv','AR_REHEARSAL_ORIGINAL_STATE_ID',expected]
     for key,value in {'PATH':'/usr/bin:/bin','HOME':'/nonexistent','LANG':'C.UTF-8','TZ':'Australia/Hobart','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_NO_REPLACE_OBJECTS':'1','GIT_NO_LAZY_FETCH':'1','GIT_OPTIONAL_LOCKS':'0','GIT_TERMINAL_PROMPT':'0','AR_REHEARSAL_PARENT_NET':os.readlink('/proc/self/ns/net'),'AR_LOCAL_PORTABLE_ROOT':run.plan['rehearsal_root'],'AR_LOCAL_DATA_ROOT':run.plan['data_root']}.items():
         bwrap+=['--setenv',key,value]
     return run.command([*bwrap,'--chdir',str(control),'--','/usr/bin/python3','-I','-B',str(control/script),*args],timeout=timeout)
@@ -311,6 +332,7 @@ def public_qualification(run,candidate,q):
     return result
 
 def service_state(run,service,production,*,rollback=False):
+    _,original_id=state_topology(run.plan)
     require(service['unit']==UNIT and set(service)=={'unit','fragment_sha256','health_url'},'unsupported rehearsal service')
     raw=run.command(['/usr/bin/systemctl','show','--all','--property=Id,LoadState,ActiveState,MainPID,WorkingDirectory,User,FragmentPath,InvocationID,ControlGroup,NoNewPrivileges,ProtectSystem,ProtectHome,PrivateTmp,RestrictSUIDSGID,DropInPaths,EnvironmentFiles,PassEnvironment','--',UNIT],timeout=10,rollback=rollback).decode()
     x=dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
@@ -320,16 +342,13 @@ def service_state(run,service,production,*,rollback=False):
     require(x.get('NoNewPrivileges')=='yes' and x.get('ProtectSystem')=='strict' and x.get('ProtectHome')=='yes' and x.get('PrivateTmp')=='yes' and x.get('RestrictSUIDSGID')=='yes','actual service hardening differs')
     if x.get('ActiveState')=='active':
         pid=int(x['MainPID']);require(pid>1,'invalid actual service PID');proc=Path('/proc')/str(pid)
-        # Confirm the actual dashboard namespace sees the original immutable
-        # state rather than the host's transient writable native lease copy.
+        # Always inspect the service namespace; an RO host selection cannot
+        # excuse a wrong dashboard bind or substitute the writable lease copy.
         data=Path(run.plan['data_root'])
-        if not os.statvfs(data/'state').f_flag&os.ST_RDONLY:
-            original=Path('/srv/ar-local/rehearsal-control/retained-state')
-            shown=proc/'root'/str(data/'state').lstrip('/')
-            require(data==Path('/srv/ar-local/data') and original.resolve()==original
-                    and os.statvfs(shown).f_flag&os.ST_RDONLY
-                    and os.path.samestat(shown.stat(),original.stat()),
-                    'actual dashboard original state mount differs')
+        shown=proc/'root'/str(data/'state').lstrip('/')
+        require(os.statvfs(shown).f_flag&os.ST_RDONLY
+                and state_identity(shown)==original_id,
+                'actual dashboard original state mount differs')
         status=dict(line.split(':',1) for line in (proc/'status').read_text().splitlines() if ':' in line)
         require(status.get('NoNewPrivs','').strip()=='1' and all(status.get(k,'').strip()=='0000000000000000' for k in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb')),'native service privilege scope differs')
         require((proc/'exe').resolve()==Path('/usr/bin/python3').resolve(),'native service executable differs')
@@ -490,12 +509,13 @@ def execute(planfile,recover=False):
     # and existing root-controlled transaction. Never reinterpret a rehearsal as live.
     require(plan['mode']=='rehearsal','live upgrade paused; existing trusted live activator not qualified by rehearsal')
     require(os.geteuid()!=0 and sys.platform=='linux','ordinary native Linux controller required')
-    require(set(plan)=={'schema','mode','rehearsal_root','operation_root','source_repository','production_root','data_root','previous_commit','target_commit','site','qualification','service','deadline_utc','record'},'unexpected plan fields')
+    require(set(plan)=={'schema','mode','rehearsal_root','operation_root','source_repository','production_root','data_root','previous_commit','target_commit','site','qualification','service','deadline_utc','record','state_binding'},'unexpected plan fields')
     root=path(plan['rehearsal_root']);require(root.stat().st_uid==os.geteuid() and stat.S_IMODE(root.stat().st_mode)==0o700,'isolated owner-private rehearsal root required')
     production=under(root,path(plan['production_root']));data=under(root,path(plan['data_root']));operation=under(root,path(plan['operation_root'],exists=recover));source=path(plan['source_repository'])
     require(not any(x==y or x in y.parents or y in x.parents for i,x in enumerate((source,production,data,operation)) for y in (source,production,data,operation)[i+1:]),'overlapping roots')
     vm=subprocess.run(['/usr/bin/systemd-detect-virt','--vm'],env=ENV,capture_output=True,text=True,timeout=5)
     require(vm.returncode==0 and vm.stdout.strip() in ('qemu','kvm') and os.uname().machine in ('aarch64','arm64') and not Path('/etc/ar-local').exists() and not Path('/var/lib/ar-local-drive-backup/credentials').exists(),'actual disposable isolated ARM VM without production credentials required')
+    state_topology(plan)
     site=plan['site'];require(isinstance(site,dict) and set(site)=={'source_repository','production_root','previous_commit','target_commit'},'site dependency must be explicitly bound')
     site_prod=under(root,path(site['production_root']))
     with target_locks((production,site_prod)),termination_guard() as cancellation:

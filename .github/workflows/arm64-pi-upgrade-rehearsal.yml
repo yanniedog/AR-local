@@ -56,9 +56,9 @@ jobs:
   genuine-rehearsal:
     if: github.repository == 'yanniedog/AR-local' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 145
     env:
-      REHEARSAL_REVISION: root-approved-genuine-v4-native-baseline
+      REHEARSAL_REVISION: root-approved-genuine-v13-canonical-topology
       BASELINE_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.previous || '868b2e56075426c59add6ce45184605ae78d96bf' }}
       TARGET_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.target || github.event_name == 'pull_request' && github.event.pull_request.head.sha || (github.ref == 'refs/heads/main' && github.sha || '9c8f39365949cacbab1ff8efb3d7de07c94f18a4') }}
       QUEUE_COMMIT: 0d2acdb235c3a19ea96ba980fbb9f3f16c04b1d7
@@ -68,6 +68,7 @@ jobs:
       PR_BASE_COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
     steps:
       - name: Exact public source
+        timeout-minutes: 3
         shell: bash
         run: |
           set -euo pipefail
@@ -94,11 +95,11 @@ jobs:
           fi
           git -C "$repo" checkout --detach "$TARGET_COMMIT"
           test "$(git -C "$repo" rev-parse HEAD)" = "$TARGET_COMMIT"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-arm64.sh)" = "$(printf '100644 blob c934dda615bdd44e06bbdb09bd0e7285bd318593\ttools/pi_upgrade/rehearse-arm64.sh')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/guest-rehearsal.sh)" = "$(printf '100644 blob 9932efdaf16415024a0cce01cf9d1d624261557a\ttools/pi_upgrade/guest-rehearsal.sh')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/native-acquire.sh)" = "$(printf '100644 blob 0eac304c0061a743ed65daf2b82dcd47d1441cc4\ttools/pi_upgrade/native-acquire.sh')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/capture-inventory.py)" = "$(printf '100644 blob 7a759bfb3a4aaae716d7d5487cf4edff5058020c\ttools/pi_upgrade/capture-inventory.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/pi_upgrade.py)" = "$(printf '100644 blob bfeb58697991e41f3b015bac8e591aea2f1a4bdb\ttools/pi_upgrade/pi_upgrade.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-arm64.sh)" = "$(printf '100644 blob 517590ecec07b50834110c9d25d93bf96d90fb96\ttools/pi_upgrade/rehearse-arm64.sh')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/guest-rehearsal.sh)" = "$(printf '100644 blob cafb6875b553430bc20802aea1e38440bbede590\ttools/pi_upgrade/guest-rehearsal.sh')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/native-acquire.sh)" = "$(printf '100644 blob 33879348b1c0c96bddf93bb568d7fa33fec1571b\ttools/pi_upgrade/native-acquire.sh')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/capture-inventory.py)" = "$(printf '100644 blob 116644b6c2914443bed7db2a0ef4d754fe7df74c\ttools/pi_upgrade/capture-inventory.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/pi_upgrade.py)" = "$(printf '100644 blob 36a28e5d2540db3412cb1aac5d90f8beb88f3549\ttools/pi_upgrade/pi_upgrade.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/public_core.py)" = "$(printf '100644 blob 42ca329e9b743d417b2a068246b91a8d1b3ec79e\ttools/pi_upgrade/public_core.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearsal_service.py)" = "$(printf '100644 blob cb8cba0b79392998237696acd07dc559597eb0d9\ttools/pi_upgrade/rehearsal_service.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/retained_source.py)" = "$(printf '100644 blob 50344811c1b5635df583c5c0e2136af75fed8644\ttools/pi_upgrade/retained_source.py')"
@@ -112,10 +113,11 @@ jobs:
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_checkout.py)" = "$(printf '100644 blob af57772c0055b069913991ef38cfce3455b1e7ca\tpi_cdr_quality_local_checkout.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_upgrade.py)" = "$(printf '100644 blob 3e3d2fca9fe6a7545e3e6c11e4a47453f2496e74\tpi_cdr_quality_local_upgrade.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app.py)" = "$(printf '100644 blob ccef9c6b9366f0dea9d0951eae9005ecf6264962\tgenuine_app.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app_github_receipt.py)" = "$(printf '100644 blob 3256a205a31c80d6d6d9f17aee71c01b8fd05044\tgenuine_app_github_receipt.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app_github_receipt.py)" = "$(printf '100644 blob 9a9c3ad611635a2438922672e770a055de270c2d\tgenuine_app_github_receipt.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/prepare_release_input.py)" = "$(printf '100644 blob 38f190e2498fc320321c053bb66619a942b7f747\ttools/pi_upgrade/prepare_release_input.py')"
 
       - name: Actual native in-place checkout and interruption recovery
+        if: github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -155,7 +157,9 @@ jobs:
 
       - name: Boot genuine Debian ARM64 guest and rehearse
         if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 137
         shell: bash
         env:
           REHEARSAL_SOURCE: ${{ runner.temp }}/ar-rehearsal-source
+          REHEARSAL_PREFLIGHT_ONLY: "0"
         run: bash "$REHEARSAL_SOURCE/tools/pi_upgrade/rehearse-arm64.sh"

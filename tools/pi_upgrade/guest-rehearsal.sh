@@ -81,6 +81,10 @@ import inspect
 import cdr_daily, cdr_outputs, cdr_clean_export, app_payload_build, pi_cdr_quality_activate
 from cdr_domain.contract_validation import load_schemas, _registry, contract_sha256
 from jsonschema import Draft202012Validator
+from app_payload_bank_history_ready_asset import node_runtime,compiler_identity
+assert node_runtime()=="/usr/bin/node"
+compiler,identity=compiler_identity()
+print("guest actual predecessor production compiler identity",identity,flush=True)
 schemas=load_schemas()
 assert "registry" in inspect.signature(Draft202012Validator).parameters
 for schema in schemas.values(): Draft202012Validator.check_schema(schema)
@@ -98,47 +102,126 @@ test "$(sha256sum "$receipt" | cut -d' ' -f1)" = "$capture_sha"
 mv -T "$capture" "$data"
 test "$(df -PB1 "$data" | awk 'NR==2 {print $4}')" -ge 3221225472
 "${owner[@]}" /usr/bin/python3 -B /home/rehearsal/capture-inventory.py verify "$data" "$receipt" "$capture_sha"
-# Baseline payload generation and exact selected-data binding are provided by
-# the existing production canary helper, never inferred from a public-only core.
-# No network/publish flags are passed.
-install -d -o rehearsal -g rehearsal -m 0700 "$data/rehearsal-baseline-payload"
+# The exact genuine predecessor selection and publisher build ran on the
+# native ARM host and every resulting file was just byte-verified above.
+# Bind the same selected pointer/marker and manifest locally in the guest;
+# do not duplicate slow predecessor cryptographic/semantic validation. The
+# unchanged controller independently audits the candidate's actual source
+# and rebuilds/reconciles the financial payload before any exchange.
 "${owner[@]}" /usr/bin/python3 -B - "$data" "$data/rehearsal-baseline-payload" "$receipt" <<'PY'
-import json, sys
+import json, os, stat, sys
 from pathlib import Path
-import os
-from pi_cdr_quality_activate import current_state, _selection_budget, _selected_pointer, require_canary_register
-from cdr_observation_selection import load_pointer_observation
-from app_payload_observation_gate import contract_coverage
-from app_payload_build import build_payload
-data, output, transfer_receipt = map(Path, sys.argv[1:])
-date, generation, exports = current_state(data)
-budget = _selection_budget()
-pointer = _selected_pointer(data, budget)
-selected = load_pointer_observation(data / "state", pointer, budget=budget)
-contract = selected["contract"]
-identity = {k: contract[k] for k in ("generation_id", "observation_date", "observation_state", "contract_digest", "source_path")}
-assert selected["export_root"] == exports and identity["generation_id"] == generation and identity["observation_date"] == date
+from pi_cdr_quality_activate import current_state, _selection_budget, _selected_pointer
+from cdr_observation_selection import safe_child, read_json
+data,output,transfer_receipt=map(Path,sys.argv[1:])
+date,generation,exports=current_state(data)
 received=json.loads(transfer_receipt.read_bytes())["selected"]
-assert received=={**identity,"ledger_event_digest":selected["event"]["event_digest"]}, "native capture selected source differs"
-coverage = contract_coverage(contract)
-require_canary_register(coverage)
-# Actual local production publisher function, no audit row fabricated or claimed,
-# no release publication, no credentials, and no raw private source data.
-manifest = build_payload(exports, output, contract_coverage=coverage, source_observation=identity)
-assert (output / "manifest.json").is_file() and manifest.get("source_observation")
-x={"baseline_generation":generation,"run_date":date,"manifest":str(output/"manifest.json"),"export_root":str(exports)}
-marker=output/"selected-export.json"
-fd=os.open(marker,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
-with os.fdopen(fd,"w") as f:
- json.dump(x,f,sort_keys=True);f.flush();os.fsync(f.fileno())
-print(json.dumps(x,sort_keys=True))
+keys=("generation_id","observation_date","observation_state","contract_digest","source_path")
+identity={k:received[k] for k in keys}
+assert identity["generation_id"]==generation and identity["observation_date"]==date
+pointer=_selected_pointer(data,_selection_budget())
+assert pointer.get("generation_id")==generation and pointer.get("observation_date")==date and pointer.get("observation_state")==identity["observation_state"]
+assert pointer.get("export_path")==identity["source_path"] and pointer.get("ledger_event_digest")==received["ledger_event_digest"]
+assert safe_child(data,identity["source_path"])==exports
+completion=read_json(safe_child(data/"state",pointer.get("marker_path")),budget=_selection_budget(),max_bytes=65536)
+assert completion.get("generation_id")==generation and completion.get("run_date")==date and completion.get("observation_state")==identity["observation_state"]
+assert completion.get("ledger_state")=="finalized" and completion.get("finalization_schema_version")==2 and completion.get("ledger_event_digest")==received["ledger_event_digest"] and completion.get("export_contract_digest")==identity["contract_digest"]
+marker=output/"selected-export.json";manifest_path=output/"manifest.json"
+assert output.resolve()==output and output.is_dir() and output.stat().st_uid==os.geteuid()
+assert marker.is_file() and not marker.is_symlink() and marker.stat().st_uid==os.geteuid() and stat.S_IMODE(marker.stat().st_mode)==0o400 and marker.stat().st_size<8192
+assert manifest_path.is_file() and not manifest_path.is_symlink() and manifest_path.stat().st_size<=2*1024*1024
+x=json.loads(marker.read_bytes());manifest=json.loads(manifest_path.read_bytes())
+assert x=={"baseline_generation":generation,"run_date":date,"manifest":str(manifest_path),"export_root":str(exports)} and manifest.get("source_observation")==identity
+print("guest exact native predecessor bytes and pointer binding PASS",json.dumps(x,sort_keys=True),flush=True)
 PY
-# Keep underlying genuine data read-only for all subsequent qualification and
-# transaction work. This is a real guest VFS mount, not a fake flag or fixture.
+# Keep the original verified native capture on a real read-only VFS mount.
+# The exact deployed host guard must nevertheless create/remove its real O_EXCL
+# lease in the configured /srv/ar-local/data/state. Use a distinct exact state
+# copy for that single host-side writable mount; the original state remains
+# visible at the immutable alias and is rebound read-only inside Bwrap workers.
 mount --bind "$data" "$data"
 mount -o remount,bind,ro "$data"
 findmnt -n -o TARGET,OPTIONS --target "$data"
 findmnt -n -o OPTIONS --target "$data" | grep -Eq '(^|,)ro(,|$)'
+immutable_state=$ctrl/retained-state
+lease_state=$ctrl/native-lease-state
+test -d "$data/state" && test ! -L "$data/state"
+test ! -e "$immutable_state" && test ! -L "$immutable_state"
+test ! -e "$lease_state" && test ! -L "$lease_state"
+original_state_id=$(stat -Lc '%d:%i' "$data/state")
+[[ "$original_state_id" =~ ^[0-9]+:[1-9][0-9]*$ ]]
+install -d -o rehearsal -g rehearsal -m 0700 "$immutable_state"
+mount --bind "$data/state" "$immutable_state"
+mount -o remount,bind,ro "$immutable_state"
+test "$(stat -Lc '%d:%i' "$immutable_state")" = "$original_state_id"
+findmnt -n -o OPTIONS --mountpoint "$immutable_state" | grep -Eq '(^|,)ro(,|$)'
+# Reuse the exact existing capture-inventory implementation; compare the
+# state-only projection of the real, SHA-bound full transfer inventory.
+state_inventory() {
+  "${owner[@]}" /usr/bin/python3 -B - "$1" "$receipt" "$capture_sha" <<'PYSTATE'
+import hashlib,importlib.util,json,os,sys
+from pathlib import Path
+root,receipt=map(Path,sys.argv[1:3]); expected_sha=sys.argv[3]
+try:
+    spec=importlib.util.spec_from_file_location("capture_inventory","/home/rehearsal/capture-inventory.py")
+    m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+    raw,doc=m.bounded_json(receipt,m.MAX_RECEIPT)
+    assert hashlib.sha256(raw).hexdigest()==expected_sha
+    inv=doc["inventory"]
+    prefix="state/"
+    files=[[x[0][len(prefix):],*x[1:]] for x in inv["files"] if x[0].startswith(prefix)]
+    directories=[[x[0][len(prefix):],*x[1:]] for x in inv["directories"] if x[0].startswith(prefix)]
+    groups=[]
+    for group in inv["hardlinks"]:
+        if any(x.startswith(prefix) for x in group):
+            assert all(x.startswith(prefix) for x in group),"state hardlink crosses immutable boundary"
+            groups.append([x[len(prefix):] for x in group])
+    size=sum(x[2] for x in files)
+    expected={"files":files,"directories":directories,"hardlinks":groups,"bytes":size,
+              "count":len(files),"root_mode":dict(inv["directories"])["state"]}
+    assert all(not (x[0] in ("daily-ingest.lock",".daily-ingest.lock.recovery-lock") or x[0].startswith(".daily-ingest.lock.stale-")) for x in (*files,*directories))
+    actual=m.inventory(root)
+    assert actual==expected
+    assert inv["bytes"]+size<=m.LIMIT
+    print(json.dumps({"status":"PASS_EXACT_STATE_INVENTORY","sha256":hashlib.sha256(json.dumps(actual,sort_keys=True,separators=(",",":")).encode()).hexdigest(),"bytes":size,"files":len(files)},sort_keys=True))
+except (OSError,ValueError,AssertionError,KeyError,TypeError,ImportError) as exc:
+    print(json.dumps({"status":"HOLD_EXACT_STATE_INVENTORY","error_class":type(exc).__name__},sort_keys=True))
+    raise SystemExit(2)
+PYSTATE
+}
+before_state=$(state_inventory "$immutable_state")
+printf 'immutable state before lease %s\n' "$before_state"
+state_bytes=$(/usr/bin/python3 -B -c 'import json,sys;print(json.loads(sys.argv[1])["bytes"])' "$before_state")
+[[ "$state_bytes" =~ ^[0-9]+$ ]]
+test "$(df -PB1 "$ctrl" | awk 'NR==2 {print $4}')" -ge "$((state_bytes+3221225472))"
+cp -a --reflink=auto "$immutable_state" "$lease_state"
+lease_state_id=$(stat -Lc '%d:%i' "$lease_state")
+[[ "$lease_state_id" =~ ^[0-9]+:[1-9][0-9]*$ ]]
+test "$lease_state_id" != "$original_state_id"
+test "$(state_inventory "$lease_state")" = "$before_state"
+mount --bind "$lease_state" "$data/state"
+# Exact host mount identities before submission and again after closure.
+# A reverted original RO state could otherwise match the copied inventory.
+lease_mount_identity() {
+  local parent_opts alias_opts lease_opts actual_id lease_id immutable_id
+  test "$(findmnt -n -o TARGET --mountpoint "$data")" = "$data" &&
+  test "$(findmnt -n -o TARGET --mountpoint "$immutable_state")" = "$immutable_state" &&
+  test "$(findmnt -n -o TARGET --mountpoint "$data/state")" = "$data/state" || return 1
+  parent_opts=$(findmnt -n -o OPTIONS --mountpoint "$data") || return 1
+  alias_opts=$(findmnt -n -o OPTIONS --mountpoint "$immutable_state") || return 1
+  lease_opts=$(findmnt -n -o OPTIONS --mountpoint "$data/state") || return 1
+  printf '%s\n' "$parent_opts" | grep -Eq '(^|,)ro(,|$)' || return 1
+  printf '%s\n' "$alias_opts" | grep -Eq '(^|,)ro(,|$)' || return 1
+  printf '%s\n' "$lease_opts" | grep -Eq '(^|,)rw(,|$)' || return 1
+  actual_id=$(stat -Lc '%d:%i' "$data/state") || return 1
+  lease_id=$(stat -Lc '%d:%i' "$lease_state") || return 1
+  immutable_id=$(stat -Lc '%d:%i' "$immutable_state") || return 1
+  test "$actual_id" = "$lease_state_id" && test "$lease_id" = "$lease_state_id" &&
+  test "$immutable_id" = "$original_state_id" && test "$actual_id" != "$immutable_id"
+}
+lease_mount_identity
+test "$(state_inventory "$data/state")" = "$before_state"
+printf 'real host writable lease-state and original immutable state custody PASS\n'
 exports=$(/usr/bin/python3 -B - "$data" <<'PY'
 import json,os,pathlib,stat,sys
 data=pathlib.Path(sys.argv[1])
@@ -151,7 +234,33 @@ assert p.as_posix().isascii() and all(c.isalnum() or c in "/-_.:" for c in p.as_
 print(p)
 PY
 )
-unit=ar-local-upgrade-rehearsal.service
+# The deployed host guard recognizes the actual canonical dashboard unit.
+# This is the existing hardened isolated loopback service, not a live unit.
+# Render the exact predecessor's real daily service, with real fixed roots,
+# solely as loaded/inactive deployment metadata; never start/enable its timer
+# or create optional credential environment files.
+daily_template="$prod/deploy/pi/ar-local-daily.service"
+test "$("${owner[@]}" git -C "$prod" rev-parse "HEAD:deploy/pi/ar-local-daily.service")" = 5d5f26f0cba1b26be3d27780dd665ba2e4f9e848
+test "$("${owner[@]}" git -C "$prod" hash-object --no-filters "$daily_template")" = 5d5f26f0cba1b26be3d27780dd665ba2e4f9e848
+test ! -e /etc/systemd/system/ar-local-daily.service
+test ! -e /etc/systemd/system/ar-local-daily.timer
+test ! -e /etc/ar-local
+/usr/bin/python3 -B - "$daily_template" <<'PYDAILY'
+import os,sys
+from pathlib import Path
+text=Path(sys.argv[1]).read_text()
+values={"AR_LOCAL_USER":"rehearsal","AR_LOCAL_GROUP":"rehearsal",
+        "AR_LOCAL_REPO":"/srv/ar-local/AR-local","AR_LOCAL_PORTABLE_ROOT":"/srv/ar-local",
+        "AR_LOCAL_DATA_ROOT":"/srv/ar-local/data","AR_LOCAL_HOME":"/home/rehearsal"}
+for key,value in values.items():
+    marker="{{"+key+"}}";assert marker in text;text=text.replace(marker,value)
+assert "{{" not in text and "}}" not in text
+p=Path("/etc/systemd/system/ar-local-daily.service")
+fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644)
+with os.fdopen(fd,"w") as f:f.write(text);f.flush();os.fsync(f.fileno())
+PYDAILY
+unit=ar-local-dashboard.service
+test ! -e "/etc/systemd/system/$unit"
 cat >"/etc/systemd/system/$unit" <<UNIT
 [Unit]
 Description=Isolated genuine AR-local dashboard rehearsal
@@ -171,6 +280,7 @@ AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+BindReadOnlyPaths=$immutable_state:$data/state
 RestrictSUIDSGID=true
 Restart=no
 KillMode=control-group
@@ -178,18 +288,90 @@ TimeoutStopSec=45s
 UNIT
 chmod 0644 "/etc/systemd/system/$unit"
 systemctl daemon-reload
-systemctl start "$unit"
+test "$(systemctl show ar-local-daily.service --property=LoadState --value)" = loaded
+test "$(systemctl show ar-local-daily.service --property=ActiveState --value)" = inactive
+test "$(systemctl show ar-local-daily.timer --property=LoadState --value)" = not-found
+test ! -e /etc/ar-local
+# Bounded, public-safe service diagnostics; never emit raw journal messages.
+# Preserve the existing exact preload argv, readiness polls and terminal exit.
+readiness_diagnostics() {
+  local phase="$1" status="$2" elapsed="$3"
+  /usr/bin/timeout --kill-after=1s 8s /usr/bin/python3 -B - "$unit" "$phase" "$status" "$elapsed" <<'PYDIAG' || printf 'dashboard readiness diagnostic unavailable\n'
+import collections, hashlib, json, re, subprocess, sys
+unit,phase,status,elapsed=sys.argv[1:]
+fields=("LoadState","ActiveState","SubState","MainPID","Result","ExecMainCode","ExecMainStatus","NRestarts")
+out={"phase":phase,"exit":int(status),"elapsed_seconds":int(elapsed)}
+try:
+    raw=subprocess.check_output(["/usr/bin/systemctl","show","--all","--property="+",".join(fields),"--",unit],timeout=2)
+    pairs=dict(line.split("=",1) for line in raw.decode().splitlines() if "=" in line)
+    out["systemd"]={k:pairs[k] for k in fields if k in pairs and re.fullmatch(r"[A-Za-z0-9_-]{0,40}",pairs[k])}
+except (OSError,ValueError,subprocess.SubprocessError) as exc:
+    out["systemd_unavailable"]=type(exc).__name__
+p=None
+try:
+    p=subprocess.Popen(["/usr/bin/journalctl","--no-pager","--quiet","--unit="+unit,"--lines=24","--output=json","--output-fields=MESSAGE,PRIORITY"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    raw=p.stdout.read(65537)
+    if len(raw)>65536:
+        p.kill();p.wait(timeout=1)
+        out["journal_unavailable"]="byte_bound"
+    else:
+        rc=p.wait(timeout=1)
+        if rc:out["journal_unavailable"]="exit_"+str(rc)
+        else:
+            classes=collections.Counter()
+            for line in raw.splitlines():
+                row=json.loads(line);msg=row.get("MESSAGE","")
+                if not isinstance(msg,str):classes["nontext"]+=1;continue
+                if msg.startswith("Local CDR dashboard:"):classes["listener_announced"]+=1
+                elif msg.startswith("Dashboard exports:"):classes["exports_announced"]+=1
+                elif msg.startswith("Site static root:"):classes["site_announced"]+=1
+                elif "Traceback (most recent call last)" in msg:classes["traceback"]+=1
+                else:
+                    found=re.search(r"(?m)^(PermissionError|FileNotFoundError|ModuleNotFoundError|ImportError|OSError|ValueError|RuntimeError|TypeError|AssertionError|sqlite3\.OperationalError|sqlite3\.DatabaseError):",msg)
+                    classes[found.group(1) if found else "other"]+=1
+            out["journal"]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest(),"classes":dict(sorted(classes.items()))}
+except (OSError,ValueError,subprocess.SubprocessError) as exc:
+    out["journal_unavailable"]=type(exc).__name__
+finally:
+    if p is not None:
+        if p.poll() is None:p.kill();p.wait(timeout=1)
+        if p.stdout is not None:p.stdout.close()
+print("dashboard readiness diagnostics",json.dumps(out,sort_keys=True),flush=True)
+PYDIAG
+}
+readiness_start=$SECONDS
+if systemctl start "$unit"; then
+  :
+else
+  readiness_status=$?
+  readiness_diagnostics start_failed "$readiness_status" "$((SECONDS-readiness_start))"
+  exit "$readiness_status"
+fi
 for _ in $(seq 1 30); do
   if curl -fsS --max-time 2 http://127.0.0.1:18808/api/latest -o /dev/null; then break; fi
   sleep 1
 done
-curl -fsS --max-time 5 http://127.0.0.1:18808/api/latest -o /dev/null
-systemctl is-active "$unit"
+if curl -fsS --max-time 5 http://127.0.0.1:18808/api/latest -o /dev/null; then
+  if systemctl is-active "$unit"; then
+    readiness_diagnostics ready 0 "$((SECONDS-readiness_start))"
+  else
+    readiness_status=$?
+    readiness_diagnostics service_inactive "$readiness_status" "$((SECONDS-readiness_start))"
+    exit "$readiness_status"
+  fi
+else
+  readiness_status=$?
+  readiness_diagnostics readiness_failed "$readiness_status" "$((SECONDS-readiness_start))"
+  exit "$readiness_status"
+fi
 # Build exact immutable plan from actual source and local baseline output.
 install -d -o root -g root -m 0755 /etc/ar-local-upgrade-rehearsal
-/usr/bin/python3 -B - "$R" "$ctrl" "$src" "$prod" "$data" "$previous" "$target" "$site_src" "$site" "$site_previous" "$site_target" "$unit" "$orchestrator" "$orchestration_commit" <<'PY'
+/usr/bin/python3 -B - "$R" "$ctrl" "$src" "$prod" "$data" "$previous" "$target" "$site_src" "$site" "$site_previous" "$site_target" "$unit" "$orchestrator" "$orchestration_commit" "$original_state_id" "$lease_state_id" <<'PY'
 import datetime, hashlib, json, os, pathlib, subprocess, sys
-R,ctrl,src,prod,data,previous,target,site_src,site,site_previous,site_target,unit,orchestrator,controller_commit=sys.argv[1:]
+R,ctrl,src,prod,data,previous,target,site_src,site,site_previous,site_target,unit,orchestrator,controller_commit,original_state_id,lease_state_id=sys.argv[1:]
+assert original_state_id != lease_state_id
+for identity in (original_state_id,lease_state_id):
+    assert __import__("re").fullmatch(r"[0-9]+:[1-9][0-9]*",identity)
 base=pathlib.Path(data)/"rehearsal-baseline-payload"
 manifest=base/"manifest.json"
 raw=manifest.read_bytes()
@@ -214,7 +396,7 @@ assert subprocess.check_output(git+["rev-parse","HEAD"],timeout=5,text=True).str
 containing=subprocess.check_output(git+["log","-1","--format=%H","--","docs/PI_INGEST_PAYLOAD_RECOVERY_RUNBOOK.md"],timeout=5,text=True).strip()
 assert len(containing)==40 and all(c in "0123456789abcdef" for c in containing)
 record={"document_id":"ARL-OPS-001","document_version":"1.5","document_containing_commit":containing,"controlled_plan_sha256":controlled,"raw_file_sha256":hashlib.sha256(body).hexdigest(),"operator":"rehearsal"}
-plan={"schema":"ar-local-pi-upgrade-plan-v1","mode":"rehearsal","rehearsal_root":R,"operation_root":str(pathlib.Path(ctrl)/"transaction"),"source_repository":src,"production_root":prod,"data_root":data,"previous_commit":previous,"target_commit":target,"site":{"source_repository":site_src,"production_root":site,"previous_commit":site_previous,"target_commit":site_target},"qualification":{"kind":"retained-source","manifest":str(manifest),"manifest_sha256":digest(manifest),"core":str(core),"core_sha256":core_hash,"provenance":{"kind":"retained-predecessor-build","source_commit":previous,"manifest_sha256":digest(manifest),"core_sha256":core_hash}},"record":record,"service":{"unit":unit,"fragment_sha256":digest(fragment),"health_url":"http://127.0.0.1:18808/"},"deadline_utc":(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=18)).isoformat()}
+plan={"schema":"ar-local-pi-upgrade-plan-v1","mode":"rehearsal","rehearsal_root":R,"operation_root":str(pathlib.Path(ctrl)/"transaction"),"state_binding":{"original":original_state_id,"lease":lease_state_id},"source_repository":src,"production_root":prod,"data_root":data,"previous_commit":previous,"target_commit":target,"site":{"source_repository":site_src,"production_root":site,"previous_commit":site_previous,"target_commit":site_target},"qualification":{"kind":"retained-source","manifest":str(manifest),"manifest_sha256":digest(manifest),"core":str(core),"core_sha256":core_hash,"provenance":{"kind":"retained-predecessor-build","source_commit":previous,"manifest_sha256":digest(manifest),"core_sha256":core_hash}},"record":record,"service":{"unit":unit,"fragment_sha256":digest(fragment),"health_url":"http://127.0.0.1:18808/"},"deadline_utc":(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=18)).isoformat()}
 path=pathlib.Path("/etc/ar-local-upgrade-rehearsal/approved-plan.json")
 fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
 os.fchmod(fd,0o444)
@@ -222,9 +404,57 @@ with os.fdopen(fd,"w") as f:
  json.dump(plan,f,sort_keys=True,separators=(",",":"));f.flush();os.fsync(f.fileno())
 print(json.dumps({"actual_plan_sha256":digest(path),"qualification":"retained-source","previous":previous,"target":target},sort_keys=True))
 PY
-# One reviewed real transaction command. Native queue is actual, not a mock.
-# The same tools/pi_upgrade/pi_upgrade.py is the proposed live operator entry.
+# Read-only actual deployed native host guard prerequisites, before submitting.
+# No raw systemd environment, journal, lock content or exception text is emitted.
+"${owner[@]}" /usr/bin/timeout --kill-after=1s 25s /usr/bin/python3 -B - <<'PYGUARD'
+import json,os,subprocess,sys
+from pathlib import Path
+sys.path.insert(0,"/usr/local/lib/shared-pi-queue")
+from pi_shared_queue_native import native_lock_factory,legacy_host_ready
+stage="native-lock-factory"
+known={"producer environment inspection unavailable":"producer-environment-unavailable",
+       "explicit fixed producer data root required":"fixed-data-root-required",
+       "unsupported native bridge data configuration":"fixed-root-mismatch",
+       "unsupported producer environment file configuration":"environment-file-config",
+       "deployed production lock helper is unavailable":"lock-helper-unavailable",
+       "production helper dependency source collision":"lock-helper-source-collision"}
+try:
+    assert callable(native_lock_factory())
+    stage="host-legacy-readiness"
+    assert legacy_host_ready(set())
+    stage="actual-lock-state-mount"
+    p=Path("/srv/ar-local/data/state")
+    assert p.resolve()==p and p.stat().st_uid==os.geteuid()
+    assert not os.statvfs(p).f_flag&os.ST_RDONLY and os.access(p,os.W_OK)
+    assert not (p/"daily-ingest.lock").exists()
+    print(json.dumps({"stage":stage,"status":"PASS_NATIVE_HOST_READONLY_PREREQUISITES"},sort_keys=True))
+except (OSError,ValueError,AssertionError,ImportError,subprocess.SubprocessError) as exc:
+    print(json.dumps({"stage":stage,"status":"HOLD_NATIVE_HOST_PREREQUISITES","class":type(exc).__name__,"category":known.get(str(exc),"unclassified")},sort_keys=True))
+    raise SystemExit(2)
+PYGUARD
+# One reviewed genuine native queue; preserve host resource and deployed guard.
+# Controller and Bwrap worker independently overlay original immutable state.
 cd "$orchestrator"
-"${owner[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --resource host --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 1200 -- /usr/bin/python3 -B "$orchestrator/tools/pi_upgrade/pi_upgrade.py" --plan /etc/ar-local-upgrade-rehearsal/approved-plan.json
-"${owner[@]}" /usr/bin/python3 /usr/local/lib/shared-pi-queue/pi_shared_queue.py status
-systemctl show "$unit" --property=ActiveState,SubState,MainPID
+lease_mount_identity
+transaction_rc=0
+if "${owner[@]}" /usr/local/bin/pi-shared-task --project ar-local --resource ar-local --resource host --mode exclusive --cpu-slots 2 --wait-timeout 10 --max-runtime 1200 -- /usr/bin/python3 -B "$orchestrator/tools/pi_upgrade/pi_upgrade.py" --plan /etc/ar-local-upgrade-rehearsal/approved-plan.json; then
+  :
+else
+  transaction_rc=$?
+fi
+post_rc=0
+if lease_mount_identity && after_original=$(state_inventory "$immutable_state") && after_lease=$(state_inventory "$data/state") && test "$after_original" = "$before_state" && test "$after_lease" = "$before_state" && lease_mount_identity; then
+  printf 'post-transaction original and lease-state exact inventory PASS %s\n' "$after_original"
+else
+  printf 'HOLD post-transaction exact state inventory or native lease closure differs\n'
+  post_rc=2
+fi
+if queue_state=$("${owner[@]}" /usr/bin/python3 /usr/local/lib/shared-pi-queue/pi_shared_queue.py status); then
+  printf 'actual post-transaction queue %s\n' "$queue_state"
+  /usr/bin/python3 -B -c 'import json,sys; assert json.loads(sys.argv[1])["jobs"]==[]' "$queue_state" || post_rc=2
+else
+  post_rc=2
+fi
+systemctl show "$unit" --property=ActiveState,SubState,MainPID || post_rc=2
+if test "$transaction_rc" -ne 0; then exit "$transaction_rc"; fi
+exit "$post_rc"

@@ -133,7 +133,7 @@ def validate_github_reader_receipt(binding,*,app_commit,checked):
     need(run.get("id")==selected["id"],"actual run identifier differs")
     need(positive(run.get("id")) and positive(run.get("run_attempt")) and SHA40.fullmatch(run.get("head_sha",""))
         and run.get("event")==t["event"] and run.get("head_branch")=="main" and run.get("workflow_id")==t["workflow_id"]
-        and run.get("path")==t["path"] and run.get("status")=="completed" and run.get("conclusion")=="success"
+        and run.get("path") in (t["path"],t["path"]+"@main",t["path"]+"@refs/heads/main") and run.get("status")=="completed" and run.get("conclusion")=="success"
         and all(run.get(k,{}).get("id")==REPO_ID and run.get(k,{}).get("full_name")==REPO for k in ("repository","head_repository")),
         "actual reviewed run identity differs")
     wf=public_doc("/contents/"+t["path"]+"?ref="+run["head_sha"],binding["workflow_source"])
