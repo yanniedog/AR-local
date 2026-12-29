@@ -191,36 +191,84 @@ PYSTATE
 }
 before_state=$(state_inventory "$immutable_state")
 printf 'immutable state before lease %s\n' "$before_state"
-state_bytes=$(/usr/bin/python3 -B -c 'import json,sys;print(json.loads(sys.argv[1])["bytes"])' "$before_state")
-[[ "$state_bytes" =~ ^[0-9]+$ ]]
-test "$(df -PB1 "$ctrl" | awk 'NR==2 {print $4}')" -ge "$((state_bytes+3221225472))"
-cp -a --reflink=auto "$immutable_state" "$lease_state"
-lease_state_id=$(stat -Lc '%d:%i' "$lease_state")
-[[ "$lease_state_id" =~ ^[0-9]+:[1-9][0-9]*$ ]]
-test "$lease_state_id" != "$original_state_id"
-test "$(state_inventory "$lease_state")" = "$before_state"
-mount --bind "$lease_state" "$data/state"
+# Fixed fail-closed diagnostics only: never emit raw command substitution output.
+lease_diag() {
+  printf 'HOLD_LEASE_CUSTODY stage=%s rc=%s\n' "$1" "$2" >&2
+}
+lease_fail() {
+  local rc=$2
+  lease_diag "$1" "$rc"
+  exit "$rc"
+}
+lease_inventory_observation() {
+  local digest
+  digest=$(printf '%s' "$3" | sha256sum) || digest=UNAVAILABLE
+  digest=${digest%% *}
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || digest=UNAVAILABLE
+  printf 'HOLD_LEASE_INVENTORY stage=%s rc=%s stdout_sha256=%s\n' "$1" "$2" "$digest" >&2
+}
+lease_inventory_equal() {
+  local observed rc
+  if observed=$(state_inventory "$2"); then
+    if test "$observed" = "$before_state"; then
+      return 0
+    fi
+    lease_inventory_observation "$1" 1 "$observed"
+    return 1
+  else
+    rc=$?
+    lease_inventory_observation "$1" "$rc" "$observed"
+    return 1
+  fi
+}
+state_bytes=$(/usr/bin/python3 -B -c 'import json,sys;print(json.loads(sys.argv[1])["bytes"])' "$before_state") || lease_fail state-bytes-parse "$?"
+[[ "$state_bytes" =~ ^[0-9]+$ ]] || lease_fail state-bytes-format "$?"
+test "$(df -PB1 "$ctrl" | awk 'NR==2 {print $4}')" -ge "$((state_bytes+3221225472))" || lease_fail lease-storage-reserve "$?"
+cp -a --reflink=auto "$immutable_state" "$lease_state" || lease_fail lease-copy "$?"
+lease_state_id=$(stat -Lc '%d:%i' "$lease_state") || lease_fail lease-copy-stat "$?"
+[[ "$lease_state_id" =~ ^[0-9]+:[1-9][0-9]*$ ]] || lease_fail lease-copy-id-format "$?"
+test "$lease_state_id" != "$original_state_id" || lease_fail lease-copy-distinct-id "$?"
+lease_inventory_equal lease-copy-inventory "$lease_state" || lease_fail lease-copy-inventory "$?"
+mount --bind "$lease_state" "$data/state" || lease_fail lease-bind "$?"
 # Exact host mount identities before submission and again after closure.
 # A reverted original RO state could otherwise match the copied inventory.
 lease_mount_identity() {
   local parent_opts alias_opts lease_opts actual_id lease_id immutable_id
-  test "$(findmnt -n -o TARGET --mountpoint "$data")" = "$data" &&
-  test "$(findmnt -n -o TARGET --mountpoint "$immutable_state")" = "$immutable_state" &&
-  test "$(findmnt -n -o TARGET --mountpoint "$data/state")" = "$data/state" || return 1
-  parent_opts=$(findmnt -n -o OPTIONS --mountpoint "$data") || return 1
-  alias_opts=$(findmnt -n -o OPTIONS --mountpoint "$immutable_state") || return 1
-  lease_opts=$(findmnt -n -o OPTIONS --mountpoint "$data/state") || return 1
-  printf '%s\n' "$parent_opts" | grep -Eq '(^|,)ro(,|$)' || return 1
-  printf '%s\n' "$alias_opts" | grep -Eq '(^|,)ro(,|$)' || return 1
-  printf '%s\n' "$lease_opts" | grep -Eq '(^|,)rw(,|$)' || return 1
-  actual_id=$(stat -Lc '%d:%i' "$data/state") || return 1
-  lease_id=$(stat -Lc '%d:%i' "$lease_state") || return 1
-  immutable_id=$(stat -Lc '%d:%i' "$immutable_state") || return 1
-  test "$actual_id" = "$lease_state_id" && test "$lease_id" = "$lease_state_id" &&
-  test "$immutable_id" = "$original_state_id" && test "$actual_id" != "$immutable_id"
+  test "$(findmnt -n -o TARGET --mountpoint "$data")" = "$data" ||
+    { lease_diag parent-mount-target "$?"; return 1; }
+  test "$(findmnt -n -o TARGET --mountpoint "$immutable_state")" = "$immutable_state" ||
+    { lease_diag immutable-mount-target "$?"; return 1; }
+  test "$(findmnt -n -o TARGET --mountpoint "$data/state")" = "$data/state" ||
+    { lease_diag lease-mount-target "$?"; return 1; }
+  parent_opts=$(findmnt -n -o OPTIONS --mountpoint "$data") ||
+    { lease_diag parent-mount-options "$?"; return 1; }
+  alias_opts=$(findmnt -n -o OPTIONS --mountpoint "$immutable_state") ||
+    { lease_diag immutable-mount-options "$?"; return 1; }
+  lease_opts=$(findmnt -n -o OPTIONS --mountpoint "$data/state") ||
+    { lease_diag lease-mount-options "$?"; return 1; }
+  printf '%s\n' "$parent_opts" | grep -Eq '(^|,)ro(,|$)' ||
+    { lease_diag parent-mount-ro "$?"; return 1; }
+  printf '%s\n' "$alias_opts" | grep -Eq '(^|,)ro(,|$)' ||
+    { lease_diag immutable-mount-ro "$?"; return 1; }
+  printf '%s\n' "$lease_opts" | grep -Eq '(^|,)rw(,|$)' ||
+    { lease_diag lease-mount-rw "$?"; return 1; }
+  actual_id=$(stat -Lc '%d:%i' "$data/state") ||
+    { lease_diag mounted-lease-stat "$?"; return 1; }
+  lease_id=$(stat -Lc '%d:%i' "$lease_state") ||
+    { lease_diag lease-copy-stat-after-bind "$?"; return 1; }
+  immutable_id=$(stat -Lc '%d:%i' "$immutable_state") ||
+    { lease_diag immutable-stat-after-bind "$?"; return 1; }
+  test "$actual_id" = "$lease_state_id" ||
+    { lease_diag mounted-lease-id "$?"; return 1; }
+  test "$lease_id" = "$lease_state_id" ||
+    { lease_diag lease-copy-id-after-bind "$?"; return 1; }
+  test "$immutable_id" = "$original_state_id" ||
+    { lease_diag immutable-original-id "$?"; return 1; }
+  test "$actual_id" != "$immutable_id" ||
+    { lease_diag mounted-lease-distinct-id "$?"; return 1; }
 }
-lease_mount_identity
-test "$(state_inventory "$data/state")" = "$before_state"
+lease_mount_identity || lease_fail initial-mount-identity "$?"
+lease_inventory_equal mounted-lease-inventory "$data/state" || lease_fail mounted-lease-inventory "$?"
 printf 'real host writable lease-state and original immutable state custody PASS\n'
 exports=$(/usr/bin/python3 -B - "$data" <<'PY'
 import json,os,pathlib,stat,sys
