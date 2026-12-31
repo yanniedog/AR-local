@@ -89,19 +89,27 @@ PRODUCT_CI_WORKFLOWS.push(GENUINE_PI_WORKFLOW);
 export const GENUINE_PI_ADMISSION = Object.freeze({
   enabled: true,
   bootstrapFiles: {
-    ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
+    "app_payload_revisions.py": {
       "mode": "100644",
-      "prior_blob": "1357b783370a1e995987e0641f72dc538992e724",
+      "prior_blob": "c3b05626cef8f161a09db27809159a8f481ed71c",
       "prior_mode": "100644",
-      "sha": "871989b824a744d18a8f4d713d7d40e4b7f18788",
+      "sha": "39de9c808c10ef67a29a4b83b2ddf86b6b872030",
       "status": "modified",
       "type": "blob"
     },
-    "tools/pi_upgrade/guest-rehearsal.sh": {
+    "app_payload_build.py": {
       "mode": "100644",
-      "prior_blob": "13175731a718359548e797a85217705cd137768e",
+      "prior_blob": "7bf78a7d32f84b2ef0cbf6d0778065e7a8533155",
       "prior_mode": "100644",
-      "sha": "733cf2dc07e3455f9eb2b1f90d8a014e22d08af0",
+      "sha": "6e39c23ac9356489d46f0ed5873e1ee7ee1c2e27",
+      "status": "modified",
+      "type": "blob"
+    },
+    ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
+      "mode": "100644",
+      "prior_blob": "871989b824a744d18a8f4d713d7d40e4b7f18788",
+      "prior_mode": "100644",
+      "sha": "6016d5a8ab4f1d24ab4dfc10d56ab83a2e353853",
       "status": "modified",
       "type": "blob"
     }
@@ -116,7 +124,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "871989b824a744d18a8f4d713d7d40e4b7f18788"
+      "sha": "6016d5a8ab4f1d24ab4dfc10d56ab83a2e353853"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
@@ -297,6 +305,16 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "type": "blob",
       "sha": "bcb4a689c8bde79e948d0c34705e542965d12089"
+    },
+    "app_payload_revisions.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "39de9c808c10ef67a29a4b83b2ddf86b6b872030"
+    },
+    "app_payload_build.py": {
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6e39c23ac9356489d46f0ed5873e1ee7ee1c2e27"
     }
   },
 });
