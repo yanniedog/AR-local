@@ -415,10 +415,20 @@ function namesOf(files) {
     return [file.filename,file.previous_filename].filter(Boolean);
   });
 }
+// Only these pre-existing ordinary product paths are temporarily included in
+// the exact code-first bootstrap. A standalone edit keeps its prior route;
+// the controller, hold authority, workflow and closure stay fail-closed.
+const CODE_FIRST_ORDINARY_PRODUCT_PATHS = new Set([
+  'app_payload_build.py', 'app_payload_observed.py', 'app_payload_public_github.py',
+  'app_payload_publish.py', 'app_payload_revisions_github.py', 'app_payload_secure_upload.py',
+  'app_payload_v2.py', 'app_payload_v3_github.py', 'pi_payload_daily_archive.py',
+  'pi_product_evidence_retry.py', 'pi_publication_retry.py', 'publication_status.py',
+]);
+
 export function requestsGenuinePiRoute(files) {
   const names=namesOf(files),a=GENUINE_PI_ADMISSION;
   return requestsGenuinePiBootstrap(files) || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
-    (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||Object.hasOwn(a.bootstrapFiles,name)||Object.hasOwn(a.closure,name)));
+    (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||(Object.hasOwn(a.bootstrapFiles,name)&&!CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name))||Object.hasOwn(a.closure,name)));
 }
 export function requestsGenuinePiBootstrap(files) {
   const expected=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles);
@@ -471,5 +481,10 @@ export function getApplicableProductCi(files,evidence) {
   if(!requestsGenuinePiBootstrap(files) && names.some(name=>!GENUINE_PI_ADMISSION.ordinaryPaths.some(pattern=>pathMatches(name,pattern))))
     throw new Error('Mixed or unadmitted genuine Pi scope; no CI fallback');
   requireGenuinePiRoute(files,evidence);
+  // The exact mixed publication bootstrap requires both the ordinary product
+  // regression suite and the genuine ARM native primitive. The ordinary suite
+  // is supplemental only; no mock result substitutes for actual native proof.
+  if(requestsGenuinePiBootstrap(files) && names.includes('pi_code_first_publication_hold.py') && names.some(name=>CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)))
+    return [...ordinary,GENUINE_PI_WORKFLOW];
   return [...ordinary.filter(w=>w.name!=='app-ci'),GENUINE_PI_WORKFLOW];
 }
