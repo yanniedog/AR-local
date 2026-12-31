@@ -860,7 +860,7 @@ def controlled_authority(plan,source,*,recovery=False):
     if not recovery:require_bound_hold(plan)
     D.git(source,'merge-base','--is-ancestor',CODE_FIRST_BASE,plan['target_commit'])
     changed=set(D.git(source,'diff','--name-only',CODE_FIRST_BASE,plan['target_commit']).splitlines())
-    need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py"}, 'code-first amendment source paths differ from reviewed scope')
+    need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}, 'code-first amendment source paths differ from reviewed scope')
     need(plan.get('operator')=='pi','ordinary owner operator identity required')
     return control,[plan['owner_scope_authorization']]
 
