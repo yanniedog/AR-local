@@ -380,6 +380,8 @@ def publish_candidate(directory, state, accepted, *, production_lock_path, store
     permits only its exact predecessor/target on re-entry; never overwrite a
     changed head. State is private trusted coordinator storage, outside fixture.
     """
+    from pi_code_first_publication_hold import require_publication_allowed
+    require_publication_allowed()
     if not isinstance(store, ObservedBackend):
         raise RevisionError("explicit isolated observed backend required")
     directory, state, production_lock_path = publication_paths(directory, state, production_lock_path)

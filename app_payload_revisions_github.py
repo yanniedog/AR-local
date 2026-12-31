@@ -79,6 +79,8 @@ class GitHubRevisionStore:
         return f"https://github.com/{self.repo}/releases/download/{tag}/{name}"
 
     def _run(self, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+        from pi_code_first_publication_hold import require_gh_read_or_publication
+        require_gh_read_or_publication(args)
         # nosemgrep: dangerous-subprocess-use-audit - fixed argv, no shell.
         command = [self.gh, *args]
         if args[:2] == ["release", "upload"]:

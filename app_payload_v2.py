@@ -613,6 +613,8 @@ def publish_v2_sidecar(
     tag: str = DEFAULT_TAG,
     require_token: bool = False,
 ) -> bool:
+    from pi_code_first_publication_hold import require_publication_allowed
+    require_publication_allowed()
     if is_archive_tag(tag):
         raise RevisionError("immutable v2 archives cannot be published as mutable selectors")
     manifest_path = payload_dir / V2_MANIFEST_FILENAME

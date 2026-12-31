@@ -236,6 +236,9 @@ def run_once(repo_root: Path, *, day: str | None = None, since: str | None = Non
         raise ValueError("--since applies only to --once")
     if since is not None and date.fromisoformat(since).isoformat() != since:
         raise ValueError("archive start date must be YYYY-MM-DD")
+    from pi_code_first_publication_hold import publication_held
+    if not dry_run and publication_held():
+        return {"status": "deferred", "reason": "code_first_publication_held"}
     now = datetime.now(timezone.utc)
     proof_args = {"manual_proof": manual_proof, "archive_day": day} if manual_proof else {}
     if reason := window_reason(now) or ingest_clearance(repo_root, now, **proof_args):
