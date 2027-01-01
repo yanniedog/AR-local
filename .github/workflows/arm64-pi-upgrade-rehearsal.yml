@@ -113,10 +113,69 @@ jobs:
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_checkout.py)" = "$(printf '100644 blob af57772c0055b069913991ef38cfce3455b1e7ca\tpi_cdr_quality_local_checkout.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_upgrade.py)" = "$(printf '100644 blob 39173aadf32df57dbf4309e8714f25f1bc719a45\tpi_cdr_quality_local_upgrade.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_code_first_publication_hold.py)" = "$(printf '100644 blob f2e12885b48fc72c53fcc5d59409aac097802ff3\tpi_code_first_publication_hold.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_shared_task.py)" = "$(printf '100644 blob 4739c72b2f5fbdeeab3502a3b8e6f74fdb058801\tpi_shared_task.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_shared_task.py)" = "$(printf '100644 blob 5296d6e549476fe9acd0873d3991a627dfd51dec\tpi_shared_task.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app.py)" = "$(printf '100644 blob ccef9c6b9366f0dea9d0951eae9005ecf6264962\tgenuine_app.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app_github_receipt.py)" = "$(printf '100644 blob 9a9c3ad611635a2438922672e770a055de270c2d\tgenuine_app_github_receipt.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/prepare_release_input.py)" = "$(printf '100644 blob 38f190e2498fc320321c053bb66619a942b7f747\ttools/pi_upgrade/prepare_release_input.py')"
+
+      - name: Actual scoped topology read refusal and recovery fallback
+        if: github.event_name != 'workflow_dispatch'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true && test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$(uname -m)" = aarch64
+          ordinary="$(getent passwd 1000 | cut -d: -f1)"
+          test -n "$ordinary" && test "$(id -u "$ordinary")" = 1000
+          repo="$RUNNER_TEMP/ar-rehearsal-source"
+          test "$(git -C "$repo" rev-parse HEAD)" = "$TARGET_COMMIT"
+          # Observe the actual kernel topology as the same ordinary identity,
+          # then make just that actual file inaccessible in a private unit.
+          sudo -n -u "$ordinary" /usr/bin/python3 -I -B -c 'import os; from pathlib import Path; raise SystemExit(0 if os.geteuid()==1000 and Path("/sys/devices/system/node/online").read_text().strip() else 2)'
+          host_namespace="$(readlink /proc/self/ns/mnt)"
+          sudo -n systemd-run --unit=ar-local-native-topology-read-admission --wait --collect --pipe --service-type=exec             --property=User="$ordinary" --property=RuntimeMaxSec=30 --property=KillMode=control-group             --property=NoNewPrivileges=yes --property=PrivateMounts=yes             --property=InaccessiblePaths=/sys/devices/system/node/online             /usr/bin/python3 -I -B - "$repo/pi_shared_task.py" "$host_namespace" <<'PY'
+          import contextlib, errno, importlib.util, io, json, os, sys
+          from pathlib import Path
+          def need(ok, message):
+              if not ok:
+                  raise SystemExit('HOLD: ' + message)
+          need(os.geteuid() == 1000 and os.readlink('/proc/self/ns/mnt') != sys.argv[2],
+               'actual isolated ordinary mount namespace missing')
+          try:
+              Path('/sys/devices/system/node/online').read_text()
+          except OSError as error:
+              need(error.errno in (errno.EACCES, errno.EPERM), 'actual kernel access denial differs')
+              observed_errno = error.errno
+          else:
+              raise SystemExit('HOLD: actual topology remains readable inside isolated namespace')
+          spec = importlib.util.spec_from_file_location('actual_scoped_launcher', sys.argv[1])
+          need(spec is not None and spec.loader is not None, 'exact target launcher source unavailable')
+          launcher = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(launcher)
+          try:
+              launcher._scoped_numa_properties('upgrade-local-worker')
+          except ValueError as error:
+              need(str(error) == 'Actual scoped NUMA topology unavailable' and
+                   isinstance(error.__cause__, OSError) and error.__cause__.errno == observed_errno,
+                   'actual forward refusal differs')
+          else:
+              raise SystemExit('HOLD: actual unreadable topology did not refuse forward')
+          diagnostic = io.StringIO()
+          with contextlib.redirect_stderr(diagnostic):
+              recovery = launcher._scoped_numa_properties('recover-local')
+          need(recovery == {} and diagnostic.getvalue() ==
+               'AR-local recovery: scoped NUMA topology unreadable; using ordinary supervised launch\n',
+               'actual recovery fallback properties or warning differ')
+          print(json.dumps({'result':'PASS_ACTUAL_SCOPED_TOPOLOGY_HELPER_ONLY','uid':os.geteuid(),
+                            'actual_kernel_errno':observed_errno,'forward':'refused',
+                            'recovery':'ordinary_no_numa','warning':'observed',
+                            'full_private_command_argv':'NOT_ASSESSED','live_pi':'NOT_ASSESSED'}))
+          PY
+          # Verify the host view is unchanged and no production or queue worker
+          # has run. No private command or plan digest enters this runner.
+          sudo -n -u "$ordinary" /usr/bin/python3 -I -B -c 'import os; from pathlib import Path; raise SystemExit(0 if os.geteuid()==1000 and Path("/sys/devices/system/node/online").read_text().strip() else 2)'
+          test ! -e /srv/ar-local && test ! -L /srv/ar-local
 
       - name: Actual native in-place checkout and interruption recovery
         if: github.event_name != 'workflow_dispatch'
