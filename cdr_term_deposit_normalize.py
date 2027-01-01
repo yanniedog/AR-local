@@ -192,7 +192,8 @@ def _collapse_ws(value: str) -> str:
 
 
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float], *,
-                               product_description: str = "") -> str:
+                               product_description: str = "",
+                               pnb15_exact_quarterly: bool = False) -> str:
     app_type = _lower(item.get("applicationType"))
     frequency = re.sub(r"^P0+(?=[1-9]\d*[DMWY]$)", "P", str(item.get("applicationFrequency") or "").strip().upper())
     cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
@@ -206,6 +207,18 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
     unreviewed_payment_prose = False
     for value in text:
         if not isinstance(value, str):
+            continue
+        # Reviewed exact P&N15 source and canonical product body, ordinal 0, only P60M.
+        # Keep raw MATURITY/P3M conflict and 35-month tier boundary unchanged.
+        if (pnb15_exact_quarterly and value == item.get("additionalInfo")
+                and value == "Choice of term 36 - 60 months with interest paid quarterly"
+                and product_description == "Take control of your investment with a term deposit from P&N Bank, offering a guaranteed rate of return and a high level of security."
+                and item.get("depositRateType") == "FIXED"
+                and item.get("rate") == "0.0335" and item.get("calculationFrequency") == "P1D"
+                and item.get("additionalValue") == "P60M" and term_months == 60
+                and item.get("applicationType") == "MATURITY" and item.get("applicationFrequency") == "P3M"
+                and "currency" not in item):
+            explicit.add("quarterly")
             continue
         confirmed = _confirmed_payment(value, item, app_type, frequency)
         if confirmed:

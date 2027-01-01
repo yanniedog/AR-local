@@ -676,6 +676,7 @@ def run_once(args: argparse.Namespace) -> int:
             args.db,
             previous_run_root=previous_run_root,
             replay_parent=persistent_runs_root.parent / '.daily-replay-stage',
+            pnb15_live_daily=(not is_revision and date == today == local_date() and date >= "2027-01-02"),
         )
         promotion = persist_ingest_status(staged_runs / date, staged_exports)
         if promotion is not None:
@@ -705,6 +706,7 @@ def run_once(args: argparse.Namespace) -> int:
             args.db,
             previous_run_root=previous_run_root,
             replay_parent=persistent_runs_root.parent / '.daily-replay-stage',
+            pnb15_live_daily=(not is_revision and date == today == local_date() and date >= "2027-01-02"),
         )
         promotion = persist_ingest_status(run_root / date, target_export_root)
         if promotion is not None:
