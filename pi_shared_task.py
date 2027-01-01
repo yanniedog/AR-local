@@ -72,7 +72,15 @@ def launch_spec(args, user: str, cwd: Path, unit: str) -> list[str]:
             and len(command) == 6 and command[:3] == ['/usr/bin/python3', '-B', owner_root + '/continuation-producer-retry5/pi_cdr_quality_activate.py']
             and command[3] in ('upgrade-local-worker', 'recover-local') and command[4] == '--plan'
             and re.fullmatch(re.escape(owner_root + '/operation-retry5/local-activation-') + r'[0-9a-f]{64}\.json', command[5])):
-        if Path('/sys/devices/system/node/online').read_text().strip() != '0-7':
+        try:
+            topology = Path('/sys/devices/system/node/online').read_text().strip()
+        except OSError as error:
+            if command[3] == 'upgrade-local-worker':
+                raise ValueError('Actual scoped NUMA topology unavailable') from error
+            # Recovery retains the ordinary supervised launch when topology
+            # cannot be read, just as when its value differs. Native guards stay.
+            topology = None
+        if topology != '0-7':
             if command[3] == 'upgrade-local-worker':raise ValueError('Actual scoped NUMA topology differs')
         else:properties.update({'NUMAPolicy': 'interleave', 'NUMAMask': '0-7'})
     result = ['sudo', '-n', 'systemd-run', '--wait', '--pipe', '--collect',
