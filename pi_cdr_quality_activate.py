@@ -266,7 +266,7 @@ def require_canary_register(coverage: dict | None) -> None:
             raise ValueError(f"audited provider register differs from {key}")
 
 
-def build_canary_payload(data: Path, exports: Path, output: Path, audited: dict) -> dict:
+def build_canary_payload(data: Path, exports: Path, output: Path, audited: dict, *, offer_source=None) -> dict:
     """Use the daily publisher's register, bound to the freshly audited export."""
     from app_payload_build import build_payload
     from app_payload_observation_gate import contract_coverage
@@ -292,7 +292,8 @@ def build_canary_payload(data: Path, exports: Path, output: Path, audited: dict)
     # The row-derived fallback loses registered holders without product rows.
     # Never certify a candidate without the selected register evidence.
     require_canary_register(coverage)
-    return build_payload(exports, output, contract_coverage=coverage, source_observation=identity)
+    return build_payload(exports, output, contract_coverage=coverage, source_observation=identity,
+                         **({"offer_source": offer_source} if offer_source is not None else {}))
 
 
 @require_dropbehind_reads()
@@ -336,7 +337,25 @@ def canary_worker(args) -> dict:
         raise ValueError("canary audit date differs from selected observation")
     output = operation / "payload"
     canary_phase(operation, "04-payload-build")
-    manifest = build_canary_payload(data, exports, output, current)
+    # The genuine source audit and acceptance above precede contextual evidence.
+    # Revalidate the selected pointer/contract, never borrow candidate output.
+    offer_source = None
+    if run_date >= "2027-01-03" and run_date == datetime.now(TZ).date().isoformat():
+        from app_payload_offer_journal import admitted_selected_offer_source
+        from cdr_observation_selection import load_pointer_observation
+        budget = _selection_budget()
+        selected = load_pointer_observation(data / "state", _selected_pointer(data, budget), budget=budget)
+        contract = selected["contract"]
+        if (selected["export_root"] != exports or contract["generation_id"] != generation
+                or contract["contract_digest"] != current["contract_digest"]):
+            raise ValueError("canary selected offer source differs from audited source")
+        if (current["binding"]["contract_bound"] is not True
+                or current["sqlite_to_export"]["status"] != "PASS"):
+            raise ValueError("canary selected offer source lacks actual audited contract binding")
+        offer_source = admitted_selected_offer_source(data / "state", exports, run_date, contract,
+                                                       audited_binding=current["binding"])
+    manifest = build_canary_payload(data, exports, output, current,
+                                    **({"offer_source": offer_source} if offer_source is not None else {}))
     validate_payload(manifest, output)
     canary_phase(operation, "05-reconciliation")
     if manifest.get("enc"):
@@ -368,7 +387,12 @@ def canary_worker(args) -> dict:
         }
         for section in SECTIONS
     }
-    expected_products = build_details(exported_products, exports=exports)
+    if offer_source is not None:
+        offer_source.recheck(exports, contract, run_date)
+    expected_products = build_details(exported_products, exports=exports,
+                                      **({"offer_source": offer_source} if offer_source is not None else {}))
+    if offer_source is not None:
+        offer_source.recheck(exports, contract, run_date)
     apply_detail_standardization(exported_products, expected_products, hint_sections)
     attach_decision_facts(expected_products, hint_sections, run_date)
     if canonical_digest(details["products"]) != canonical_digest(expected_products):

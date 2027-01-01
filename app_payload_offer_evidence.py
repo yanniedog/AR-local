@@ -177,10 +177,10 @@ def offer_evidence(product: dict[str, Any], conditions: dict | None, *, source: 
     return packed_offer_evidence(original_offer_evidence(product, conditions, source=source))
 
 
-def offer_fields(product, conditions, exports):
+def offer_fields(product, conditions, exports, *, offer_source=None):
     if not product.get("public_pricing_source_json") or product.get("dataset") not in {"Mortgage", "TD", "Savings"}:
         return {}
-    source = retained_bytes(exports, product)
+    source = retained_bytes(exports, product, **({"offer_source": offer_source} if offer_source is not None else {}))
     if source is None:
         return {"offerEvidenceStatus": "retained_source_unavailable"}
     envelope, record = _verified_offer(product, conditions, source)
