@@ -367,8 +367,9 @@ export function requestsGenuinePiRoute(files) {
   // an ordinary fragment of the coordinated migration. Other ordinary hashes
   // retain their existing CI route; deleted files have no candidate postimage.
   const retainedOfferFragment=files.some(file=>file&&typeof file==='object'&&
-    file.status!=='removed'&&RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(file.filename)&&
-    typeof file.sha==='string'&&file.sha===a.bootstrapFiles[file.filename]?.sha);
+    file.status!=='removed'&&typeof file.sha==='string'&&
+    [file.filename,file.previous_filename].some(path=>RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(path)&&
+      file.sha===a.bootstrapFiles[path]?.sha));
   return requestsGenuinePiBootstrap(files) || retainedOfferFragment || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
     (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||(Object.hasOwn(a.bootstrapFiles,name)&&!CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)&&!RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(name))||Object.hasOwn(a.closure,name)));
 }

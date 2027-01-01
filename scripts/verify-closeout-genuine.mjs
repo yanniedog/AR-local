@@ -166,7 +166,8 @@ function run(){
   need(Object.entries(retainedOfferProducerPostimages).every(([path,blob])=>GENUINE_PI_ADMISSION.bootstrapFiles[path]?.sha===blob),
     'reviewed retained-offer producer postimage pins differ');
   const touchesRetainedProducerPostimage=retainedFiles.some(file=>file.status!=='removed'&&
-    Object.hasOwn(retainedOfferProducerPostimages,file.filename)&&file.sha===retainedOfferProducerPostimages[file.filename]);
+    [file.filename,file.previous_filename].some(path=>Object.hasOwn(retainedOfferProducerPostimages,path)&&
+      file.sha===retainedOfferProducerPostimages[path]));
   const touchesRetainedTrustRoot=retainedNames.includes(workflow)||retainedNames.includes('pi_cdr_quality_activate.py');
   if(exactRetainedInventory||touchesRetainedTrustRoot||touchesRetainedProducerPostimage){
     need(requestsGenuinePiRoute(retainedFiles),'actual retained-offer trust-root inventory did not request genuine Pi route');
