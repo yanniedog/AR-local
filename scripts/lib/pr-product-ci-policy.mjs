@@ -383,8 +383,11 @@ export function getApplicableProductCi(files,evidence) {
   // is supplemental only; no mock result substitutes for actual native proof.
   // Exact paired trust-root/workflow migration must retain producer tests too.
   if(requestsGenuinePiBootstrap(files) && names.length===2 && names.includes(GENUINE_PI_WORKFLOW.path) &&
-      (names.includes('pi_shared_task.py') || names.includes('pi_code_first_publication_hold.py')))
+      (names.includes('pi_shared_task.py') || names.includes('pi_code_first_publication_hold.py'))) {
+    if(!ordinary.some(workflow=>workflow.name==='app-ci'))
+      throw new Error('Exact paired migration must trigger ordinary app-ci; no genuine-only fallback');
     return [...ordinary,GENUINE_PI_WORKFLOW];
+  }
   if(requestsGenuinePiBootstrap(files) && names.includes('pi_code_first_publication_hold.py') && names.some(name=>CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)))
     return [...ordinary,GENUINE_PI_WORKFLOW];
   return [...ordinary.filter(w=>w.name!=='app-ci'),GENUINE_PI_WORKFLOW];
