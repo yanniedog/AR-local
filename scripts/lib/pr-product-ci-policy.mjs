@@ -381,10 +381,24 @@ const CODE_FIRST_ORDINARY_PRODUCT_PATHS = new Set([
   'pi_product_evidence_retry.py', 'pi_publication_retry.py', 'publication_status.py',
 ]);
 
+// These six exact retained-offer producer paths already have ordinary app-ci
+// routing outside the complete reviewed migration. Bootstrap membership alone
+// must not turn standalone producer maintenance into a genuine Pi route.
+const RETAINED_OFFER_ORDINARY_PRODUCT_PATHS = new Set([
+  'app_payload_build.py', 'app_payload_details.py', 'app_payload_offer_evidence.py',
+  'app_payload_offer_journal.py', 'app_payload_offer_source.py', 'pi_daily_sync.py',
+]);
+
 export function requestsGenuinePiRoute(files) {
   const names=namesOf(files),a=GENUINE_PI_ADMISSION;
-  return requestsGenuinePiBootstrap(files) || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
-    (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||(Object.hasOwn(a.bootstrapFiles,name)&&!CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name))||Object.hasOwn(a.closure,name)));
+  // Exact reviewed retained-offer producer postimages cannot be introduced as
+  // an ordinary fragment of the coordinated migration. Other ordinary hashes
+  // retain their existing CI route; deleted files have no candidate postimage.
+  const retainedOfferFragment=files.some(file=>file&&typeof file==='object'&&
+    file.status!=='removed'&&RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(file.filename)&&
+    typeof file.sha==='string'&&file.sha===a.bootstrapFiles[file.filename]?.sha);
+  return requestsGenuinePiBootstrap(files) || retainedOfferFragment || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
+    (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||(Object.hasOwn(a.bootstrapFiles,name)&&!CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)&&!RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(name))||Object.hasOwn(a.closure,name)));
 }
 export function requestsGenuinePiBootstrap(files) {
   const expected=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles);
