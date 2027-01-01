@@ -52,6 +52,7 @@ export const GENUINE_PI_PATHS = [
   'pi_cdr_quality_local_checkout.py',
   'pi_cdr_quality_local_upgrade.py',
   'pi_cdr_quality_*.py',
+  'pi_code_first_publication_hold.py', 'pi_shared_task.py',
   'ar_local_backup_policy.py',
   'ar_local_ingest_schedule.py',
   'ar_local_operation_lock.py',
