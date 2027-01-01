@@ -89,27 +89,11 @@ PRODUCT_CI_WORKFLOWS.push(GENUINE_PI_WORKFLOW);
 export const GENUINE_PI_ADMISSION = Object.freeze({
   enabled: true,
   bootstrapFiles: {
-    ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
-      "mode": "100644",
-      "prior_blob": "afb7d1cc4aaa2094c07517360e742b1cc4839f95",
-      "prior_mode": "100644",
-      "sha": "16d65636cfcd45749543c7bdb2ada84893412358",
-      "status": "modified",
-      "type": "blob"
-    },
-    "pi_cdr_quality_local_upgrade.py": {
-      "mode": "100644",
-      "prior_blob": "61198aa42ac767c3e10bb54be89ee49ed6200858",
-      "prior_mode": "100644",
-      "sha": "5700cc8e43a2e4299409f8e4f858b961382a8836",
-      "status": "modified",
-      "type": "blob"
-    },
     "pi_code_first_publication_hold.py": {
       "mode": "100644",
-      "prior_blob": "d901d3fde5240233df6d0fcdccfaf456aace923b",
+      "prior_blob": "9b17cbf9082bae744febcc4b185da42652d09f4f",
       "prior_mode": "100644",
-      "sha": "9b17cbf9082bae744febcc4b185da42652d09f4f",
+      "sha": "9e0d3a6c470b5471770a0c5fd4d719ded878d866",
       "status": "modified",
       "type": "blob"
     }
