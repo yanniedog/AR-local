@@ -48,6 +48,11 @@ _CONT_BEFORE = {'bytes':380,'sha256':'cc9c84a867198d54ccdaff00dd15d7a5e219bdd953
 _CONT_AFTER = {'bytes':380,'sha256':'333d3ed99c16c5d963c9e822c77cf8e225a36d2695a04c8974a3a799f87f54cb'}
 _CONT_JOURNAL = {'invocation_id':'ef98feacb8774a39929214f8ae7016e2','bytes':6409,
                  'sha256':'e1268ce1feae4697aff95744b9a6d31760f3dae94b3cf2b37a36cc9ca7f26e98'}
+_SMOKE_PRIOR_TARGET = '5a4e061380734d0b48b9b7521cfbc572ff329b63'
+_SMOKE_PRIOR_CONTINUATION = '8a6119e331767a713dd2e61a2a989ebf643ee69ef5e1c94a29f9fc1ddd568c34'
+_SMOKE_PRIOR_RESULT = '815162f44f61922293c0b3e73c8960331b615eca49b6590b8a5ef6eb96814220'
+_SMOKE_PRIOR_RELEASE = '28b1bf777296ea76108a0328c167d352173e22130b03bcb624c6d5126d02b50b'
+_SMOKE_PRIOR_FAILURE = 'efe87e6ff8f863523d5d70cd923dcfbf870ea0929dbe7780550c6a86d6f4f86c'
 _CONT_PATHS = {'pi_cdr_quality_local_upgrade.py','pi_code_first_publication_hold.py',
                'scripts/lib/pr-product-ci-policy.mjs','.github/workflows/arm64-pi-upgrade-rehearsal.yml'}
 
@@ -61,6 +66,7 @@ def qualification_plan(plan):
     """Return the original exact qualified plan only for this sealed continuation."""
     ref = plan.get('code_first_continuation')
     if ref is None:
+        _need(plan.get('code_first_smoke_retry') is None,'second retry requires original exact continuation')
         return plan
     from pi_cdr_quality_local_checkout import private_read
     root = Path(plan['operation_root']).parent
@@ -73,23 +79,116 @@ def qualification_plan(plan):
           and path.stat().st_uid==os.geteuid() and not path.stat().st_mode&0o077,'exact private continuation reference differs')
     old = private_read(original_path,_CONT_ORIGINAL_SHA)
     target = plan.get('target_commit','')
+    retry = plan.get('code_first_smoke_retry')
+    prior_target = _SMOKE_PRIOR_TARGET if retry is not None else target
     _need(re.fullmatch('[0-9a-f]{40}',target) and target!=CONTINUATION_QUALIFIED
           and old['target_commit']==CONTINUATION_QUALIFIED and old['app']['sha256']==_CONT_APP_SHA
           and old['publication_hold']['sha256']==_CONT_HOLD_SHA,'exact original code-first receipt differs')
     expected = {'schema':'ar-local-code-first-control-continuation-v1','qualified_target':CONTINUATION_QUALIFIED,
-                'successor_target':target,'original_plan':{'path':str(original_path),'sha256':_CONT_ORIGINAL_SHA},
+                'successor_target':prior_target,'original_plan':{'path':str(original_path),'sha256':_CONT_ORIGINAL_SHA},
                 'original_canary':{'path':str(root/'operation/canary.json'),'sha256':_CONT_CANARY_SHA},
                 'original_queue':{'path':str(root/'operation/canary-queue.json'),'sha256':_CONT_QUEUE_SHA},
                 'original_app':old['app'],'publication_hold':old['publication_hold'],
                 'retry_delta':{'path':_CONT_RETRY,'before':_CONT_BEFORE,'after':_CONT_AFTER,'journal':_CONT_JOURNAL}}
     _need(private_read(path,ref['sha256'])==expected,'actual narrow continuation receipt differs')
     allowed={'schema','target_commit','source_root','ci','dispositions'}
+    source_name='continuation-producer'
+    if retry is not None:
+        _need(ref['sha256']==_SMOKE_PRIOR_CONTINUATION and target!=_SMOKE_PRIOR_TARGET,
+              'second attempt must bind the exact prior continuation and a new target')
+        validate_smoke_retry(plan, root, retry)
+        allowed.add('operation_root')
+        source_name='continuation-producer-retry2'
     _need(plan.get('schema') in ('ar-local-owner-local-upgrade-v1','ar-local-owner-local-activation-v1')
           and all(plan.get(k)==v for k,v in old.items() if k not in allowed)
-          and plan['source_root']==str(root/'continuation-producer')
-          and plan['dispositions']=={'path':str(root/'continuation-producer/docs/evidence/cdr-quality-20260912/historical-dispositions.json'),
+          and plan['source_root']==str(root/source_name)
+          and plan['dispositions']=={'path':str(root/source_name/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'),
                                     'sha256':old['dispositions']['sha256']},'continuation changes original owner/qualification scope')
     return old
+
+
+def validate_smoke_retry(plan, root, retry):
+    from pi_cdr_quality_local_checkout import private_read
+    path=root/'evidence/code-first-smoke-retry.json'
+    work=root/'operation/transaction'
+    result=work/'result.json'
+    release=work/'manual-release-6cab261d80214fe1a6a39246f86f14ca.json'
+    failure=work/'forward-failure-b882902719144de8b36e6f94e84b3a35.json'
+    _need(isinstance(retry,dict) and set(retry)=={'path','sha256'} and retry['path']==str(path)
+          and re.fullmatch('[0-9a-f]{64}',retry['sha256']) and plan['operation_root']==str(root/'operation-retry2'),
+          'second attempt requires a distinct exact private operation and receipt')
+    expected={'schema':'ar-local-code-first-smoke-retry-v1','previous_target':_SMOKE_PRIOR_TARGET,
+              'successor_target':plan['target_commit'],'prior_continuation':plan['code_first_continuation'],
+              'prior_result':{'path':str(result),'sha256':_SMOKE_PRIOR_RESULT},
+              'prior_release':{'path':str(release),'sha256':_SMOKE_PRIOR_RELEASE},
+              'prior_failure':{'path':str(failure),'sha256':_SMOKE_PRIOR_FAILURE},
+              'operation_root':plan['operation_root']}
+    _need(private_read(path,retry['sha256'])==expected,'actual second-attempt authorization binding differs')
+    actual=private_read(result,_SMOKE_PRIOR_RESULT); released=private_read(release,_SMOKE_PRIOR_RELEASE)
+    stopped=private_read(failure,_SMOKE_PRIOR_FAILURE)
+    _need(actual.get('result')=='RECOVERED' and actual.get('execution_status')=='ROLLED_BACK'
+          and actual.get('target_commit')==PREVIOUS and actual.get('candidate_code_sha')==_SMOKE_PRIOR_TARGET
+          and actual.get('site_commit')==plan['site_previous_commit'] and actual.get('daily_timer_state')=='active'
+          and actual.get('retained_public_head',{}).get('status')=='VERIFIED_RETAINED_PUBLIC_HEAD'
+          and actual.get('protected_data')=='UNCHANGED' and actual.get('publication_status')=='PREDECESSOR_RESTORED_OLD_CODE_NOT_QUARANTINED'
+          and released.get('terminal_sha256')==_SMOKE_PRIOR_RESULT and not (work/'switch-intent.json').exists()
+          and stopped.get('phase')=='pre-switch-smoke' and stopped.get('message')=='unexpected actual code-root state',
+          'exact prior no-switch recovery receipt differs')
+    return actual
+
+
+def qualification_operation(plan):
+    return Path(qualification_plan(plan)['operation_root'])
+
+
+def require_prior_smoke_recovery(plan, terminal_admission):
+    if plan.get('code_first_smoke_retry') is not None:
+        root=Path(plan['operation_root']).parent
+        actual=validate_smoke_retry(plan,root,plan['code_first_smoke_retry'])
+        _need(terminal_admission(root/'operation/transaction',actual['queue']['unit'])==actual,
+              'actual original stock recovery and owned manual lease closure unavailable')
+
+
+def macro_durable_snapshot(directory, names):
+    result={}
+    for name in sorted(names):
+        path=directory/name
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+        try:
+            a=os.fstat(fd)
+            shape=lambda x:(x.st_dev,x.st_ino,x.st_size,x.st_mtime_ns,x.st_mode,x.st_uid,x.st_nlink)
+            _need(path.resolve()==path and stat.S_ISREG(a.st_mode) and a.st_nlink==1
+                  and a.st_uid==os.geteuid() and a.st_size<=16*1024**2,'actual macro state custody differs')
+            digest=hashlib.sha256(); total=0
+            while chunk:=os.read(fd,65536):
+                total+=len(chunk); _need(total<=a.st_size,'macro state grew during read'); digest.update(chunk)
+            _need(total==a.st_size and shape(a)==shape(os.fstat(fd))==shape(path.lstat()),'macro state changed during read')
+            result[name]=list(shape(a)[:6])+[digest.hexdigest()]
+        finally:
+            os.close(fd)
+    return result
+
+
+def check_macro_read_sidecars(directory, names):
+    # Called under the existing exclusive macro-writer lock. A live read-only
+    # SQLite connection can create an empty WAL and one SHM index region.
+    # It cannot commit data; nonempty WAL or unrelated state remains fatal.
+    sidecars={'local-macro.sqlite-wal':0,'local-macro.sqlite-shm':32768}
+    current={p.name for p in directory.iterdir()}
+    base=names|{'pi-dashboard-dom.html'}
+    _need(current in (base,base|set(sidecars)), 'unexpected actual code-root state')
+    for name in current-base:
+        path=directory/name
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+        try:
+            a=os.fstat(fd); b=path.lstat()
+            identity=lambda x:(x.st_dev,x.st_ino,x.st_mode,x.st_uid,x.st_nlink,x.st_size)
+            _need(path.resolve()==path and stat.S_ISREG(a.st_mode) and a.st_uid==os.geteuid()
+                  and a.st_nlink==1 and a.st_size==sidecars[name] and not a.st_mode&0o022
+                  and identity(a)==identity(b)==identity(os.fstat(fd)),
+                  'actual macro SQLite read sidecar custody or empty WAL differs')
+        finally:
+            os.close(fd)
 
 
 def continuation_state(plan, source, operation, canary):
@@ -98,6 +197,10 @@ def continuation_state(plan, source, operation, canary):
     from pi_cdr_quality_runtime_state import control_state
     old = qualification_plan(plan)
     files = D.source_files(source)
+    if plan.get('code_first_smoke_retry') is not None:
+        D.git(source,'merge-base','--is-ancestor',_SMOKE_PRIOR_TARGET,plan['target_commit'])
+        _need(set(D.git(source,'diff','--name-only',_SMOKE_PRIOR_TARGET,plan['target_commit']).splitlines())==_CONT_PATHS,
+              'second attempt changes beyond exact reviewed controller/hold/policy/workflow')
     if old is plan:
         _need(files==canary['source_files'],'actual source/protected observation changed')
         return files,canary['publication_controls']
