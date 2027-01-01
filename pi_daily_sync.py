@@ -542,7 +542,7 @@ def _contract_from_completion(runtime_state: Path, completion: dict) -> dict:
 
 
 @contract_validation_cache()
-def maybe_publish_app_payload(repo_root: Path, pointer: Optional[dict] = None) -> str:
+def maybe_publish_app_payload(repo_root: Path, pointer: Optional[dict] = None, *, offer_capture_window=None) -> str:
     """Build + publish the mobile-app payload after a successful ingest.
 
     Opt-in (AR_LOCAL_APP_PAYLOAD=1) and strictly non-fatal: a publish failure must
@@ -641,6 +641,11 @@ def maybe_publish_app_payload(repo_root: Path, pointer: Optional[dict] = None) -
         # Optional capture, configuration and package validation run only after
         # verified financial publication. Even a retained claimed-ready package
         # must use the separate revision/retry route, never gate today's rates.
+        offer_source = None
+        if offer_capture_window is not None:
+            from app_payload_offer_journal import admitted_selected_offer_source
+            offer_source = admitted_selected_offer_source(runtime_state, exports, observation_date, contract,
+                                                          capture_window=offer_capture_window)
         print(f"[pi_daily_sync] app_payload publish starting exports={exports}")
         manifest, published_dated, published_latest = app_payload.build_and_publish_dual(
             exports,
@@ -650,6 +655,7 @@ def maybe_publish_app_payload(repo_root: Path, pointer: Optional[dict] = None) -
                 "generation_id", "observation_date", "observation_state", "contract_digest", "source_path"
             ) if key in contract},
             **pricing_kwargs,
+            **({"offer_source": offer_source} if offer_source is not None else {}),
         )
         pruned_v1 = sum(
             prune_payload_staging(payload_state / "v1" / folder, "manifest.json")
@@ -926,6 +932,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             date_args = ["--date", args.date] if args.date else []
             run_date = args.date or datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat()
             ingest_started_at = utc_now()
+            # Establish a genuinely empty, prospective initial-capture window
+            # under the existing ingest lock, before the actual daily child.
+            offer_capture_window = None
+            if run_date >= "2027-01-03":
+                from app_payload_offer_journal import prepare_stock_daily_offer
+                offer_capture_window = prepare_stock_daily_offer(data_state_root(REPO_ROOT), run_date, args, manual)
             dashboard_paused = pause_dashboard_for_ingest()
             try:
                 try:
@@ -943,6 +955,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                         ],
                         cwd=REPO_ROOT,
                     )
+                    if offer_capture_window is not None and not offer_capture_window.complete():
+                        offer_capture_window = None
                 except Exception as exc:
                     try:
                         record_path = record_failure(
@@ -970,7 +984,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                 # otherwise execute the exception path that used to create it.
                 mark_payload_publication_pending(REPO_ROOT, "publication_started", pointer,
                                                   allow_policy_supersession=True)
-                outcome = maybe_publish_app_payload(REPO_ROOT, pointer or None)
+                # A successful child return alone is not a new capture proof.
+                # The selected offer admission independently verifies the newly
+                # finalized generation, initial event, and target request times.
+                outcome = maybe_publish_app_payload(REPO_ROOT, pointer or None,
+                    **({"offer_capture_window": offer_capture_window} if offer_capture_window is not None else {}))
                 disposition = release_publication_pin(REPO_ROOT, outcome, pointer)
                 if disposition == "cleared" and outcome == PUBLISH_SUPERSEDED:
                     current = current_publication_pointer(REPO_ROOT)

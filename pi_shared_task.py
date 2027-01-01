@@ -29,6 +29,28 @@ def parser():
     return result
 
 
+def _scoped_numa_properties(operation: str) -> dict[str, str]:
+    if operation not in ('upgrade-local-worker', 'recover-local'):
+        raise ValueError('Unexpected scoped NUMA operation')
+    try:
+        topology = Path('/sys/devices/system/node/online').read_text().strip()
+    except OSError as error:
+        if operation == 'upgrade-local-worker':
+            raise ValueError('Actual scoped NUMA topology unavailable') from error
+        # Recovery retains ordinary supervised launch when topology is unreadable.
+        try:
+            print('AR-local recovery: scoped NUMA topology unreadable; using ordinary supervised launch',
+                  file=sys.stderr, flush=True)
+        except (OSError, ValueError):
+            pass  # Loss of diagnostic output must not block recovery.
+        topology = None
+    if topology != '0-7':
+        if operation == 'upgrade-local-worker':
+            raise ValueError('Actual scoped NUMA topology differs')
+        return {}
+    return {'NUMAPolicy': 'interleave', 'NUMAMask': '0-7'}
+
+
 def launch_spec(args, user: str, cwd: Path, unit: str) -> list[str]:
     from pi_shared_queue_policy import admission
     from datetime import datetime, timezone
@@ -72,9 +94,7 @@ def launch_spec(args, user: str, cwd: Path, unit: str) -> list[str]:
             and len(command) == 6 and command[:3] == ['/usr/bin/python3', '-B', owner_root + '/continuation-producer-retry5/pi_cdr_quality_activate.py']
             and command[3] in ('upgrade-local-worker', 'recover-local') and command[4] == '--plan'
             and re.fullmatch(re.escape(owner_root + '/operation-retry5/local-activation-') + r'[0-9a-f]{64}\.json', command[5])):
-        if Path('/sys/devices/system/node/online').read_text().strip() != '0-7':
-            if command[3] == 'upgrade-local-worker':raise ValueError('Actual scoped NUMA topology differs')
-        else:properties.update({'NUMAPolicy': 'interleave', 'NUMAMask': '0-7'})
+        properties.update(_scoped_numa_properties(command[3]))
     result = ['sudo', '-n', 'systemd-run', '--wait', '--pipe', '--collect',
               '--service-type=notify', '--expand-environment=no', '--unit=' + unit]
     result += ['--property=' + key + '=' + value for key, value in properties.items()]

@@ -213,6 +213,7 @@ def build_payload(
     executable_v4_root: Optional[Path] = None,
     public_rates_root: Optional[Path] = None,
     public_rates_receipt: Optional[Path] = None,
+    offer_source=None,
 ) -> Dict[str, Any]:
     """Build manifest + core + details into ``out_dir``; return the manifest dict."""
     if executable_v4_root is not None:
@@ -229,6 +230,7 @@ def build_payload(
         public_rates_enabled=public_rates_root is not None,
         encode_details=all(root is None for root in (
             terms_root, executable_root, executable_v2_root, executable_v3_root, executable_v4_root)),
+        **({"offer_source": offer_source} if offer_source is not None else {}),
     )
     if source_observation:
         data['source_observation'] = dict(source_observation)
@@ -340,6 +342,7 @@ def _compute_payload(
     public_rates_enabled: bool = False,
     archive_snapshot: bool = False,
     encode_details: bool = False,
+    offer_source=None,
 ) -> Dict[str, Any]:
     """Parse the run's exports into the (tag-independent) payload data.
 
@@ -353,6 +356,12 @@ def _compute_payload(
         raise ValueError("latest.json has no run_date")
     from app_payload_bank_rate_source import require_selected_current_export
     selected_contract = None if archive_snapshot else require_selected_current_export(exports_dir, run_date)
+    if offer_source is not None:
+        from app_payload_offer_journal import require_offer_source
+        offer_source = require_offer_source(offer_source)
+        if archive_snapshot or selected_contract is None:
+            raise ValueError("selected offer source cannot be used for archival or legacy payload")
+        offer_source.recheck(exports_dir, selected_contract, run_date)
     from app_payload_banks_stream import read_banks
     banks_path = _find_banks_json(exports_dir, run_date)
     expected = None
@@ -404,7 +413,12 @@ def _compute_payload(
             "ribbon": aggregate_ribbon(section_rows, section),
         }
 
-    details_products = build_details(products, exports=exports_dir)
+    if offer_source is None:
+        details_products = build_details(products, exports=exports_dir)
+    else:
+        from app_payload_offer_journal import build_selected_details
+        details_products = build_selected_details(products, exports_dir, offer_source)
+        offer_source.recheck(exports_dir, selected_contract, run_date)
     apply_detail_standardization(products, details_products, sections)
     attach_decision_facts(details_products, sections, run_date)
     if not archive_snapshot:
@@ -809,6 +823,7 @@ def build_and_publish_dual(
     pre_promotion_fence: Callable[[], ContextManager] | None = None,
     optional_evidence: Any = None,
     revision_store: Any = None,
+    offer_source=None,
 ) -> Tuple[Dict[str, Any], bool, bool]:
     """Build + publish immutable dated snapshot and rolling latest (when allowed).
 
@@ -884,6 +899,7 @@ def build_and_publish_dual(
             public_rates_enabled=public_rates_root is not None,
             encode_details=all(root is None for root in (
                 terms_root, executable_root, executable_v2_root, executable_v3_root, executable_v4_root)),
+            **({"offer_source": offer_source} if offer_source is not None else {}),
         )
         if source_observation:
             data["source_observation"] = dict(source_observation)
@@ -899,6 +915,12 @@ def build_and_publish_dual(
 
     if revisions:
         if verified is not None:
+            # A verified existing immutable edition is not an initial offer
+            # augmentation opportunity. Preserve stock aliases; retry cannot
+            # recreate the short-lived original capture authority.
+            if offer_source is not None:
+                from app_payload_offer_journal import require_offer_source
+                require_offer_source(offer_source).recheck(exports_dir, day=run_date)
             from app_payload_revisions import publish_verified_aliases
             return publish_verified_aliases(
                 verified, repo=repo, run_date=run_date, need_latest=need_latest,

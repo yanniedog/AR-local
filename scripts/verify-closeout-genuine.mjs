@@ -5,7 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {githubApi,readApiPages,readProductCi,mergedPrIdentity,PRODUCT_CI_WORKFLOWS} from './lib/pr-product-ci.mjs';
-import {GENUINE_PI_ADMISSION,GENUINE_PI_WORKFLOW} from './lib/pr-product-ci-policy.mjs';
+import {GENUINE_PI_ADMISSION,GENUINE_PI_WORKFLOW,RETAINED_OFFER_BOOTSTRAP_PATHS,requestsGenuinePiRoute} from './lib/pr-product-ci-policy.mjs';
 import {readOpenFeedback,readMergedFeedback,mergedFeedbackViolations} from './lib/pr-merged-feedback.mjs';
 import {readUniversalCheck,readMergedUniversalCheck} from './lib/pr-ci-readiness.mjs';
 import {combineRequiredGate} from './lib/pr-required-gate.mjs';
@@ -120,23 +120,75 @@ function run(){
   need(product.headSha===head&&product.baseRef===repository.default_branch&&product.baseSha===pr.base.sha,'actual current product identity differs');
   // Exercise the exact migration selector only against real PR files and
   // actual authenticated product checks; no manufactured head/tree/run.
-  const launcher='pi_shared_task.py', paired=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles);
-  if(paired.length===2&&paired.includes(launcher)&&paired.includes(GENUINE_PI_WORKFLOW.path)){
+  const paired=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles), workflow=GENUINE_PI_WORKFLOW.path;
+  if(paired.length===2){
+    const counterparts=paired.filter(path=>path!==workflow);
+    need(paired.includes(workflow)&&counterparts.length===1&&
+      ['pi_shared_task.py','pi_code_first_publication_hold.py'].includes(counterparts[0]),
+      'unknown or incomplete exact paired migration admission');
+    const counterpart=counterparts[0];
     const files=readApiPages(githubApi,`${prefix}/pulls/${pr.number}/files`,null,{maxPages:31});
     need(files.length===pr.changed_files,'actual paired route changed-file inventory incomplete');
     const names=files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean));
-    if(names.includes(launcher)){
+    if(names.includes(counterpart)||names.includes(workflow)){
       const exact=files.length===2&&names.length===2&&new Set(names).size===2&&
-        names.includes(GENUINE_PI_WORKFLOW.path)&&files.every(file=>{
+        names.includes(counterpart)&&names.includes(workflow)&&files.every(file=>{
           const expected=GENUINE_PI_ADMISSION.bootstrapFiles[file.filename];
           return expected&&file.status===expected.status&&file.sha===expected.sha&&!file.previous_filename;
         });
-      if(!exact)need(product.ok===false,'unpaired/extended launcher migration must fail closed');
+      if(!exact)need(product.ok===false,'unpaired/extended trust-root migration must fail closed');
       else if(product.ok===true)assert.deepEqual(product.checks.map(check=>check.name).sort(),
         ['app-ci',GENUINE_PI_WORKFLOW.name,'pr-closeout-ci'].sort(),'actual exact paired migration must retain all three checks');
       // Existing checkObservedOutcome below rejects failed/unavailable
       // source evidence, including an exact path pair with a wrong tree.
     }
+  }
+  // The current reviewed retained-offer admission must have exactly these
+  // five paths. Verify the inventory independently of the route predicate
+  // under test; neither a false predicate nor a shortened map can skip it.
+  const retainedOfferExpected = [
+    '.github/workflows/arm64-pi-upgrade-rehearsal.yml', 'app_payload_build.py',
+    'app_payload_offer_journal.py', 'pi_cdr_quality_activate.py', 'pi_daily_sync.py',
+  ];
+  need(paired.length===5&&RETAINED_OFFER_BOOTSTRAP_PATHS.length===5&&
+    retainedOfferExpected.every(path=>paired.includes(path)&&RETAINED_OFFER_BOOTSTRAP_PATHS.includes(path)),
+    'unknown or incomplete exact retained-offer migration admission');
+  const retainedFiles=readApiPages(githubApi,`${prefix}/pulls/${pr.number}/files`,null,{maxPages:31});
+  need(retainedFiles.length===pr.changed_files,'actual retained-offer changed-file inventory incomplete');
+  const retainedNames=retainedFiles.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean));
+  const exactRetainedInventory=retainedFiles.length===5&&retainedNames.length===5&&new Set(retainedNames).size===5&&
+    retainedOfferExpected.every(path=>retainedNames.includes(path));
+  const retainedOfferProducerPostimages = {
+    'app_payload_build.py':'757d742f9188ecfc1843fbfb89336e40e3d2c83a',
+    'app_payload_offer_journal.py':'83253318c7f99238d6f8ab9957b617a807e4a64c',
+    'pi_daily_sync.py':'7e514f79ca53f0913ce5313825a3d97b8b434b19',
+  };
+  need(Object.entries(retainedOfferProducerPostimages).every(([path,blob])=>GENUINE_PI_ADMISSION.bootstrapFiles[path]?.sha===blob),
+    'reviewed retained-offer producer postimage pins differ');
+  // Independently retain retired known V3 fragment denial without admitting it.
+  const retiredRetainedOfferProducerPostimages = {
+  'app_payload_build.py':'83eb16fd459c5df16d42a1a66c7d285ec7f70aea',
+  'app_payload_offer_journal.py':'13bfc563f2403ed3bcf50f77647a1ff1a0240b60',
+  'pi_daily_sync.py':'fefeda5d6cdf51c33b0aa04fb61d3cb9b7ee7098',
+  };
+  const retainedProducerRecords=retainedFiles.filter(file=>file.status!=='removed'&&
+    [file.filename,file.previous_filename].some(path=>Object.hasOwn(retainedOfferProducerPostimages,path)&&
+      (file.sha===retainedOfferProducerPostimages[path]||file.sha===retiredRetainedOfferProducerPostimages[path])));
+  // Check each genuine observed file record independently: the full five-path
+  // bootstrap predicate could otherwise mask a broken producer-fragment route.
+  for(const file of retainedProducerRecords)
+    need(requestsGenuinePiRoute([file]),'actual retained-offer producer record did not independently request genuine Pi route');
+  const touchesRetainedProducerPostimage=retainedProducerRecords.length>0;
+  const touchesRetainedTrustRoot=retainedNames.includes(workflow)||retainedNames.includes('pi_cdr_quality_activate.py');
+  if(exactRetainedInventory||touchesRetainedTrustRoot||touchesRetainedProducerPostimage){
+    need(requestsGenuinePiRoute(retainedFiles),'actual retained-offer trust-root inventory did not request genuine Pi route');
+    const exact=exactRetainedInventory&&retainedFiles.every(file=>{
+      const expected=GENUINE_PI_ADMISSION.bootstrapFiles[file.filename];
+      return expected&&file.status===expected.status&&file.sha===expected.sha&&!file.previous_filename;
+    });
+    if(!exact)need(product.ok===false,'unpaired/extended retained-offer migration must fail closed');
+    else if(product.ok===true)assert.deepEqual(product.checks.map(check=>check.name).sort(),
+      ['app-ci',GENUINE_PI_WORKFLOW.name,'pr-closeout-ci'].sort(),'exact retained-offer migration must retain all three checks');
   }
   const combined=combineRequiredGate(product,violations);checkObservedOutcome(product,violations,combined);
   const observeGate=()=>merge?readMergedUniversalCheck(pr.number,{repository:repo,headSha:head,mergeSha:merge}):readUniversalCheck(pr.number,{repository:repo,headSha:head});

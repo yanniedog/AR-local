@@ -107,16 +107,228 @@ jobs:
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-local-checkout.py)" = "$(printf '100644 blob a56c1f81e81ff6e5d7ca1b154ab4886b91a15d21\ttools/pi_upgrade/rehearse-local-checkout.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_release.py)" = "$(printf '100644 blob 544940a4c7da88febf08a673640329b1936303fa\tpi_ci_release.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_resources.py)" = "$(printf '100644 blob 5f21ab7c238f78a10461e32126399de975ff7b4b\tpi_ci_resources.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate.py)" = "$(printf '100644 blob 05e88bf0959610b1bbfdb5bbd61625ae50949bc1\tpi_cdr_quality_activate.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate.py)" = "$(printf '100644 blob 150e41e1c7ae1a583f64fb8e56ef8e0f118f96bb\tpi_cdr_quality_activate.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" cdr_quality_cache.py)" = "$(printf '100644 blob f07778263c5aca01fe38744971c93a9a9a36cb61\tcdr_quality_cache.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate_checks.py)" = "$(printf '100644 blob 66a25ef9f89f79b7cf0521d8f4af57cd756ac05c\tpi_cdr_quality_activate_checks.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_checkout.py)" = "$(printf '100644 blob af57772c0055b069913991ef38cfce3455b1e7ca\tpi_cdr_quality_local_checkout.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_upgrade.py)" = "$(printf '100644 blob 39173aadf32df57dbf4309e8714f25f1bc719a45\tpi_cdr_quality_local_upgrade.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_code_first_publication_hold.py)" = "$(printf '100644 blob f2e12885b48fc72c53fcc5d59409aac097802ff3\tpi_code_first_publication_hold.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_shared_task.py)" = "$(printf '100644 blob 835bafed60264240aac7725008a138ebac4fe3d1\tpi_shared_task.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_code_first_publication_hold.py)" = "$(printf '100644 blob eb84afb83427b4137579a6612c92d616a519590c\tpi_code_first_publication_hold.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_shared_task.py)" = "$(printf '100644 blob 5296d6e549476fe9acd0873d3991a627dfd51dec\tpi_shared_task.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app.py)" = "$(printf '100644 blob ccef9c6b9366f0dea9d0951eae9005ecf6264962\tgenuine_app.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" genuine_app_github_receipt.py)" = "$(printf '100644 blob 9a9c3ad611635a2438922672e770a055de270c2d\tgenuine_app_github_receipt.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/prepare_release_input.py)" = "$(printf '100644 blob 38f190e2498fc320321c053bb66619a942b7f747\ttools/pi_upgrade/prepare_release_input.py')"
+
+      - name: Actual scoped topology read refusal and recovery fallback
+        if: github.event_name != 'workflow_dispatch'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true && test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$(uname -m)" = aarch64
+          ordinary="$(getent passwd 1000 | cut -d: -f1)"
+          test -n "$ordinary" && test "$(id -u "$ordinary")" = 1000
+          repo="$RUNNER_TEMP/ar-rehearsal-source"
+          test "$(git -C "$repo" rev-parse HEAD)" = "$TARGET_COMMIT"
+          # Observe the actual kernel topology as the same ordinary identity,
+          # then make just that actual file inaccessible in a private unit.
+          sudo -n -u "$ordinary" /usr/bin/python3 -I -B -c 'import os; from pathlib import Path; raise SystemExit(0 if os.geteuid()==1000 and Path("/sys/devices/system/node/online").read_text().strip() else 2)'
+          # UID1000 cannot traverse the runner account's home. Stage only the
+          # exact pinned launcher in a root-allocated, private two-level path.
+          gid="$(id -g "$ordinary")"; test "$gid" -gt 0
+          stage="$(sudo -n mktemp -d /tmp/ar-local-topology-source.XXXXXXXX)"
+          [[ "$stage" =~ ^/tmp/ar-local-topology-source\.[A-Za-z0-9]{8}$ ]]
+          test "$(sudo -n stat -c '%u:%g:%a' "$stage")" = '0:0:700'
+          source="$stage/source/pi_shared_task.py"
+          cleanup_stage() {
+            sudo -n rm -f -- "$source"
+            sudo -n rmdir -- "$stage/source" "$stage"
+          }
+          trap cleanup_stage EXIT
+          sudo -n install -d -o 1000 -g 0 -m 0500 "$stage/source"
+          sudo -n install -o 1000 -g 0 -m 0400 "$repo/pi_shared_task.py" "$source"
+          sudo -n chgrp "$gid" "$stage"
+          sudo -n chmod 0710 "$stage"
+          test "$(sudo -n stat -c '%u:%g:%a' "$stage")" = "0:$gid:710"
+          test "$(sudo -n stat -c '%u:%g:%a' "$stage/source")" = '1000:0:500'
+          test "$(sudo -n stat -c '%u:%g:%a:%h' "$source")" = '1000:0:400:1'
+          test "$(sudo -n -u "$ordinary" sha256sum "$source" | cut -d' ' -f1)" = 'c6a26ff2fe03884179c284518653405d4efb09e865b00e5c047f8cdcdda7db3c'
+          host_namespace="$(readlink /proc/self/ns/mnt)"
+          sudo -n systemd-run --unit=ar-local-native-topology-read-admission --wait --collect --pipe --service-type=exec \
+            --property=User="$ordinary" --property=RuntimeMaxSec=30 --property=KillMode=control-group \
+            --property=NoNewPrivileges=yes --property=PrivateMounts=yes \
+            --property=InaccessiblePaths=/sys/devices/system/node/online --property=ReadOnlyPaths="$stage/source" \
+            /usr/bin/python3 -I -B - "$source" "$host_namespace" <<'PY'
+          import contextlib, errno, hashlib, io, json, os, stat, sys, types
+          from pathlib import Path
+          def need(ok, message):
+              if not ok:
+                  raise SystemExit('HOLD: ' + message)
+          need(os.geteuid() == 1000 and os.readlink('/proc/self/ns/mnt') != sys.argv[2],
+               'actual isolated ordinary mount namespace missing')
+          try:
+              Path('/sys/devices/system/node/online').read_text()
+          except OSError as error:
+              need(error.errno in (errno.EACCES, errno.EPERM), 'actual kernel access denial differs')
+              observed_errno = error.errno
+          else:
+              raise SystemExit('HOLD: actual topology remains readable inside isolated namespace')
+          source = Path(sys.argv[1])
+          directory = source.parent.stat(follow_symlinks=False)
+          need(stat.S_ISDIR(directory.st_mode) and directory.st_uid == 1000 and
+               directory.st_gid == 0 and stat.S_IMODE(directory.st_mode) == 0o500,
+               'private launcher source directory identity differs')
+          need(os.statvfs(source.parent).f_flag & os.ST_RDONLY, 'private launcher mount is not read-only')
+          with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source_file:
+              info = os.fstat(source_file.fileno())
+              need(stat.S_ISREG(info.st_mode) and info.st_uid == 1000 and info.st_gid == 0 and
+                   stat.S_IMODE(info.st_mode) == 0o400 and info.st_nlink == 1 and info.st_size == 10828,
+                   'private launcher source identity differs')
+              source_bytes = source_file.read(10829)
+          need(len(source_bytes) == 10828 and hashlib.sha256(source_bytes).hexdigest() ==
+               'c6a26ff2fe03884179c284518653405d4efb09e865b00e5c047f8cdcdda7db3c' and
+               hashlib.sha1(b'blob ' + str(len(source_bytes)).encode() + b'\0' + source_bytes).hexdigest() ==
+               '5296d6e549476fe9acd0873d3991a627dfd51dec',
+               'private launcher exact source bytes differ')
+          # Execute the verified bytes directly, never reopen a mutable path.
+          launcher = types.ModuleType('actual_scoped_launcher')
+          launcher.__file__ = str(source)
+          exec(compile(source_bytes, str(source), 'exec'), launcher.__dict__)
+          try:
+              launcher._scoped_numa_properties('upgrade-local-worker')
+          except ValueError as error:
+              need(str(error) == 'Actual scoped NUMA topology unavailable' and
+                   isinstance(error.__cause__, OSError) and error.__cause__.errno == observed_errno,
+                   'actual forward refusal differs')
+          else:
+              raise SystemExit('HOLD: actual unreadable topology did not refuse forward')
+          diagnostic = io.StringIO()
+          with contextlib.redirect_stderr(diagnostic):
+              recovery = launcher._scoped_numa_properties('recover-local')
+          need(recovery == {} and diagnostic.getvalue() ==
+               'AR-local recovery: scoped NUMA topology unreadable; using ordinary supervised launch\n',
+               'actual recovery fallback properties or warning differ')
+          print(json.dumps({'result':'PASS_ACTUAL_SCOPED_TOPOLOGY_HELPER_ONLY','uid':os.geteuid(),
+                            'actual_kernel_errno':observed_errno,'forward':'refused',
+                            'recovery':'ordinary_no_numa','warning':'observed',
+                            'full_private_command_argv':'NOT_ASSESSED','live_pi':'NOT_ASSESSED'}))
+          PY
+          test "$(sudo -n -u "$ordinary" sha256sum "$source" | cut -d' ' -f1)" = 'c6a26ff2fe03884179c284518653405d4efb09e865b00e5c047f8cdcdda7db3c'
+          cleanup_stage
+          trap - EXIT
+          # Verify the host view is unchanged and no production or queue worker
+          # has run. No private command or plan digest enters this runner.
+          sudo -n -u "$ordinary" /usr/bin/python3 -I -B -c 'import os; from pathlib import Path; raise SystemExit(0 if os.geteuid()==1000 and Path("/sys/devices/system/node/online").read_text().strip() else 2)'
+          test ! -e /srv/ar-local && test ! -L /srv/ar-local
+
+      - name: Actual native descriptor custody primitive
+        if: github.event_name != 'workflow_dispatch'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true && test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$(uname -m)" = aarch64
+          repo="$RUNNER_TEMP/ar-rehearsal-source"
+          test "$(git -C "$repo" rev-parse HEAD)" = "$TARGET_COMMIT"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_digest.py)" = "$(printf '100644 blob 8fc37f4ee3a7f46d47b7d116f5fe570511b6132a\tpi_cdr_quality_digest.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_read_io.py)" = "$(printf '100644 blob a05b3a6a5a4ad4f5e41071031450aac78593e4e7\tpi_cdr_quality_read_io.py')"
+          /usr/bin/python3 -I -B - "$repo" <<'PY'
+          import errno, hashlib, json, os, stat, sys, tempfile
+          from pathlib import Path
+          def need(ok, message):
+              if not ok:
+                  raise SystemExit('HOLD: ' + message)
+          def git_blob(body):
+              return hashlib.sha1(b'blob ' + str(len(body)).encode() + b'\0' + body).hexdigest()
+          repo = Path(sys.argv[1]).resolve()
+          hold_source = (repo / 'pi_code_first_publication_hold.py').read_bytes()
+          need(len(hold_source) == 48855 and git_blob(hold_source) == 'eb84afb83427b4137579a6612c92d616a519590c' and
+               hashlib.sha256(hold_source).hexdigest() == '051f52cc6f30f627e6b84b6cd6796ab004330d80daa8da29203cabd43ae33c5b',
+               'exact actual public candidate source differs')
+          for name, expected in (('pi_cdr_quality_digest.py','8fc37f4ee3a7f46d47b7d116f5fe570511b6132a'),
+                                 ('pi_cdr_quality_read_io.py','a05b3a6a5a4ad4f5e41071031450aac78593e4e7')):
+              need(git_blob((repo / name).read_bytes()) == expected, 'exact actual digest dependency differs')
+          sys.path.insert(0, str(repo))
+          import pi_cdr_quality_digest as custody
+          import pi_cdr_quality_read_io as read_io
+          need(Path(custody.__file__).resolve() == repo / 'pi_cdr_quality_digest.py' and
+               Path(read_io.__file__).resolve() == repo / 'pi_cdr_quality_read_io.py' and
+               not read_io.dropbehind_required(), 'actual digest primitive import differs')
+          uid = os.geteuid()
+          need(uid != 0 and hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_NONBLOCK'),
+               'actual ordinary Linux descriptor capability unavailable')
+          # Use only exact existing public source bytes, not a fabricated retry JSON
+          # or private continuation command. All kernel objects are isolated here.
+          with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP'], prefix='ar-local-descriptor-custody-') as stage:
+              root = Path(stage).resolve()
+              info = root.lstat()
+              need(info.st_uid == uid and stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700,
+                   'private actual source stage identity differs')
+              path = root / 'actual-public-source.py'
+              with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as stream:
+                  stream.write(hold_source)
+              proof, body = custody.read_digest(path, root=root, capture=True, max_bytes=len(hold_source))
+              info = path.lstat()
+              need(custody._identity(info) == proof.identity,
+                   'actual owner observation identity differs from verified descriptor')
+              proof.recheck(path, root)
+              mode, links = proof.identity[2:4]
+              need(proof.size == len(hold_source) and proof.sha256 == hashlib.sha256(hold_source).hexdigest() and
+                   body == hold_source and info.st_uid == uid and stat.S_ISREG(mode) and
+                   links == 1 and stat.S_IMODE(mode) == 0o600, 'actual descriptor custody differs')
+              try:
+                  custody.read_digest(path, root=root, capture=True, max_bytes=len(hold_source)-1)
+              except custody.EvidenceTooLarge:
+                  pass
+              else:
+                  raise SystemExit('HOLD: actual source exceeded bound without refusal')
+              link = root / 'source-symlink'
+              link.symlink_to(path)
+              fifo = root / 'source-fifo'
+              os.mkfifo(fifo, 0o600)
+              for rejected in (link, fifo):
+                  try:
+                      custody.read_digest(rejected, root=root, capture=True, max_bytes=len(hold_source))
+                  except ValueError:
+                      pass
+                  else:
+                      raise SystemExit('HOLD: actual linked or FIFO path accepted')
+              try:
+                  fd = os.open(link, os.O_RDONLY | os.O_NOFOLLOW)
+              except OSError as error:
+                  need(error.errno == errno.ELOOP, 'actual kernel nofollow refusal differs')
+              else:
+                  os.close(fd)
+                  raise SystemExit('HOLD: actual kernel nofollow accepted a symlink')
+              fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+              try:
+                  need(stat.S_ISFIFO(os.fstat(fd).st_mode) and os.read(fd, 1) == b'',
+                       'actual nonblocking FIFO without writer differs')
+              finally:
+                  os.close(fd)
+              # Link/FIFO creation changed the directory; obtain a fresh genuine
+              # path-bound digest before a real mode change for the recheck probe.
+              proof, _ = custody.read_digest(path, root=root, capture=False, max_bytes=len(hold_source))
+              path.chmod(0o640)
+              need(custody._identity(path.lstat()) != proof.identity,
+                   'actual changed mode did not change descriptor identity')
+              try:
+                  proof.recheck(path, root)
+              except ValueError:
+                  pass
+              else:
+                  raise SystemExit('HOLD: actual changed mode passed recheck')
+          need(not root.exists(), 'private descriptor source stage not cleaned')
+          print(json.dumps({'result':'PASS_ACTUAL_DESCRIPTOR_PRIMITIVE_ONLY','uid':uid,
+                            'source':'exact_public_candidate_source','source_bytes':len(hold_source),
+                            'owner_mode_single_link':'observed','lstat_identity':'bound','size_bound':'refused',
+                            'symlink_and_fifo':'refused','kernel_nofollow':'ELOOP','kernel_nonblock':'observed',
+                            'current_recheck':'refused_changed_mode','raced_replacement':'NOT_ASSESSED',
+                            'actual_private_retry_descriptor':'NOT_ASSESSED','full_continuation':'NOT_ASSESSED',
+                            'live_pi':'NOT_ASSESSED'}))
+          PY
+          test ! -e /srv/ar-local && test ! -L /srv/ar-local
 
       - name: Actual native in-place checkout and interruption recovery
         if: github.event_name != 'workflow_dispatch'
