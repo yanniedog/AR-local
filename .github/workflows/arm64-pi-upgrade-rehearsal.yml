@@ -107,7 +107,7 @@ jobs:
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" tools/pi_upgrade/rehearse-local-checkout.py)" = "$(printf '100644 blob a56c1f81e81ff6e5d7ca1b154ab4886b91a15d21\ttools/pi_upgrade/rehearse-local-checkout.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_release.py)" = "$(printf '100644 blob 544940a4c7da88febf08a673640329b1936303fa\tpi_ci_release.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_ci_resources.py)" = "$(printf '100644 blob 5f21ab7c238f78a10461e32126399de975ff7b4b\tpi_ci_resources.py')"
-          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate.py)" = "$(printf '100644 blob 05e88bf0959610b1bbfdb5bbd61625ae50949bc1\tpi_cdr_quality_activate.py')"
+          test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate.py)" = "$(printf '100644 blob 150e41e1c7ae1a583f64fb8e56ef8e0f118f96bb\tpi_cdr_quality_activate.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" cdr_quality_cache.py)" = "$(printf '100644 blob f07778263c5aca01fe38744971c93a9a9a36cb61\tcdr_quality_cache.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_activate_checks.py)" = "$(printf '100644 blob 66a25ef9f89f79b7cf0521d8f4af57cd756ac05c\tpi_cdr_quality_activate_checks.py')"
           test "$(git -C "$repo" ls-tree "$TARGET_COMMIT" pi_cdr_quality_local_checkout.py)" = "$(printf '100644 blob af57772c0055b069913991ef38cfce3455b1e7ca\tpi_cdr_quality_local_checkout.py')"
