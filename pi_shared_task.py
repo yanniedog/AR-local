@@ -63,6 +63,18 @@ def launch_spec(args, user: str, cwd: Path, unit: str) -> list[str]:
         'TimeoutStopSec': '45s', 'TasksMax': '128',
         'SendSIGKILL': 'yes',
     }
+    # Exactly the owner-scoped fresh local activation/recovery transaction.
+    # Start both the ordinary queue wrapper and its worker with all allowed
+    # fake-NUMA nodes interleaved; the genuine native zero-swap guard remains.
+    owner_root = '/srv/ar-local/quality-local-upgrade-code-first-20270101'
+    if (args.project == 'ar-local' and resources == ['ar-local'] and args.mode == 'exclusive'
+            and args.cpu_slots == 2 and args.max_runtime == 2700 and args.wait_timeout == 600
+            and len(command) == 6 and command[:3] == ['/usr/bin/python3', '-B', owner_root + '/continuation-producer-retry5/pi_cdr_quality_activate.py']
+            and command[3] in ('upgrade-local-worker', 'recover-local') and command[4] == '--plan'
+            and re.fullmatch(re.escape(owner_root + '/operation-retry5/local-activation-') + r'[0-9a-f]{64}\.json', command[5])):
+        if Path('/sys/devices/system/node/online').read_text().strip() != '0-7':
+            if command[3] == 'upgrade-local-worker':raise ValueError('Actual scoped NUMA topology differs')
+        else:properties.update({'NUMAPolicy': 'interleave', 'NUMAMask': '0-7'})
     result = ['sudo', '-n', 'systemd-run', '--wait', '--pipe', '--collect',
               '--service-type=notify', '--expand-environment=no', '--unit=' + unit]
     result += ['--property=' + key + '=' + value for key, value in properties.items()]

@@ -96,7 +96,7 @@ def qualification_plan(plan):
     """Return the original exact qualified plan only for this sealed continuation."""
     ref = plan.get('code_first_continuation')
     if ref is None:
-        _need(plan.get('code_first_smoke_retry') is None and plan.get('code_first_lease_retry') is None and plan.get('code_first_resource_retry') is None,'second retry requires original exact continuation')
+        _need(plan.get('code_first_smoke_retry') is None and plan.get('code_first_lease_retry') is None and plan.get('code_first_resource_retry') is None and plan.get('code_first_numa_retry') is None,'second retry requires original exact continuation')
         return plan
     from pi_cdr_quality_local_checkout import private_read
     root = Path(plan['operation_root']).parent
@@ -109,8 +109,8 @@ def qualification_plan(plan):
           and path.stat().st_uid==os.geteuid() and not path.stat().st_mode&0o077,'exact private continuation reference differs')
     old = private_read(original_path,_CONT_ORIGINAL_SHA)
     target = plan.get('target_commit','')
-    retry = plan.get('code_first_smoke_retry'); lease_retry=plan.get('code_first_lease_retry'); resource_retry=plan.get('code_first_resource_retry')
-    _need((lease_retry is None or retry is not None) and (resource_retry is None or lease_retry is not None),'retry requires original exact antecedent receipt')
+    retry = plan.get('code_first_smoke_retry'); lease_retry=plan.get('code_first_lease_retry'); resource_retry=plan.get('code_first_resource_retry'); numa_retry=plan.get('code_first_numa_retry')
+    _need((lease_retry is None or retry is not None) and (resource_retry is None or lease_retry is not None) and (numa_retry is None or resource_retry is not None),'retry requires original exact antecedent receipt')
     prior_target = _SMOKE_PRIOR_TARGET if retry is not None else target
     _need(re.fullmatch('[0-9a-f]{40}',target) and target!=CONTINUATION_QUALIFIED
           and old['target_commit']==CONTINUATION_QUALIFIED and old['app']['sha256']==_CONT_APP_SHA
@@ -136,8 +136,12 @@ def qualification_plan(plan):
             validate_lease_retry(lease_plan,root,lease_retry)
             source_name='continuation-producer-retry3'
             if resource_retry is not None:
-                validate_resource_retry(plan,root,resource_retry)
+                resource_plan={**plan,'target_commit':_NUMA_STAGE_TARGET,'operation_root':str(root/'operation-retry4')} if numa_retry is not None else plan
+                validate_resource_retry(resource_plan,root,resource_retry)
                 source_name='continuation-producer-retry4'
+                if numa_retry is not None:
+                    validate_numa_retry(plan,root,numa_retry)
+                    source_name='continuation-producer-retry5'
     _need(plan.get('schema') in ('ar-local-owner-local-upgrade-v1','ar-local-owner-local-activation-v1')
           and all(plan.get(k)==v for k,v in old.items() if k not in allowed)
           and plan['source_root']==str(root/source_name)
@@ -267,6 +271,85 @@ def validate_resource_retry(plan,root,resource_retry):
     return actual
 
 
+_NUMA_STAGE_TARGET = '29c88ad8041268c33cad4265e69c686d0d9aa49e'
+_NUMA_PRIOR_RESOURCE = 'aca4aaffc0bda716eb1419a5fd145926380c50376701cb93287eb70a4c9ea3dc'
+_NUMA_PRIOR_PLAN = '0899f2fb75717d397ed4c444eaef9e4e57844c15047503aa290afc6cddc7865a'
+_NUMA_PRIOR_MANIFEST = '68c0270aefe9daad3f1ca740129b9010bfb6e8182cc9f7d86619155b0f5ccc59'
+_NUMA_PRIOR_RESULT = '408c5eb750e2d403c5c6401faccc62fa38d3c4c5a4778d108af1f858dac62564'
+_NUMA_PRIOR_RELEASE = '97dbe4332e8087a21043d97263c8e08f5cc171cc5fad33a6df122e5e2f0dd3e8'
+_NUMA_PRIOR_FAILURE = '90417b7d2f9830d57f74ae23b0e2de7db1570a27a9b78f8799e27568ff4dc713'
+_NUMA_PRIOR_DIAGNOSTIC = '29fc8ef78a56ee1f878b0bc03c6ef5d5469cc88843b4acc08d36e18a14e8749d'
+_NUMA_OLDER_INTENT = '20fdca74c9513cee5b876ed63628642846a2cb02e2a55faeba44e2cde19c5e38'
+
+
+def numa_prior_refs(root):
+    prior=root/'operation-retry4';work=prior/'transaction'
+    return {'prior_plan':{'path':str(root/('local-upgrade-'+_NUMA_PRIOR_PLAN+'.json')),'sha256':_NUMA_PRIOR_PLAN},
+            'prior_manifest':{'path':str(prior/('local-activation-'+_NUMA_PRIOR_MANIFEST+'.json')),'sha256':_NUMA_PRIOR_MANIFEST},
+            'prior_result':{'path':str(work/'result.json'),'sha256':_NUMA_PRIOR_RESULT},
+            'prior_release':{'path':str(work/'manual-release-06fbf628d8364a86968d610ca3e0f381.json'),'sha256':_NUMA_PRIOR_RELEASE},
+            'prior_failure':{'path':str(work/'forward-failure-134b12a711e44a20892bdf4d692244c7.json'),'sha256':_NUMA_PRIOR_FAILURE},
+            'prior_diagnostic':{'path':str(work/'resource-admission-failure-1798782514272949347.json'),'sha256':_NUMA_PRIOR_DIAGNOSTIC},
+            'older_switch_intent':{'path':str(root/'operation-retry3/transaction/switch-intent.json'),'sha256':_NUMA_OLDER_INTENT}}
+
+
+def validate_numa_retry(plan,root,numa_retry):
+    from pi_cdr_quality_local_checkout import private_read
+    from pi_cdr_quality_digest import read_digest
+    path=root/'evidence/code-first-numa-retry.json';prior=root/'operation-retry4';work=prior/'transaction'
+    refs=numa_prior_refs(root);resource=plan['code_first_resource_retry']
+    _need(isinstance(numa_retry,dict) and set(numa_retry)=={'path','sha256'} and numa_retry['path']==str(path)
+          and re.fullmatch('[0-9a-f]{64}',numa_retry['sha256']) and resource['sha256']==_NUMA_PRIOR_RESOURCE
+          and plan['target_commit']!=_NUMA_STAGE_TARGET and plan['operation_root']==str(root/'operation-retry5'),
+          'exact NUMA recovery successor scope differs')
+    expected={'schema':'ar-local-code-first-numa-retry-v1','previous_target':_NUMA_STAGE_TARGET,
+              'successor_target':plan['target_commit'],'prior_resource_retry':resource,**refs,'operation_root':plan['operation_root']}
+    _need(private_read(path,numa_retry['sha256'])==expected,'exact NUMA recovery continuation receipt differs')
+    def read(name,size):
+        p=Path(refs[name]['path']);d,b=read_digest(p,root=root,capture=True,max_bytes=size);s=p.lstat()
+        _need(d.sha256==refs[name]['sha256'] and d.size==size and s.st_uid==os.geteuid() and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o400,'exact prior NUMA receipt custody differs')
+        return json.loads(b,object_pairs_hook=_unique)
+    original=read('prior_plan',3059);actual=read('prior_result',7053);release=read('prior_release',252);failure=read('prior_failure',134);diagnostic=read('prior_diagnostic',241)
+    manifest=Path(refs['prior_manifest']['path']);d,_=read_digest(manifest,root=root,capture=False,max_bytes=4*1024**2);s=manifest.lstat()
+    _need(d.sha256==_NUMA_PRIOR_MANIFEST and d.size==3278912 and s.st_uid==os.geteuid() and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o400,'exact prior NUMA sealed manifest differs')
+    intent=read('older_switch_intent',111);old=private_read(Path(resource_prior_refs(root)['prior_plan']['path']),_RESOURCE_PRIOR_PLAN)
+    _need(intent=={'target':old['target_commit'],'site_target':old['site_target_commit']},'exact older switch intent differs')
+    _need(original['target_commit']==_NUMA_STAGE_TARGET and original['operation_root']==str(prior)
+          and original['code_first_resource_retry']==resource and not (work/'switch-intent.json').exists() and not (work/'switch-intent.json').is_symlink(),
+          'actual previous no-switch resource attempt differs')
+    _need(actual.get('result')=='RECOVERED' and actual.get('execution_status')=='ROLLED_BACK'
+          and actual.get('target_commit')==PREVIOUS and actual.get('candidate_code_sha')==_NUMA_STAGE_TARGET
+          and actual.get('site_commit')==plan['site_previous_commit'] and actual.get('daily_timer_state')=='active'
+          and actual.get('protected_data')=='UNCHANGED' and actual.get('publication_status')=='PREDECESSOR_RESTORED_OLD_CODE_NOT_QUARANTINED'
+          and actual.get('retained_public_head',{}).get('status')=='VERIFIED_RETAINED_PUBLIC_HEAD'
+          and release.get('terminal_sha256')==_NUMA_PRIOR_RESULT
+          and failure.get('phase')=='pre-native-resource-admission' and failure.get('message')=='workload_swapped'
+          and diagnostic.get('result')=='BLOCKED' and diagnostic.get('reason')=='workload_swapped' and diagnostic.get('samples')==1
+          and diagnostic.get('peak_swap_bytes')==11304960 and diagnostic.get('peak_rss_bytes')==112508928
+          and actual.get('queue',{}).get('unit')=='ar-local-queue-task-92e4af78bbf14c26852acf5ba59a7f4c.service',
+          'actual previous no-switch NUMA recovery result differs')
+    return actual
+
+
+def require_numa_unit(manifest,binding):
+    # Forward only: an inverse must never be blocked by this extra admission.
+    if manifest.get('code_first_numa_retry') is None:return
+    import ctypes,platform
+    from pi_cdr_quality_digest import read_digest
+    installed=Path('/usr/local/lib/shared-pi-queue/pi_shared_task.py');source=Path(manifest['source_root'])/'pi_shared_task.py'
+    d,_=read_digest(installed,root=installed.parent,capture=False,max_bytes=65536);s=installed.lstat()
+    _need(s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o644 and d.sha256==hashlib.sha256(source.read_bytes()).hexdigest(),'actual reviewed root-owned NUMA launcher differs')
+    _need(platform.machine()=='aarch64' and Path('/sys/devices/system/node/online').read_text().strip()=='0-7' and binding['max_runtime']==2700,'actual NUMA topology/admission differs')
+    values=dict(line.split('=',1) for line in subprocess.check_output(['/usr/bin/systemctl','show',binding['unit'],'-p','NUMAPolicy','-p','NUMAMask'],text=True,timeout=10).splitlines())
+    _need(values=={'NUMAPolicy':'interleave','NUMAMask':'0-7'},'actual admitting systemd NUMA policy differs')
+    c=ctypes.CDLL(None,use_errno=True);c.syscall.restype=ctypes.c_long;mode=ctypes.c_int(-1);mask=ctypes.c_ulong(0)
+    _need(c.syscall(236,ctypes.byref(mode),ctypes.byref(mask),ctypes.c_ulong(64),ctypes.c_void_p(0),ctypes.c_ulong(0))==0 and mode.value==3 and mask.value==0xff,'actual worker NUMA policy differs')
+    for pid in (binding['owner_pid'],os.getpid()):
+        status=dict(line.split(':',1) for line in Path('/proc',str(pid),'status').read_text().splitlines() if ':' in line)
+        maps=Path('/proc',str(pid),'numa_maps').read_text().splitlines()
+        _need(status.get('Mems_allowed_list','').strip()=='0-7' and maps and all(len(line.split())>1 and line.split()[1]=='interleave:0-7' for line in maps),'actual queue owner/worker NUMA allocation policy differs')
+
+
 def record_native_start_failure(work,monitor,error):
     # Record actual available aggregate sampler diagnostics; never imply a
     # successful sample or interfere with ordinary failure recovery.
@@ -301,9 +384,13 @@ def require_prior_smoke_recovery(plan, terminal_admission, native_terminal):
             _need(isinstance(queue.get('jobs'),list) and not any(j.get('unit') in units for j in queue['jobs']),
                   'actual prior failed native queue remains active')
             if extra is not None:
-                recovered=validate_resource_retry(plan,root,extra)
+                numa=plan.get('code_first_numa_retry'); resource_plan={**plan,'target_commit':_NUMA_STAGE_TARGET,'operation_root':str(root/'operation-retry4')} if numa is not None else plan
+                recovered=validate_resource_retry(resource_plan,root,extra)
                 _need(terminal_admission(root/'operation-retry3/transaction',recovered['queue']['unit'])==recovered,
                       'actual additional resource recovery native/manual closure unavailable')
+                if numa is not None:
+                    recovered=validate_numa_retry(plan,root,numa)
+                    _need(terminal_admission(root/'operation-retry4/transaction',recovered['queue']['unit'])==recovered,'actual prior no-switch NUMA recovery native/manual closure unavailable')
         _need(terminal_admission(root/'operation/transaction',actual['queue']['unit'])==actual,
               'actual original stock recovery and owned manual lease closure unavailable')
 
@@ -401,22 +488,27 @@ def continuation_state(plan, source, operation, canary):
     from pi_cdr_quality_runtime_state import control_state
     old = qualification_plan(plan)
     files = D.source_files(source)
+    numa=plan.get('code_first_numa_retry'); continuation_paths=_CONT_PATHS|({'pi_shared_task.py'} if numa is not None else set())
     if plan.get('code_first_smoke_retry') is not None:
         D.git(source,'merge-base','--is-ancestor',_SMOKE_STAGE_TARGET,plan['target_commit'])
         allowed={'pi_code_first_publication_hold.py','scripts/lib/pr-product-ci-policy.mjs','.github/workflows/arm64-pi-upgrade-rehearsal.yml'}
         if plan.get('code_first_lease_retry') is not None:
             D.git(source,'merge-base','--is-ancestor',_LEASE_STAGE_TARGET,plan['target_commit'])
             allowed.add('pi_cdr_quality_local_upgrade.py')
+            if numa is not None:allowed.add('pi_shared_task.py')
             _need(set(D.git(source,'diff','--name-only',_LEASE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
                   'lease-owner successor extends beyond exact reviewed controller/hold/policy/workflow')
             if plan.get('code_first_resource_retry') is not None:
                 D.git(source,'merge-base','--is-ancestor',_RESOURCE_STAGE_TARGET,plan['target_commit'])
                 _need(set(D.git(source,'diff','--name-only',_RESOURCE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
                       'resource successor extends beyond exact reviewed controller/hold/policy/workflow')
+                if numa is not None:
+                    D.git(source,'merge-base','--is-ancestor',_NUMA_STAGE_TARGET,plan['target_commit'])
+                    _need(set(D.git(source,'diff','--name-only',_NUMA_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,'NUMA successor extends beyond exact reviewed launcher/controller/hold/policy/workflow')
         _need(set(D.git(source,'diff','--name-only',_SMOKE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
               'second timeout successor extends beyond exact hold, policy and workflow trigger')
         D.git(source,'merge-base','--is-ancestor',_SMOKE_PRIOR_TARGET,plan['target_commit'])
-        _need(set(D.git(source,'diff','--name-only',_SMOKE_PRIOR_TARGET,plan['target_commit']).splitlines())==_CONT_PATHS,
+        _need(set(D.git(source,'diff','--name-only',_SMOKE_PRIOR_TARGET,plan['target_commit']).splitlines())==continuation_paths,
               'second attempt changes beyond exact reviewed controller/hold/policy/workflow')
     if old is plan:
         _need(files==canary['source_files'],'actual source/protected observation changed')
@@ -427,7 +519,7 @@ def continuation_state(plan, source, operation, canary):
           and D.source_files(old_source)==canary['source_files'],'original genuine qualification/source changed')
     D.git(source,'merge-base','--is-ancestor',CONTINUATION_QUALIFIED,plan['target_commit'])
     changed={k for k in set(files)|set(canary['source_files']) if files.get(k)!=canary['source_files'].get(k)}
-    _need(changed==_CONT_PATHS and set(D.git(source,'diff','--name-only',CONTINUATION_QUALIFIED,plan['target_commit']).splitlines())==_CONT_PATHS,
+    _need(changed==continuation_paths and set(D.git(source,'diff','--name-only',CONTINUATION_QUALIFIED,plan['target_commit']).splitlines())==continuation_paths,
           'continuation changes qualified audit/builder/product source')
     controls={**canary['publication_controls'],'files':dict(canary['publication_controls']['files'])}
     _need(controls['files'].get(_CONT_RETRY)==_CONT_BEFORE and canary['rollback_contract']['queue_compatible'] is True,

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pi_cdr_quality_activate as D
 from pi_cdr_quality_activate_evidence import checked,read,record,sha,source_acceptance
 from pi_cdr_quality_runtime_state import require_controls,require_predecessor
-from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head, qualification_plan, continuation_state, qualification_operation, require_prior_smoke_recovery, check_macro_read_sidecars, macro_durable_snapshot, record_native_start_failure
+from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head, qualification_plan, continuation_state, qualification_operation, require_prior_smoke_recovery, check_macro_read_sidecars, macro_durable_snapshot, record_native_start_failure, require_numa_unit
 from pi_cdr_quality_read_io import require_dropbehind_reads
 from pi_cdr_quality_local_checkout import PRODUCTION,SITE,local_checkout_owner,local_checkout,local_readback,local_switch_paths,local_recover_partial,private_read,private_write
 from tools.pi_upgrade.prepare_release_input import prepare,map_digest
@@ -576,7 +576,7 @@ def terminal_record(manifest,result,target,site,work,*,daily,public_head=None):
 def activation_worker(path,recover=False):
     manifest,manifest_sha=bound_file(path,'ar-local-owner-local-activation-v1');commits(manifest)
     local_checkout_owner()
-    admission_binding=actual_queue_binding(idle=True)
+    admission_binding=actual_queue_binding(idle=True);require_numa_unit(manifest,admission_binding) if not recover else None
     source,site_source,operation=plan_paths(manifest);need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');work=operation/'transaction';context=context_for(manifest,work,manifest_sha)
     if recover:
         verify_preparation(manifest);controlled_authority(manifest,source,recovery=True)
@@ -658,7 +658,7 @@ def activation_worker(path,recover=False):
             phase='pre-switch-smoke'
             D.smoke(source,operation=work,phase='pre-switch',commit=manifest['target_commit'],files=manifest['maps']['producer_candidate'])
             protected(manifest,macro);D.activation_admission(manifest)
-            phase='pre-native-resource-admission'
+            phase='pre-native-resource-admission';require_numa_unit(manifest,actual_queue_binding(idle=True))
             with native_backend(context,role) as backend:
                 backend.guard();private_write(work/'switch-intent.json',{'target':manifest['target_commit'],'site_target':manifest['site_target_commit']})
                 phase='paired-switch';service_action(work,'stop','ar-local-dashboard.service')
@@ -860,9 +860,9 @@ def controlled_authority(plan,source,*,recovery=False):
     if not recovery:require_bound_hold(plan)
     D.git(source,'merge-base','--is-ancestor',CODE_FIRST_BASE,plan['target_commit'])
     changed=set(D.git(source,'diff','--name-only',CODE_FIRST_BASE,plan['target_commit']).splitlines())
-    need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}, 'code-first amendment source paths differ from reviewed scope')
+    need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}|({'pi_shared_task.py'} if plan.get('code_first_numa_retry') is not None else set()), 'code-first amendment source paths differ from reviewed scope')
     need(plan.get('operator')=='pi','ordinary owner operator identity required')
-    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])+([plan['code_first_smoke_retry']] if plan.get('code_first_smoke_retry') else [])+([plan['code_first_lease_retry']] if plan.get('code_first_lease_retry') else [])+([plan['code_first_resource_retry']] if plan.get('code_first_resource_retry') else [])
+    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])+([plan['code_first_smoke_retry']] if plan.get('code_first_smoke_retry') else [])+([plan['code_first_lease_retry']] if plan.get('code_first_lease_retry') else [])+([plan['code_first_resource_retry']] if plan.get('code_first_resource_retry') else [])+([plan['code_first_numa_retry']] if plan.get('code_first_numa_retry') else [])
 
 def queue_attempts(operation,manifest_path):
     entries=sorted(operation.glob('queue-attempt-*.json'));need(len(entries)<=16,'actual queue attempt journal exceeds bound')
