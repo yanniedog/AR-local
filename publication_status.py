@@ -71,6 +71,8 @@ def _wire(store, url: str) -> bytes:
 
 
 def publish(store, expected_manifest: bytes, *, expected_dated: dict | None = None) -> dict:
+    from pi_code_first_publication_hold import require_publication_allowed
+    require_publication_allowed()
     from app_payload_revisions_state import canonical, validate_index, validate_manifest
     from app_payload_secure_upload import decode_public_bytes
     manifest = json.loads(expected_manifest)

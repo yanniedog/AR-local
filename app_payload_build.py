@@ -817,6 +817,8 @@ def build_and_publish_dual(
     ``run_date`` is not older than the live rolling manifest (unless ``--force`` on
     the latest publish path — not exposed here; backfill handles end-of-run refresh).
     """
+    from pi_code_first_publication_hold import require_publication_allowed
+    require_publication_allowed()
     if executable_v4_root is not None:
         from cdr_terms.executable_v4_contract import require_publication_ready
         require_publication_ready()

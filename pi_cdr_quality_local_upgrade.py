@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pi_cdr_quality_activate as D
 from pi_cdr_quality_activate_evidence import checked,read,record,sha,source_acceptance
 from pi_cdr_quality_runtime_state import require_controls,require_predecessor
+from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head
 from pi_cdr_quality_read_io import require_dropbehind_reads
 from pi_cdr_quality_local_checkout import PRODUCTION,SITE,local_checkout_owner,local_checkout,local_readback,local_switch_paths,local_recover_partial,private_read,private_write
 from tools.pi_upgrade.prepare_release_input import prepare,map_digest
@@ -89,6 +90,8 @@ def canary_scope(plan,source,operation):
         'window_authorization':plan.get('window_authorization'),'dispositions':plan.get('dispositions'),
         'controlled':plan['controlled'],'owner_scope_authorization':plan['owner_scope_authorization'],
         'interpreter':interpreter_binding()}
+    if code_first(plan):
+        value['publication_hold']=require_bound_hold(plan)
     if plan.get('verified_cache'):
         value['verified_cache']=plan['verified_cache']
     minutes,_=canary_budget(plan)
@@ -235,6 +238,14 @@ def genuine_acceptance(plan,canary,payload):
     private_app_payload_checks(app,canary)
     import genuine_app
     genuine_app.validate_headless_reader(read(checked(app['headless_audit'])),manifest=payload,manifest_sha256=canary['candidate_manifest']['sha256'],app_commit=app['app_commit'])
+    if code_first(plan):
+        require_bound_hold(plan)
+        need(app.get('reader_binding') is None and app.get('native_financial') is None
+             and app.get('financial_scope')=='local-private-current-candidate-publication-held'
+             and app.get('native_financial_status')=='NOT_ASSESSED_NO_PUBLIC_RELEASE'
+             and app.get('shipping_reader_status')=='DEFERRED_PUBLIC_QUARANTINE',
+             'code-first scope requires explicit unassessed public reader and native financial status')
+        return
     need(app.get('reader_binding'),'actual applicable shipping reader evidence missing')
     if app['reader_binding'].get('kind')=='verified-github-reader-v1':
         from genuine_app_github_receipt import validate_github_reader_receipt
@@ -541,13 +552,20 @@ def no_mutation_terminal(manifest,work):
         private_write(work/'result.json',result)
         return result
 
-def terminal_record(manifest,result,target,site,work,*,daily):
+def terminal_record(manifest,result,target,site,work,*,daily,public_head=None):
     queue=actual_queue_binding(idle=True)
     failures=[record(p) for p in sorted(work.glob('forward-failure-*.json'))]
     commands=[record(p) for p in sorted(work.glob('service-command-*.json'))]
     queue_records=[record(p) for p in sorted(Path(manifest['operation_root']).glob('queue-*.json'))]
     status='PASS' if result=='PASS' else 'ROLLED_BACK' if result=='RECOVERED' else 'BLOCKED'
-    return {'result':result,'execution_status':status,'target_commit':target,'site_commit':site,
+    if code_first(manifest) and result=='PASS':
+        need(isinstance(public_head,dict) and public_head.get('status')=='VERIFIED_RETAINED_PUBLIC_HEAD',
+             'actual post-switch retained public head readback missing')
+    if code_first(manifest) and result=='PASS':status='CODE_FIRST_PENDING_SHIPPING_READER'
+    return {'result':result,'execution_status':status,
+            **({'publication_hold':manifest['publication_hold'], 'shipping_reader_status':'NOT_ASSESSED',
+                'retained_public_head':public_head,
+                'publication_status':'HELD_NEW_CODE' if result=='PASS' else 'PREDECESSOR_RESTORED_OLD_CODE_NOT_QUARANTINED' if result=='RECOVERED' else 'NO_SWITCH_OLD_CODE_NOT_QUARANTINED'} if code_first(manifest) else {}),'target_commit':target,'site_commit':site,
             'candidate_code_sha':manifest['target_commit'],'controlled':manifest['controlled'],
             'operator':manifest['operator'],'started_at':manifest['created_at'],'completed_at':datetime.now(timezone.utc).isoformat(),
             'command':manifest['command'],'queue':queue,'evidence':{'canary':manifest['canary'],'ci':manifest['ci'],'app':manifest['app'],
@@ -564,7 +582,7 @@ def activation_worker(path,recover=False):
     actual_queue_binding(idle=True)
     source,site_source,operation=plan_paths(manifest);need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');work=operation/'transaction';context=context_for(manifest,work,manifest_sha)
     if recover:
-        verify_preparation(manifest);controlled_authority(manifest,source)
+        verify_preparation(manifest);controlled_authority(manifest,source,recovery=True)
         need(D.clean_commit(source)==manifest['target_commit'] and D.source_files(source)==manifest['maps']['producer_candidate']
              and D.clean_commit(site_source)==manifest['site_target_commit'] and D.source_files(site_source)==manifest['maps']['site_candidate'],
              'retained sealed source identity differs')
@@ -625,8 +643,11 @@ def activation_worker(path,recover=False):
         local_switch_paths(PRODUCTION,manifest['maps']['producer_predecessor'],manifest['maps']['producer_candidate'])
         local_switch_paths(SITE,manifest['maps']['site_predecessor'],manifest['maps']['site_candidate'])
         timers={unit:D.active(unit) for unit in TIMERS};need(DAILY_TIMER not in TIMERS and D.active(DAILY_TIMER)=='active' and all(x in ('active','inactive') for x in timers.values()) and D.active('ar-local-dashboard.service')=='active','actual mandatory daily timer/coordination/dashboard state ambiguous before mutation')
-        macro=macro_state();protected(manifest,macro);prepare_empty_transaction(work)
-        private_write(intent,{'macro':macro,'timers':timers,'manifest':str(path),'previous_commit':manifest['previous_commit'],'site_previous_commit':manifest['site_previous_commit']})
+        macro=macro_state();protected(manifest,macro)
+        public_head_before=verify_public_head(manifest) if code_first(manifest) else None
+        prepare_empty_transaction(work)
+        private_write(intent,{'macro':macro,'timers':timers,'manifest':str(path),'previous_commit':manifest['previous_commit'],'site_previous_commit':manifest['site_previous_commit'],
+                              'retained_public_head_before':public_head_before})
         retain_manual(work,role,ownership)
         private_write(work/'mutation-started.json',{'manifest':str(path)})
         phase='coordination-stop'
@@ -653,6 +674,8 @@ def activation_worker(path,recover=False):
             protected(manifest,macro);restore_timers(timers,work)
             require_controls(DATA,manifest['publication_controls'],manifest['rollback_contract'])
             need(D.active('ar-local-dashboard.service')=='active' and D.active('ar-local-daily.timer')=='active','actual final dashboard/daily timer not active')
+            public_head_after=verify_public_head(manifest) if code_first(manifest) else None
+            need(public_head_after==public_head_before,'retained public head changed across code-only switch')
         except BaseException as error:
             try:private_write(work/('forward-failure-'+uuid.uuid4().hex+'.json'),{'type':type(error).__name__,'message':str(error)[:1024],'phase':phase,'utc':datetime.now(timezone.utc).isoformat()})
             except (OSError,ValueError):pass  # Failure evidence cannot prevent the inverse.
@@ -660,7 +683,7 @@ def activation_worker(path,recover=False):
             # If that inverse itself fails, the exact manual successor remains
             # held for the ordinary native stop hook; no natural ingest gap.
             return recover_under_lease(manifest,context,role,macro,timers,terminal)
-        private_write(terminal,terminal_record(manifest,'PASS',manifest['target_commit'],manifest['site_target_commit'],work,daily=D.active(DAILY_TIMER)))
+        private_write(terminal,terminal_record(manifest,'PASS',manifest['target_commit'],manifest['site_target_commit'],work,daily=D.active(DAILY_TIMER),public_head=public_head_after))
         clear_manual(work,role);return private_read(terminal)
 
 def finalize_unconfirmed_forward(manifest,context,original,manifest_path):
@@ -729,7 +752,18 @@ def recover_under_lease(manifest,context,role,macro,timers,terminal):
     require_controls(DATA,manifest['publication_controls'],manifest['rollback_contract'])
     need(D.active('ar-local-dashboard.service')=='active','actual recovered dashboard not active')
     daily=D.active(DAILY_TIMER)
-    private_write(terminal,terminal_record(manifest,'RECOVERED',manifest['previous_commit'],manifest['site_previous_commit'],work,daily=daily))
+    # Restore and prove the predecessor first. Public read failure must not
+    # prevent a verified local inverse or falsely imply the old publisher is
+    # quarantined. Retain the actual independent public uncertainty separately.
+    rollback_public_head=None
+    if code_first(manifest):
+        try:
+            rollback_public_head=verify_public_head(manifest)
+            need(rollback_public_head==private_read(work/'intent.json').get('retained_public_head_before'),
+                 'retained public head changed across code-only rollback')
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError,subprocess.SubprocessError) as error:
+            rollback_public_head={'status':'PUBLIC_PRESERVATION_UNVERIFIED_AFTER_ROLLBACK','error_category':type(error).__name__}
+    private_write(terminal,terminal_record(manifest,'RECOVERED',manifest['previous_commit'],manifest['site_previous_commit'],work,daily=daily,public_head=rollback_public_head))
     clear_manual(work,role);return private_read(terminal)
 
 def native_terminal(unit):
@@ -809,15 +843,24 @@ def controlled_identity(source):
     return {'document_id':'ARL-OPS-001','version':'1.5','document_commit':plan_commit,'controlled_sha256':digest[1],
             'raw_sha256':hashlib.sha256(raw).hexdigest(),'handoff_commit':handoff_commit,'handoff_raw_sha256':sha(handoff_path)}
 
-def controlled_authority(plan,source):
+def controlled_authority(plan,source,*,recovery=False):
     control=controlled_identity(source)
     need(plan.get('controlled')==control,'exact current controlled runbook/latest recovery handoff differs')
     ref=plan['owner_scope_authorization'];authorization=checked(ref);auth=private_read(authorization,ref['sha256'])
-    need(ref['sha256']=='4db82a1d698775d610929e0b4d2c49208373b83f39897ea793fd0a91d702b9b3'
-         and auth.get('schema')=='jan-local-only-qualification-scope-v1' and auth.get('record_kind')=='verified_user_decision_receipt'
-         and auth.get('selection')==0 and auth.get('exact_user_choice')=='Approve local-only one-shot (recommended)'
-         and isinstance(auth.get('compensating_controls'),list) and len(auth['compensating_controls'])==6,
-         'actual owner local-only controlled deviation unavailable')
+    # This exact amendment is exclusively the newly approved code-first lane.
+    # The old owner decision cannot authorize a different publication policy.
+    need(ref['sha256']==CODE_FIRST_OWNER and auth.get('schema')=='jan-code-first-publication-held-scope-v1'
+         and auth.get('record_kind')=='verified_user_decision_receipt' and auth.get('selection')==0
+         and auth.get('exact_user_choice')=='Yes, switch code first with publication held'
+         and auth.get('scope')=='controlled-code-first-publication-held'
+         and auth.get('base_qualified_target')==CODE_FIRST_BASE and auth.get('previous_commit')==CODE_FIRST_PREVIOUS
+         and isinstance(auth.get('compensating_controls'),list) and len(auth['compensating_controls'])==5
+         and plan['previous_commit']==CODE_FIRST_PREVIOUS and plan['target_commit']!=CODE_FIRST_BASE,
+         'exact new owner code-first controlled decision unavailable')
+    if not recovery:require_bound_hold(plan)
+    D.git(source,'merge-base','--is-ancestor',CODE_FIRST_BASE,plan['target_commit'])
+    changed=set(D.git(source,'diff','--name-only',CODE_FIRST_BASE,plan['target_commit']).splitlines())
+    need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}, 'code-first amendment source paths differ from reviewed scope')
     need(plan.get('operator')=='pi','ordinary owner operator identity required')
     return control,[plan['owner_scope_authorization']]
 

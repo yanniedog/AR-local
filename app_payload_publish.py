@@ -216,6 +216,8 @@ def refresh_dates_index(
 
 def _update_release_title(gh: str, repo: str, tag: str, run_date: str) -> bool:
     """Refresh a release title to match the manifest run_date (rolling or dated)."""
+    from pi_code_first_publication_hold import require_publication_allowed
+    require_publication_allowed()
     if not run_date:
         return False
     title = release_display_title(tag, run_date)
@@ -354,6 +356,9 @@ def publish_payload(
     unless ``require_token`` is set, in which case it raises. ``force`` overrides the
     same-day generation-time guard only; it cannot roll the rolling day or revision backward.
     """
+    if not dry_run:
+        from pi_code_first_publication_hold import require_publication_allowed
+        require_publication_allowed()
     manifest_path = payload_dir / "manifest.json"
     if not manifest_path.exists():
         raise FileNotFoundError(f"no manifest.json in {payload_dir} (run build first)")

@@ -231,6 +231,9 @@ def prepare(day, today, expected_key=None):
 def run():
     start = time.monotonic()
     require_queue()
+    from pi_code_first_publication_hold import publication_held
+    if publication_held():
+        return 'code_first_publication_held'
     now = datetime.now(timezone.utc)
     today = now.astimezone(DAILY_INGEST_TZ).date().isoformat()
     if not available(now, RUNTIME) or not _app_payload_enabled():

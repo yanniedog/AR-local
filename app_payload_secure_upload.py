@@ -116,6 +116,8 @@ def validate_publication_contract(name: str, raw: bytes) -> None:
 
 def secure_upload(args: list[str], *, runner, expected_sha256: dict[str, str] | None = None, **kwargs):
     """Only this exact CLI upload shape is accepted; caller options are retained."""
+    from pi_code_first_publication_hold import require_publication_allowed
+    require_publication_allowed()
     if len(args) < 5 or args[1:3] != ["release", "upload"]:
         raise TransportError("invalid encrypted upload invocation")
     indices = []

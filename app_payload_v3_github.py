@@ -233,6 +233,8 @@ class GitHubPromotionBackend(GitHubReleaseMixin):
     def _run(
         self, args: Sequence[str], *, input_text: str | None = None
     ) -> subprocess.CompletedProcess[str]:
+        from pi_code_first_publication_hold import require_gh_read_or_publication
+        require_gh_read_or_publication(list(args)[1:])
         try:
             run = self._runner
             if list(args)[1:3] == ["release", "upload"]:

@@ -35,6 +35,9 @@ class PublicGitHubStore:
         self.repo, self.gh = repo, gh
 
     def api(self, method, path, body=None, *, missing=False):
+        if method not in ('GET', 'HEAD') or body is not None:
+            from pi_code_first_publication_hold import require_publication_allowed
+            require_publication_allowed()
         command = [self.gh, "api", "--method", method, f"repos/{self.repo}/{path}"]
         with tempfile.TemporaryDirectory(prefix="ar-public-git-") as temporary:
             if body is not None:

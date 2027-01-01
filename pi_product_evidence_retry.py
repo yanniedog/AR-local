@@ -197,6 +197,9 @@ def _publish_optional_retry(repo_root,request_sha256,*,validate_owner,completion
     from app_payload_product_evidence_daily import FinancialEvidence
     from app_payload_build import build_and_publish_dual
     validate_owner()
+    from pi_code_first_publication_hold import publication_held
+    if publication_held():
+        return {'status':'deferred','reason':'code_first_publication_held'}
     if completion_writer is not None:
         from pi_product_evidence_completion import validate_writer
         validate_writer(completion_writer)
