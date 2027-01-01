@@ -91,25 +91,25 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
   bootstrapFiles: {
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
-      "prior_blob": "5d527405eb03cd3faf24b40e5ae2a03a686c1daa",
+      "prior_blob": "1a642b59d0c48458a3055fd851bbf04d6fecd8bc",
       "prior_mode": "100644",
-      "sha": "1a642b59d0c48458a3055fd851bbf04d6fecd8bc",
+      "sha": "42afd5e86991e30f6d3a9096e9a6210809fe1e4a",
       "status": "modified",
       "type": "blob"
     },
     "pi_cdr_quality_local_upgrade.py": {
       "mode": "100644",
-      "prior_blob": "5700cc8e43a2e4299409f8e4f858b961382a8836",
+      "prior_blob": "81144c42470dce15ade181a1b57a5f73fa72e78e",
       "prior_mode": "100644",
-      "sha": "81144c42470dce15ade181a1b57a5f73fa72e78e",
+      "sha": "6715513d55d68e06779d3812ab4eeb6833118b71",
       "status": "modified",
       "type": "blob"
     },
     "pi_code_first_publication_hold.py": {
       "mode": "100644",
-      "prior_blob": "e097cfbc34ed92b6159b82fbb8df5d9f71d71a11",
+      "prior_blob": "75f9255f20a102028e9f0629b2b76e1362bea1b8",
       "prior_mode": "100644",
-      "sha": "75f9255f20a102028e9f0629b2b76e1362bea1b8",
+      "sha": "c3c572222243bb62663d06db655a8f011e1251b5",
       "status": "modified",
       "type": "blob"
     }
@@ -124,7 +124,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "1a642b59d0c48458a3055fd851bbf04d6fecd8bc"
+      "sha": "42afd5e86991e30f6d3a9096e9a6210809fe1e4a"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
@@ -194,7 +194,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "pi_cdr_quality_local_upgrade.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "81144c42470dce15ade181a1b57a5f73fa72e78e"
+      "sha": "6715513d55d68e06779d3812ab4eeb6833118b71"
     },
     "pi_cdr_quality_read_io.py": {
       "mode": "100644",
