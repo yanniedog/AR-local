@@ -57,6 +57,15 @@ _SMOKE_PRIOR_RELEASE = '28b1bf777296ea76108a0328c167d352173e22130b03bcb624c6d512
 _SMOKE_PRIOR_FAILURE = 'efe87e6ff8f863523d5d70cd923dcfbf870ea0929dbe7780550c6a86d6f4f86c'
 _SMOKE_STAGE_TARGET = '45e162aa96735cdbc00a931448c685f6d8877121'
 _LEASE_STAGE_TARGET = 'aabaf83e4fad5b338b751b7fe3baf64028af014e'
+_RESOURCE_STAGE_TARGET = '67dde10275c15b5a6c8f127399dc909713b12c3c'
+_RESOURCE_PRIOR_LEASE = '4cfccc989e31b3e3e27d7e7e9a5f1faca1206ed042720de5220b5b3c0f05ae29'
+_RESOURCE_PRIOR_PLAN = '5e87512d685d409a564e6ca003e7e975d95ca89a4b9c1b8489548f3ca8f7333c'
+_RESOURCE_PRIOR_MANIFEST = '2f8861d97d4040fd5380b00c1ee3f3036681132e44c5ab5d3d98a6281b09fa6f'
+_RESOURCE_PRIOR_RESULT = '3649f3e47ab5cbe8d9b0d0b771ac990ff65f10f705935ecd3e8c5d672fdd094e'
+_RESOURCE_PRIOR_RELEASE = '5fab6874541d3645829007ba9b06967b7519560af88abfb1a6caf04825323600'
+_RESOURCE_PRIOR_FAILURE = '5a98c209c71a7a6b807c33304dfae3ad40ddd9bc6df383f16a7b27d938393eeb'
+_RESOURCE_PRIOR_READY = '4439972e8f08b1ce109c915878b428fa9e72d7d4943c3468c1965f886882269d'
+_RESOURCE_PRIOR_VERIFY = '31615fae3664e3f3fa5ff30b933e467904738fbedbafbf04d4eb12bc02086a31'
 _LEASE_PRIOR_SMOKE = 'a4acec5156d516c1c193696947942a1a1cbd306d737e94169f987e91155b412c'
 _LEASE_PRIOR_PLAN = '01d6ede22475b8d6b7019e41f05ea9869f8a9ae9241c4885d94c1a051dc098b8'
 _LEASE_PRIOR_MANIFEST = '053f8212c37ee168e3d1a420175203dc32b5316bc52b954b497f7ac67adef9e2'
@@ -87,7 +96,7 @@ def qualification_plan(plan):
     """Return the original exact qualified plan only for this sealed continuation."""
     ref = plan.get('code_first_continuation')
     if ref is None:
-        _need(plan.get('code_first_smoke_retry') is None and plan.get('code_first_lease_retry') is None,'second retry requires original exact continuation')
+        _need(plan.get('code_first_smoke_retry') is None and plan.get('code_first_lease_retry') is None and plan.get('code_first_resource_retry') is None,'second retry requires original exact continuation')
         return plan
     from pi_cdr_quality_local_checkout import private_read
     root = Path(plan['operation_root']).parent
@@ -100,8 +109,8 @@ def qualification_plan(plan):
           and path.stat().st_uid==os.geteuid() and not path.stat().st_mode&0o077,'exact private continuation reference differs')
     old = private_read(original_path,_CONT_ORIGINAL_SHA)
     target = plan.get('target_commit','')
-    retry = plan.get('code_first_smoke_retry'); lease_retry=plan.get('code_first_lease_retry')
-    _need(lease_retry is None or retry is not None,'lease retry requires prior smoke retry receipt')
+    retry = plan.get('code_first_smoke_retry'); lease_retry=plan.get('code_first_lease_retry'); resource_retry=plan.get('code_first_resource_retry')
+    _need((lease_retry is None or retry is not None) and (resource_retry is None or lease_retry is not None),'retry requires original exact antecedent receipt')
     prior_target = _SMOKE_PRIOR_TARGET if retry is not None else target
     _need(re.fullmatch('[0-9a-f]{40}',target) and target!=CONTINUATION_QUALIFIED
           and old['target_commit']==CONTINUATION_QUALIFIED and old['app']['sha256']==_CONT_APP_SHA
@@ -123,8 +132,12 @@ def qualification_plan(plan):
         allowed.add('operation_root')
         source_name='continuation-producer-retry2'
         if lease_retry is not None:
-            validate_lease_retry(plan,root,lease_retry)
+            lease_plan={**plan,'target_commit':_RESOURCE_STAGE_TARGET,'operation_root':str(root/'operation-retry3')} if resource_retry is not None else plan
+            validate_lease_retry(lease_plan,root,lease_retry)
             source_name='continuation-producer-retry3'
+            if resource_retry is not None:
+                validate_resource_retry(plan,root,resource_retry)
+                source_name='continuation-producer-retry4'
     _need(plan.get('schema') in ('ar-local-owner-local-upgrade-v1','ar-local-owner-local-activation-v1')
           and all(plan.get(k)==v for k,v in old.items() if k not in allowed)
           and plan['source_root']==str(root/source_name)
@@ -206,6 +219,68 @@ def validate_lease_retry(plan,root,lease_retry):
     return units
 
 
+def resource_prior_refs(root):
+    prior=root/'operation-retry3';work=prior/'transaction'
+    smoke=work/'rollback-smoke-4a9167f2a23b449d92fafb62e1a5a7e9/smoke'
+    return {'prior_plan':{'path':str(root/('local-upgrade-'+_RESOURCE_PRIOR_PLAN+'.json')),'sha256':_RESOURCE_PRIOR_PLAN},
+            'prior_manifest':{'path':str(prior/('local-activation-'+_RESOURCE_PRIOR_MANIFEST+'.json')),'sha256':_RESOURCE_PRIOR_MANIFEST},
+            'prior_result':{'path':str(work/'result.json'),'sha256':_RESOURCE_PRIOR_RESULT},
+            'prior_release':{'path':str(work/'manual-release-4a9167f2a23b449d92fafb62e1a5a7e9.json'),'sha256':_RESOURCE_PRIOR_RELEASE},
+            'prior_failure':{'path':str(work/'forward-failure-a57cce37c9384969baf2ccfa5176e10d.json'),'sha256':_RESOURCE_PRIOR_FAILURE},
+            'rollback_readiness':{'path':str(smoke/'rollback-readiness.json'),'sha256':_RESOURCE_PRIOR_READY},
+            'rollback_verify_local':{'path':str(smoke/'rollback-verify-local.json'),'sha256':_RESOURCE_PRIOR_VERIFY}}
+
+
+def validate_resource_retry(plan,root,resource_retry):
+    from pi_cdr_quality_local_checkout import private_read
+    from pi_cdr_quality_digest import read_digest
+    path=root/'evidence/code-first-resource-retry.json';prior=root/'operation-retry3';work=prior/'transaction'
+    refs=resource_prior_refs(root);lease=plan['code_first_lease_retry']
+    _need(isinstance(resource_retry,dict) and set(resource_retry)=={'path','sha256'} and resource_retry['path']==str(path)
+          and re.fullmatch('[0-9a-f]{64}',resource_retry['sha256']) and lease['sha256']==_RESOURCE_PRIOR_LEASE
+          and plan['target_commit']!=_RESOURCE_STAGE_TARGET and plan['operation_root']==str(root/'operation-retry4'),
+          'exact resource recovery successor scope differs')
+    expected={'schema':'ar-local-code-first-resource-retry-v1','previous_target':_RESOURCE_STAGE_TARGET,
+              'successor_target':plan['target_commit'],'prior_lease_retry':lease,
+              **refs,'operation_root':plan['operation_root']}
+    _need(private_read(path,resource_retry['sha256'])==expected,'exact resource recovery continuation receipt differs')
+    def read(name):return private_read(Path(refs[name]['path']),refs[name]['sha256'])
+    original=read('prior_plan');actual=read('prior_result');release=read('prior_release');failure=read('prior_failure')
+    manifest=Path(refs['prior_manifest']['path']);d,_=read_digest(manifest,root=root,capture=False,max_bytes=4*1024**2)
+    info=manifest.lstat()
+    _need(d.sha256==_RESOURCE_PRIOR_MANIFEST and d.size==3278518 and info.st_uid==os.geteuid()
+          and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o400,'exact prior resource recovery sealed manifest differs')
+    _need(original['target_commit']==_RESOURCE_STAGE_TARGET and original['operation_root']==str(prior)
+          and original['code_first_lease_retry']==lease and (work/'switch-intent.json').is_file(),
+          'actual previous resource attempt differs')
+    _need(actual.get('result')=='RECOVERED' and actual.get('execution_status')=='ROLLED_BACK'
+          and actual.get('target_commit')==PREVIOUS and actual.get('candidate_code_sha')==_RESOURCE_STAGE_TARGET
+          and actual.get('site_commit')==plan['site_previous_commit'] and actual.get('daily_timer_state')=='active'
+          and actual.get('protected_data')=='UNCHANGED' and actual.get('publication_status')=='PREDECESSOR_RESTORED_OLD_CODE_NOT_QUARANTINED'
+          and actual.get('retained_public_head',{}).get('status')=='VERIFIED_RETAINED_PUBLIC_HEAD'
+          and release.get('terminal_sha256')==_RESOURCE_PRIOR_RESULT
+          and failure.get('phase')=='paired-switch' and failure.get('message')=='workload_swapped'
+          and actual.get('queue',{}).get('unit')=='ar-local-queue-task-c4ecab3b265441e1958c946ba502d0f0.service',
+          'actual resource recovery result or release differs')
+    for name,phase in (('rollback_readiness','rollback-readiness'),('rollback_verify_local','rollback-verify-local')):
+        v=read(name);_need(v.get('phase')==phase and v.get('result')=='PASS','actual prior rollback smoke absent')
+    return actual
+
+
+def record_native_start_failure(work,monitor,error):
+    # Record actual available aggregate sampler diagnostics; never imply a
+    # successful sample or interfere with ordinary failure recovery.
+    try:
+        from pi_cdr_quality_local_checkout import private_write
+        private_write(work/('resource-admission-failure-'+str(time.time_ns())+'.json'),
+                      {'schema':'ar-local-native-resource-admission-failure-v1','result':'BLOCKED',
+                       'type':type(error).__name__,'reason':str(error)[:256],
+                       'samples':monitor.samples,'peak_rss_bytes':monitor.peak_rss,
+                       'peak_swap_bytes':monitor.peak_swap,'max_sample_gap_seconds':monitor.max_gap})
+    except (OSError,ValueError,RuntimeError):
+        pass
+
+
 def qualification_operation(plan):
     return Path(qualification_plan(plan)['operation_root'])
 
@@ -218,11 +293,17 @@ def require_prior_smoke_recovery(plan, terminal_admission, native_terminal):
         actual=validate_smoke_retry(smoke_plan,root,plan['code_first_smoke_retry'])
         if prior is not None:
             from pi_cdr_quality_local_checkout import private_read
-            units=validate_lease_retry(plan,root,prior)
+            extra=plan.get('code_first_resource_retry')
+            lease_plan={**plan,'target_commit':_RESOURCE_STAGE_TARGET,'operation_root':str(root/'operation-retry3')} if extra is not None else plan
+            units=validate_lease_retry(lease_plan,root,prior)
             for unit in units:native_terminal(unit)
             queue=private_read(Path('/var/lib/shared-pi-queue/state.json'))
             _need(isinstance(queue.get('jobs'),list) and not any(j.get('unit') in units for j in queue['jobs']),
                   'actual prior failed native queue remains active')
+            if extra is not None:
+                recovered=validate_resource_retry(plan,root,extra)
+                _need(terminal_admission(root/'operation-retry3/transaction',recovered['queue']['unit'])==recovered,
+                      'actual additional resource recovery native/manual closure unavailable')
         _need(terminal_admission(root/'operation/transaction',actual['queue']['unit'])==actual,
               'actual original stock recovery and owned manual lease closure unavailable')
 
@@ -328,6 +409,10 @@ def continuation_state(plan, source, operation, canary):
             allowed.add('pi_cdr_quality_local_upgrade.py')
             _need(set(D.git(source,'diff','--name-only',_LEASE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
                   'lease-owner successor extends beyond exact reviewed controller/hold/policy/workflow')
+            if plan.get('code_first_resource_retry') is not None:
+                D.git(source,'merge-base','--is-ancestor',_RESOURCE_STAGE_TARGET,plan['target_commit'])
+                _need(set(D.git(source,'diff','--name-only',_RESOURCE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
+                      'resource successor extends beyond exact reviewed controller/hold/policy/workflow')
         _need(set(D.git(source,'diff','--name-only',_SMOKE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
               'second timeout successor extends beyond exact hold, policy and workflow trigger')
         D.git(source,'merge-base','--is-ancestor',_SMOKE_PRIOR_TARGET,plan['target_commit'])
