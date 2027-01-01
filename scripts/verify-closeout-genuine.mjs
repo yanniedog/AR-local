@@ -159,15 +159,21 @@ function run(){
   const exactRetainedInventory=retainedFiles.length===5&&retainedNames.length===5&&new Set(retainedNames).size===5&&
     retainedOfferExpected.every(path=>retainedNames.includes(path));
   const retainedOfferProducerPostimages = {
-    'app_payload_build.py':'83eb16fd459c5df16d42a1a66c7d285ec7f70aea',
-    'app_payload_offer_journal.py':'13bfc563f2403ed3bcf50f77647a1ff1a0240b60',
-    'pi_daily_sync.py':'fefeda5d6cdf51c33b0aa04fb61d3cb9b7ee7098',
+    'app_payload_build.py':'757d742f9188ecfc1843fbfb89336e40e3d2c83a',
+    'app_payload_offer_journal.py':'83253318c7f99238d6f8ab9957b617a807e4a64c',
+    'pi_daily_sync.py':'7e514f79ca53f0913ce5313825a3d97b8b434b19',
   };
   need(Object.entries(retainedOfferProducerPostimages).every(([path,blob])=>GENUINE_PI_ADMISSION.bootstrapFiles[path]?.sha===blob),
     'reviewed retained-offer producer postimage pins differ');
+  // Independently retain retired known V3 fragment denial without admitting it.
+  const retiredRetainedOfferProducerPostimages = {
+  'app_payload_build.py':'83eb16fd459c5df16d42a1a66c7d285ec7f70aea',
+  'app_payload_offer_journal.py':'13bfc563f2403ed3bcf50f77647a1ff1a0240b60',
+  'pi_daily_sync.py':'fefeda5d6cdf51c33b0aa04fb61d3cb9b7ee7098',
+  };
   const touchesRetainedProducerPostimage=retainedFiles.some(file=>file.status!=='removed'&&
     [file.filename,file.previous_filename].some(path=>Object.hasOwn(retainedOfferProducerPostimages,path)&&
-      file.sha===retainedOfferProducerPostimages[path]));
+      (file.sha===retainedOfferProducerPostimages[path]||file.sha===retiredRetainedOfferProducerPostimages[path])));
   const touchesRetainedTrustRoot=retainedNames.includes(workflow)||retainedNames.includes('pi_cdr_quality_activate.py');
   if(exactRetainedInventory||touchesRetainedTrustRoot||touchesRetainedProducerPostimage){
     need(requestsGenuinePiRoute(retainedFiles),'actual retained-offer trust-root inventory did not request genuine Pi route');
