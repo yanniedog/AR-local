@@ -92,21 +92,21 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
   bootstrapFiles: {
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
-      "prior_blob": "99415f072a1c8bbaff4b01f4456206537f8113e9",
+      "prior_blob": "4daee5326b476b74c99e7dcc3e949a49c7dce2ca",
       "prior_mode": "100644",
-      "sha": "4daee5326b476b74c99e7dcc3e949a49c7dce2ca",
+      "sha": "137e7018fa19809d1dd570767e0277cc7ef4cd17",
       "status": "modified",
       "type": "blob"
     },
-    "pi_shared_task.py": {
+    "pi_code_first_publication_hold.py": {
       "mode": "100644",
-      "prior_blob": "835bafed60264240aac7725008a138ebac4fe3d1",
+      "prior_blob": "f2e12885b48fc72c53fcc5d59409aac097802ff3",
       "prior_mode": "100644",
-      "sha": "5296d6e549476fe9acd0873d3991a627dfd51dec",
+      "sha": "42c1b2a81991c1c79111c79d5c28f254e15d2491",
       "status": "modified",
       "type": "blob"
     }
-    },
+  },
     ordinaryPaths: [], // genuine ordinary source scope not yet admitted
   closure: {
     ".github/workflows/app-ci.yml": {
@@ -117,7 +117,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "4daee5326b476b74c99e7dcc3e949a49c7dce2ca"
+      "sha": "137e7018fa19809d1dd570767e0277cc7ef4cd17"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
@@ -381,8 +381,9 @@ export function getApplicableProductCi(files,evidence) {
   // The exact mixed publication bootstrap requires both the ordinary product
   // regression suite and the genuine ARM native primitive. The ordinary suite
   // is supplemental only; no mock result substitutes for actual native proof.
-  // Exact paired launcher/workflow migration must retain producer tests too.
-  if(requestsGenuinePiBootstrap(files) && names.length===2 && names.includes('pi_shared_task.py') && names.includes(GENUINE_PI_WORKFLOW.path))
+  // Exact paired trust-root/workflow migration must retain producer tests too.
+  if(requestsGenuinePiBootstrap(files) && names.length===2 && names.includes(GENUINE_PI_WORKFLOW.path) &&
+      (names.includes('pi_shared_task.py') || names.includes('pi_code_first_publication_hold.py')))
     return [...ordinary,GENUINE_PI_WORKFLOW];
   if(requestsGenuinePiBootstrap(files) && names.includes('pi_code_first_publication_hold.py') && names.some(name=>CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)))
     return [...ordinary,GENUINE_PI_WORKFLOW];
