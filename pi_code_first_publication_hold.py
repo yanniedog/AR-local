@@ -13,6 +13,8 @@ import os
 import re
 import stat
 import subprocess
+import selectors
+import time
 from pathlib import Path
 
 PI_ROOT = Path('/srv/ar-local')
@@ -53,6 +55,13 @@ _SMOKE_PRIOR_CONTINUATION = '8a6119e331767a713dd2e61a2a989ebf643ee69ef5e1c94a29f
 _SMOKE_PRIOR_RESULT = '815162f44f61922293c0b3e73c8960331b615eca49b6590b8a5ef6eb96814220'
 _SMOKE_PRIOR_RELEASE = '28b1bf777296ea76108a0328c167d352173e22130b03bcb624c6d5126d02b50b'
 _SMOKE_PRIOR_FAILURE = 'efe87e6ff8f863523d5d70cd923dcfbf870ea0929dbe7780550c6a86d6f4f86c'
+_SMOKE_STAGE_TARGET = '45e162aa96735cdbc00a931448c685f6d8877121'
+_SMOKE_TIMEOUT_RETRY = 'app-payload-retries/7d3914a7d41e291a27d96d512803bded5f8c74edde82d5ab1df22f4f1d5e6405.json'
+_SMOKE_TIMEOUT_BEFORE = {'bytes':381,'sha256':'e305a0628b2d8db7a733dd032565785fc500e1326a42c95e36606f20708afb58'}
+_SMOKE_TIMEOUT_AFTER = {'bytes':381,'sha256':'22676e0a34aa850b06fba9bfedfeb766b9f0bd5c2cd447dcddb122b0709f436a'}
+_SMOKE_TIMEOUT_JOURNAL = {'invocation_id':'f845dd2524404303b409a3b0b8307f5b','bytes':4505,
+                          'sha256':'b67f9a558cb4d30dd778e6bddb03e85dea7e9a064faaf234a0ded7a92a36257d'}
+
 _CONT_PATHS = {'pi_cdr_quality_local_upgrade.py','pi_code_first_publication_hold.py',
                'scripts/lib/pr-product-ci-policy.mjs','.github/workflows/arm64-pi-upgrade-rehearsal.yml'}
 
@@ -191,6 +200,51 @@ def check_macro_read_sidecars(directory, names):
             os.close(fd)
 
 
+def require_smoke_timeout_delta(data):
+    # Exact second retained-source timeout; this is not a general retry waiver.
+    # The terminal descriptor and private actual invocation evidence are both
+    # bounded. No public write, cooldown change or reclassification occurs.
+    from pi_cdr_quality_digest import read_digest
+    path=data/'state'/_SMOKE_TIMEOUT_RETRY
+    digest,raw=read_digest(path,root=data/'state',capture=True,max_bytes=4096)
+    info=path.lstat()
+    expected={'attempt_id':'a3535b78dca848da8be29597bd3a090d','attempts':4,'cooldown_seconds':21600,
+              'finished_at':'2027-01-01T03:50:04.707665+00:00','next_attempt_at':'2027-01-01T09:50:04.707665+00:00',
+              'reason':'TimeoutExpired','schema_version':1,'source_key':Path(_SMOKE_TIMEOUT_RETRY).stem,
+              'started_at':'2027-01-01T03:20:04.673402+00:00','status':'failed'}
+    _need(digest.size==_SMOKE_TIMEOUT_AFTER['bytes'] and digest.sha256==_SMOKE_TIMEOUT_AFTER['sha256']
+          and path.resolve()==path and stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid()
+          and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o600
+          and json.loads(raw,object_pairs_hook=_unique)==expected,'actual second terminal timeout descriptor differs')
+    invocation=_SMOKE_TIMEOUT_JOURNAL['invocation_id']
+    proc=subprocess.Popen(['/usr/bin/journalctl','--no-pager','-o','cat','_SYSTEMD_INVOCATION_ID='+invocation],
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    poll=selectors.DefaultSelector(); buffers={'stdout':bytearray(),'stderr':bytearray()}
+    caps={'stdout':_SMOKE_TIMEOUT_JOURNAL['bytes']+1,'stderr':1024};end=time.monotonic()+10
+    try:
+        for name,stream in (('stdout',proc.stdout),('stderr',proc.stderr)):
+            os.set_blocking(stream.fileno(),False);poll.register(stream,selectors.EVENT_READ,name)
+        while poll.get_map():
+            remaining=end-time.monotonic();_need(remaining>0,'second terminal journal timeout')
+            events=poll.select(remaining);_need(bool(events),'second terminal journal timeout')
+            for key,_ in events:
+                name=key.data;buf=buffers[name];chunk=os.read(key.fileobj.fileno(),max(1,caps[name]+1-len(buf)))
+                if not chunk:poll.unregister(key.fileobj);continue
+                buf.extend(chunk);_need(len(buf)<=caps[name],'second terminal journal exceeded bounded bytes')
+        rc=proc.wait(timeout=max(.1,end-time.monotonic()))
+    finally:
+        poll.close();proc.stdout.close();proc.stderr.close()
+        if proc.poll() is None:proc.kill();proc.wait(timeout=2)
+    journal=bytes(buffers['stdout'])
+    markers=(b'"job_id": "cfe657173bc14aa988fde56293508a28"',b'bank-rate history completed=227/227',
+             b'"publication_retry": "blocked_TimeoutExpired"')
+    _need(rc==0 and not buffers['stderr'] and len(journal)==_SMOKE_TIMEOUT_JOURNAL['bytes']
+          and hashlib.sha256(journal).hexdigest()==_SMOKE_TIMEOUT_JOURNAL['sha256']
+          and all(journal.count(x)==1 for x in markers) and journal.count(b'run_date=2026-12-31')==3
+          and b'publish finished' not in journal and b'new_assets=' not in journal,
+          'actual separate terminal timeout journal differs')
+
+
 def continuation_state(plan, source, operation, canary):
     """Derive current source/control bindings without rewriting the original canary."""
     import pi_cdr_quality_activate as D
@@ -198,6 +252,10 @@ def continuation_state(plan, source, operation, canary):
     old = qualification_plan(plan)
     files = D.source_files(source)
     if plan.get('code_first_smoke_retry') is not None:
+        D.git(source,'merge-base','--is-ancestor',_SMOKE_STAGE_TARGET,plan['target_commit'])
+        _need(set(D.git(source,'diff','--name-only',_SMOKE_STAGE_TARGET,plan['target_commit']).splitlines())==
+              {'pi_code_first_publication_hold.py','scripts/lib/pr-product-ci-policy.mjs','.github/workflows/arm64-pi-upgrade-rehearsal.yml'},
+              'second timeout successor extends beyond exact hold, policy and workflow trigger')
         D.git(source,'merge-base','--is-ancestor',_SMOKE_PRIOR_TARGET,plan['target_commit'])
         _need(set(D.git(source,'diff','--name-only',_SMOKE_PRIOR_TARGET,plan['target_commit']).splitlines())==_CONT_PATHS,
               'second attempt changes beyond exact reviewed controller/hold/policy/workflow')
@@ -217,6 +275,10 @@ def continuation_state(plan, source, operation, canary):
           'original exact retry/rollback boundary differs')
     controls['files'][_CONT_RETRY]=_CONT_AFTER
     data=PI_ROOT/'data'
+    if plan.get('code_first_smoke_retry') is not None:
+        _need(controls['files'].get(_SMOKE_TIMEOUT_RETRY)==_SMOKE_TIMEOUT_BEFORE,'original second retry control differs')
+        controls['files'][_SMOKE_TIMEOUT_RETRY]=_SMOKE_TIMEOUT_AFTER
+        require_smoke_timeout_delta(data)
     _need(control_state(data)==controls,'current controls differ beyond exact terminal sidecar retry delta')
     retry=(data/'state'/_CONT_RETRY).read_bytes()
     value=json.loads(retry,object_pairs_hook=_unique)
