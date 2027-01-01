@@ -35,6 +35,102 @@ def _unique(pairs):
     return value
 
 
+# Exact continuation of the real 1 January code-first qualification. This is
+# not a general control-state waiver; the original canary and reader stay intact.
+CONTINUATION_QUALIFIED = 'c7200548a7cff1043228942975743068bd40ea89'
+_CONT_ORIGINAL_SHA = '3872c5abb59246b0c7f914214a5f0f06611709e3e834644be3733564ddec292a'
+_CONT_CANARY_SHA = '1bfb8b6d9b48ad71c1a0e6b5a05851808414d56266618778611c8f8397bbc7cb'
+_CONT_QUEUE_SHA = 'a0f21d075d68ec31edc7aecb4d65dbcec6b79b144eb32a5cef9b09e41c878196'
+_CONT_APP_SHA = 'd83cf668d3679f8225bedeaf49f7775a98e90438e3baa193d138ba50713c78b9'
+_CONT_HOLD_SHA = '2eca554e5933e6e721e0213a2109e78f4ab713873a703d58e163cdb7e3a3ca17'
+_CONT_RETRY = 'app-payload-retries/95049bed04d096182d591fc5118a0da9c7609c33e68f7eba5ba78c69b7df16e3.json'
+_CONT_BEFORE = {'bytes':380,'sha256':'cc9c84a867198d54ccdaff00dd15d7a5e219bdd95310f478f40cfb4792cdd965'}
+_CONT_AFTER = {'bytes':380,'sha256':'333d3ed99c16c5d963c9e822c77cf8e225a36d2695a04c8974a3a799f87f54cb'}
+_CONT_JOURNAL = {'invocation_id':'ef98feacb8774a39929214f8ae7016e2','bytes':6409,
+                 'sha256':'e1268ce1feae4697aff95744b9a6d31760f3dae94b3cf2b37a36cc9ca7f26e98'}
+_CONT_PATHS = {'pi_cdr_quality_local_upgrade.py','pi_code_first_publication_hold.py',
+               'scripts/lib/pr-product-ci-policy.mjs','.github/workflows/arm64-pi-upgrade-rehearsal.yml'}
+
+
+def _need(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def qualification_plan(plan):
+    """Return the original exact qualified plan only for this sealed continuation."""
+    ref = plan.get('code_first_continuation')
+    if ref is None:
+        return plan
+    from pi_cdr_quality_local_checkout import private_read
+    root = Path(plan['operation_root']).parent
+    _need(root.is_absolute() and root.resolve()==root and root.stat().st_uid==os.geteuid() and not root.stat().st_mode&0o077,
+          'exact private continuation operation parent differs')
+    path = root / 'evidence/code-first-control-continuation.json'
+    original_path = root / ('local-upgrade-'+_CONT_ORIGINAL_SHA+'.json')
+    _need(code_first(plan) and isinstance(ref,dict) and set(ref)=={'path','sha256'} and ref['path']==str(path)
+          and re.fullmatch('[0-9a-f]{64}',ref['sha256']) and path.resolve()==path
+          and path.stat().st_uid==os.geteuid() and not path.stat().st_mode&0o077,'exact private continuation reference differs')
+    old = private_read(original_path,_CONT_ORIGINAL_SHA)
+    target = plan.get('target_commit','')
+    _need(re.fullmatch('[0-9a-f]{40}',target) and target!=CONTINUATION_QUALIFIED
+          and old['target_commit']==CONTINUATION_QUALIFIED and old['app']['sha256']==_CONT_APP_SHA
+          and old['publication_hold']['sha256']==_CONT_HOLD_SHA,'exact original code-first receipt differs')
+    expected = {'schema':'ar-local-code-first-control-continuation-v1','qualified_target':CONTINUATION_QUALIFIED,
+                'successor_target':target,'original_plan':{'path':str(original_path),'sha256':_CONT_ORIGINAL_SHA},
+                'original_canary':{'path':str(root/'operation/canary.json'),'sha256':_CONT_CANARY_SHA},
+                'original_queue':{'path':str(root/'operation/canary-queue.json'),'sha256':_CONT_QUEUE_SHA},
+                'original_app':old['app'],'publication_hold':old['publication_hold'],
+                'retry_delta':{'path':_CONT_RETRY,'before':_CONT_BEFORE,'after':_CONT_AFTER,'journal':_CONT_JOURNAL}}
+    _need(private_read(path,ref['sha256'])==expected,'actual narrow continuation receipt differs')
+    allowed={'schema','target_commit','source_root','ci','dispositions'}
+    _need(plan.get('schema') in ('ar-local-owner-local-upgrade-v1','ar-local-owner-local-activation-v1')
+          and all(plan.get(k)==v for k,v in old.items() if k not in allowed)
+          and plan['source_root']==str(root/'continuation-producer')
+          and plan['dispositions']=={'path':str(root/'continuation-producer/docs/evidence/cdr-quality-20260912/historical-dispositions.json'),
+                                    'sha256':old['dispositions']['sha256']},'continuation changes original owner/qualification scope')
+    return old
+
+
+def continuation_state(plan, source, operation, canary):
+    """Derive current source/control bindings without rewriting the original canary."""
+    import pi_cdr_quality_activate as D
+    from pi_cdr_quality_runtime_state import control_state
+    old = qualification_plan(plan)
+    files = D.source_files(source)
+    if old is plan:
+        _need(files==canary['source_files'],'actual source/protected observation changed')
+        return files,canary['publication_controls']
+    old_source=Path(old['source_root'])
+    _need(D.sha(operation/'canary.json')==_CONT_CANARY_SHA and D.sha(operation/'canary-queue.json')==_CONT_QUEUE_SHA
+          and D.clean_commit(old_source)==CONTINUATION_QUALIFIED and D.git(old_source,'rev-parse','HEAD^{tree}')=='d04d9c940b3da866fd8e2565bebe734d3ccfecf4'
+          and D.source_files(old_source)==canary['source_files'],'original genuine qualification/source changed')
+    D.git(source,'merge-base','--is-ancestor',CONTINUATION_QUALIFIED,plan['target_commit'])
+    changed={k for k in set(files)|set(canary['source_files']) if files.get(k)!=canary['source_files'].get(k)}
+    _need(changed==_CONT_PATHS and set(D.git(source,'diff','--name-only',CONTINUATION_QUALIFIED,plan['target_commit']).splitlines())==_CONT_PATHS,
+          'continuation changes qualified audit/builder/product source')
+    controls={**canary['publication_controls'],'files':dict(canary['publication_controls']['files'])}
+    _need(controls['files'].get(_CONT_RETRY)==_CONT_BEFORE and canary['rollback_contract']['queue_compatible'] is True,
+          'original exact retry/rollback boundary differs')
+    controls['files'][_CONT_RETRY]=_CONT_AFTER
+    data=PI_ROOT/'data'
+    _need(control_state(data)==controls,'current controls differ beyond exact terminal sidecar retry delta')
+    retry=(data/'state'/_CONT_RETRY).read_bytes()
+    value=json.loads(retry,object_pairs_hook=_unique)
+    _need(len(retry)==_CONT_AFTER['bytes'] and hashlib.sha256(retry).hexdigest()==_CONT_AFTER['sha256']
+          and value.get('source_key')==Path(_CONT_RETRY).stem and value.get('status')=='held'
+          and value.get('reason')=='sidecar_partial' and value.get('attempts')==4 and value.get('cooldown_seconds')==21600,
+          'actual terminal retry bookkeeping/cooldown differs')
+    log=subprocess.run(['/usr/bin/journalctl','--no-pager','-o','cat','_SYSTEMD_INVOCATION_ID='+_CONT_JOURNAL['invocation_id']],
+                       capture_output=True,timeout=10,check=False)
+    _need(log.returncode==0 and len(log.stdout)==_CONT_JOURNAL['bytes'] and hashlib.sha256(log.stdout).hexdigest()==_CONT_JOURNAL['sha256']
+          and all(log.stdout.count(marker)==1 for marker in (b'"job_id": "af3606ec9e184db0a56aaa9ef9983c86"',
+             b'tag=app-payload-2027-01-01 existing_assets=10 new_assets=0',b'tag=app-payload-latest existing_assets=987 new_assets=0',
+             b'publish finished run_date=2027-01-01',b'"publication_retry": "sidecar_partial"')),
+          'actual terminal same-alias retry journal proof differs')
+    return files,controls
+
+
 def _read_bound_hold(plan):
     ref = plan.get('publication_hold')
     if not isinstance(ref, dict) or set(ref) != {'path', 'sha256'} or ref['path'] != str(HOLD_FILE):
@@ -57,7 +153,7 @@ def _read_bound_hold(plan):
     h = json.loads(raw, object_pairs_hook=_unique)
     expected = {'schema': 'ar-local-code-first-publication-hold-v1', 'status': 'HELD',
                 'owner_decision_sha256': OWNER_SHA, 'base_qualified_target': BASE,
-                'target_commit': plan['target_commit'], 'previous_commit': PREVIOUS}
+                'target_commit': qualification_plan(plan)['target_commit'], 'previous_commit': PREVIOUS}
     if (set(h) != set(expected) | {'public_index_sha256', 'public_head_tag', 'public_rolling_manifest_sha256'} or
             any(h.get(k) != v for k, v in expected.items()) or
             not re.fullmatch(r'[0-9a-f]{64}', h.get('public_index_sha256', '')) or
