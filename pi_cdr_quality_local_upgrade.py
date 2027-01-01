@@ -179,7 +179,7 @@ def fresh_canary_worker(path):
     return {'result':'PASS','scope':'GENUINE_RETAINED_SOURCE_CANARY_ONLY'}
 
 def validate_canary(plan,source,operation,path):
-    operation=qualification_operation(plan);require_prior_smoke_recovery(plan,terminal_admission);need(path==operation/'canary.json','exact original canary path differs')
+    operation=qualification_operation(plan);need(path==operation/'canary.json','exact original canary path differs')
     disposition=plan.get('dispositions')
     if disposition:
         reviewed=checked(disposition)
@@ -574,7 +574,7 @@ def terminal_record(manifest,result,target,site,work,*,daily,public_head=None):
 def activation_worker(path,recover=False):
     manifest,manifest_sha=bound_file(path,'ar-local-owner-local-activation-v1');commits(manifest)
     local_checkout_owner()
-    actual_queue_binding(idle=True)
+    admission_binding=actual_queue_binding(idle=True)
     source,site_source,operation=plan_paths(manifest);need(manifest.get('interpreter')==interpreter_binding(),'actual sealed interpreter differs');work=operation/'transaction';context=context_for(manifest,work,manifest_sha)
     if recover:
         verify_preparation(manifest);controlled_authority(manifest,source,recovery=True)
@@ -613,6 +613,7 @@ def activation_worker(path,recover=False):
         # Terminal exists but exact manual lease remains: verify/clear it
         # through the same recorded recovery below, never switch again.
     role='quality-local-recovery' if recover else 'quality-local-activation'
+    if not recover:require_prior_smoke_recovery(manifest,terminal_admission,native_terminal);need(not manifest.get('code_first_lease_retry') or (not LOCK.exists() and not LOCK.is_symlink()),'prior actual recovery lock path remains before fresh activation')
     lock_context=recovery_lease(work,role) if recover else production_lock(LOCK,role)
     with lock_context as ownership,macro_lock():
         if recover:
@@ -630,7 +631,9 @@ def activation_worker(path,recover=False):
                 clear_manual(work,role);return {'result':'NO_RECOVERY_REQUIRED'}
             return recover_under_lease(manifest,context,role,macro,timers,terminal)
         need(not intent.exists(),'unfinished local intent requires actual recovery')
+        lease(role);need(ownership.path==LOCK and ownership.role==role and ownership.pid==os.getpid() and lock_record()=={'inode':list(ownership.identity),'values':ownership.verified_record()} and actual_queue_binding(idle=True)==admission_binding,'fresh actual activation lock/queue ownership differs')
         with require_dropbehind_reads():validate_action(manifest,source,site_source,operation)
+        need(lock_record()=={'inode':list(ownership.identity),'values':ownership.verified_record()} and actual_queue_binding(idle=True)==admission_binding,'fresh actual activation ownership changed during prior receipt validation')
         D.activation_admission(manifest)
         need(D.main_commit(source)==manifest['target_commit'] and site_main(site_source)==manifest['site_target_commit'],'authoritative main advanced')
         local_readback(PRODUCTION,manifest['previous_commit'],manifest['maps']['producer_predecessor'],lambda:lease(role))
@@ -857,7 +860,7 @@ def controlled_authority(plan,source,*,recovery=False):
     changed=set(D.git(source,'diff','--name-only',CODE_FIRST_BASE,plan['target_commit']).splitlines())
     need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}, 'code-first amendment source paths differ from reviewed scope')
     need(plan.get('operator')=='pi','ordinary owner operator identity required')
-    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])+([plan['code_first_smoke_retry']] if plan.get('code_first_smoke_retry') else [])
+    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])+([plan['code_first_smoke_retry']] if plan.get('code_first_smoke_retry') else [])+([plan['code_first_lease_retry']] if plan.get('code_first_lease_retry') else [])
 
 def queue_attempts(operation,manifest_path):
     entries=sorted(operation.glob('queue-attempt-*.json'));need(len(entries)<=16,'actual queue attempt journal exceeds bound')
@@ -909,6 +912,7 @@ def prepare_local_worker(path):
     need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
     control,deviations=controlled_authority(plan,source)
     need(D.clean_commit(PRODUCTION)==plan['previous_commit'] and D.clean_commit(SITE)==plan['site_previous_commit'],'actual deployed predecessor differs')
+    require_prior_smoke_recovery(plan,terminal_admission,native_terminal)
     canary,payload,candidate_files,controls=validate_canary(plan,source,operation,qualification_operation(plan)/'canary.json')
     ci=read(checked(plan['ci']));app=read(checked(plan['app']))
     need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
