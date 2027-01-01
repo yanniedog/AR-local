@@ -56,6 +56,18 @@ _SMOKE_PRIOR_RESULT = '815162f44f61922293c0b3e73c8960331b615eca49b6590b8a5ef6eb9
 _SMOKE_PRIOR_RELEASE = '28b1bf777296ea76108a0328c167d352173e22130b03bcb624c6d5126d02b50b'
 _SMOKE_PRIOR_FAILURE = 'efe87e6ff8f863523d5d70cd923dcfbf870ea0929dbe7780550c6a86d6f4f86c'
 _SMOKE_STAGE_TARGET = '45e162aa96735cdbc00a931448c685f6d8877121'
+_LEASE_STAGE_TARGET = 'aabaf83e4fad5b338b751b7fe3baf64028af014e'
+_LEASE_PRIOR_SMOKE = 'a4acec5156d516c1c193696947942a1a1cbd306d737e94169f987e91155b412c'
+_LEASE_PRIOR_PLAN = '01d6ede22475b8d6b7019e41f05ea9869f8a9ae9241c4885d94c1a051dc098b8'
+_LEASE_PRIOR_MANIFEST = '053f8212c37ee168e3d1a420175203dc32b5316bc52b954b497f7ac67adef9e2'
+_LEASE_ATTEMPTS = (
+    ('ar-local-queue-task-25260cf737b2411599f79f62ad9df8a6','269cf2bcb999cb3b737f04ae97d7b12d0d15d59c5cd6664dbfc6c126afccc95f',
+     'local-service-1798778197277572346.txt','9277701ecc75ad6e39ebff4a67f287da92bc8a4b14c75e6966e77f5761139454',
+     'ad7bd1fc76a64c7897fdb4b8249c23dc','c2ac4250950344ea9506fd32d7b1eae4'),
+    ('ar-local-queue-task-3bda9f75cb1c4fe4b6b2bd1db2c70212','3d04f23be1f2c8d64cd966b981856ee3041165385165fb05b5c728fb8515d97e',
+     'local-service-1798778283982711484.txt','2ab4f1ec136a4eb2345ad8084ce1763bd7ec4ef420fab8de76b2f0b976ed0a59',
+     'a5d85ddf042c44519812fe2f16006fdc','2765b77c993f4a098f86e83c31f2dbad'))
+
 _SMOKE_TIMEOUT_RETRY = 'app-payload-retries/7d3914a7d41e291a27d96d512803bded5f8c74edde82d5ab1df22f4f1d5e6405.json'
 _SMOKE_TIMEOUT_BEFORE = {'bytes':381,'sha256':'e305a0628b2d8db7a733dd032565785fc500e1326a42c95e36606f20708afb58'}
 _SMOKE_TIMEOUT_AFTER = {'bytes':381,'sha256':'22676e0a34aa850b06fba9bfedfeb766b9f0bd5c2cd447dcddb122b0709f436a'}
@@ -75,7 +87,7 @@ def qualification_plan(plan):
     """Return the original exact qualified plan only for this sealed continuation."""
     ref = plan.get('code_first_continuation')
     if ref is None:
-        _need(plan.get('code_first_smoke_retry') is None,'second retry requires original exact continuation')
+        _need(plan.get('code_first_smoke_retry') is None and plan.get('code_first_lease_retry') is None,'second retry requires original exact continuation')
         return plan
     from pi_cdr_quality_local_checkout import private_read
     root = Path(plan['operation_root']).parent
@@ -88,7 +100,8 @@ def qualification_plan(plan):
           and path.stat().st_uid==os.geteuid() and not path.stat().st_mode&0o077,'exact private continuation reference differs')
     old = private_read(original_path,_CONT_ORIGINAL_SHA)
     target = plan.get('target_commit','')
-    retry = plan.get('code_first_smoke_retry')
+    retry = plan.get('code_first_smoke_retry'); lease_retry=plan.get('code_first_lease_retry')
+    _need(lease_retry is None or retry is not None,'lease retry requires prior smoke retry receipt')
     prior_target = _SMOKE_PRIOR_TARGET if retry is not None else target
     _need(re.fullmatch('[0-9a-f]{40}',target) and target!=CONTINUATION_QUALIFIED
           and old['target_commit']==CONTINUATION_QUALIFIED and old['app']['sha256']==_CONT_APP_SHA
@@ -105,9 +118,13 @@ def qualification_plan(plan):
     if retry is not None:
         _need(ref['sha256']==_SMOKE_PRIOR_CONTINUATION and target!=_SMOKE_PRIOR_TARGET,
               'second attempt must bind the exact prior continuation and a new target')
-        validate_smoke_retry(plan, root, retry)
+        smoke_plan={**plan,'target_commit':_LEASE_STAGE_TARGET,'operation_root':str(root/'operation-retry2')} if lease_retry is not None else plan
+        validate_smoke_retry(smoke_plan, root, retry)
         allowed.add('operation_root')
         source_name='continuation-producer-retry2'
+        if lease_retry is not None:
+            validate_lease_retry(plan,root,lease_retry)
+            source_name='continuation-producer-retry3'
     _need(plan.get('schema') in ('ar-local-owner-local-upgrade-v1','ar-local-owner-local-activation-v1')
           and all(plan.get(k)==v for k,v in old.items() if k not in allowed)
           and plan['source_root']==str(root/source_name)
@@ -146,14 +163,66 @@ def validate_smoke_retry(plan, root, retry):
     return actual
 
 
+def lease_attempt_refs(root):
+    old=root/'operation-retry2'
+    return [{'queue':{'path':str(old/('queue-attempt-'+unit+'.json')),'sha256':qsha},
+             'service':{'path':str(old/log),'sha256':lsha}} for unit,qsha,log,lsha,_,_ in _LEASE_ATTEMPTS]
+
+
+def validate_lease_retry(plan,root,lease_retry):
+    from pi_cdr_quality_local_checkout import private_read
+    from pi_cdr_quality_digest import read_digest
+    path=root/'evidence/code-first-lease-retry.json';prior=root/'operation-retry2'
+    old_plan=root/('local-upgrade-'+_LEASE_PRIOR_PLAN+'.json')
+    old_manifest=prior/('local-activation-'+_LEASE_PRIOR_MANIFEST+'.json')
+    smoke=plan['code_first_smoke_retry']
+    _need(isinstance(lease_retry,dict) and set(lease_retry)=={'path','sha256'} and lease_retry['path']==str(path)
+          and re.fullmatch('[0-9a-f]{64}',lease_retry['sha256']) and smoke['sha256']==_LEASE_PRIOR_SMOKE
+          and plan['target_commit']!=_LEASE_STAGE_TARGET and plan['operation_root']==str(root/'operation-retry3')
+          and prior.resolve()==prior and not (prior/'transaction').exists(),'exact no-intent lease retry scope differs')
+    expected={'schema':'ar-local-code-first-lease-retry-v1','previous_target':_LEASE_STAGE_TARGET,
+              'successor_target':plan['target_commit'],'prior_smoke_retry':smoke,
+              'prior_plan':{'path':str(old_plan),'sha256':_LEASE_PRIOR_PLAN},
+              'prior_manifest':{'path':str(old_manifest),'sha256':_LEASE_PRIOR_MANIFEST},
+              'failed_attempts':lease_attempt_refs(root),'operation_root':plan['operation_root']}
+    _need(private_read(path,lease_retry['sha256'])==expected,'exact second no-intent attempt receipt differs')
+    original=private_read(old_plan,_LEASE_PRIOR_PLAN)
+    _need(original['target_commit']==_LEASE_STAGE_TARGET and original['operation_root']==str(prior)
+          and original['code_first_smoke_retry']==smoke,'actual prior failed sealed plan differs')
+    d,_=read_digest(old_manifest,root=root,capture=False,max_bytes=4*1024**2)
+    info=old_manifest.lstat();_need(d.sha256==_LEASE_PRIOR_MANIFEST and d.size==3278133 and info.st_uid==os.geteuid() and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o400,'actual previous sealed activation differs')
+    units=[]
+    for unit,qsha,log,lsha,job,inv in _LEASE_ATTEMPTS:
+        q=private_read(prior/('queue-attempt-'+unit+'.json'),qsha); binding=q['binding']
+        _need(q.get('schema')=='ar-local-owner-queue-attempt-v1' and q.get('action')=='upgrade-local-worker'
+              and q.get('manifest_sha256')==_LEASE_PRIOR_MANIFEST and binding.get('unit')==unit+'.service'
+              and binding.get('job_id')==job and binding.get('invocation_id')==inv and binding.get('max_runtime')==2700,
+              'actual prior failed native admission differs')
+        d,raw=read_digest(prior/log,root=root,capture=True,max_bytes=1024)
+        _need(d.sha256==lsha and d.size==593 and raw.count(b'actual original stock recovery and owned manual lease closure unavailable')==1
+              and raw.count(b'Finished with result: exit-code')==1 and raw.count(job.encode())==1,
+              'actual prior no-intent native failure differs')
+        units.append(binding['unit'])
+    return units
+
+
 def qualification_operation(plan):
     return Path(qualification_plan(plan)['operation_root'])
 
 
-def require_prior_smoke_recovery(plan, terminal_admission):
+def require_prior_smoke_recovery(plan, terminal_admission, native_terminal):
     if plan.get('code_first_smoke_retry') is not None:
         root=Path(plan['operation_root']).parent
-        actual=validate_smoke_retry(plan,root,plan['code_first_smoke_retry'])
+        prior=plan.get('code_first_lease_retry')
+        smoke_plan={**plan,'target_commit':_LEASE_STAGE_TARGET,'operation_root':str(root/'operation-retry2')} if prior is not None else plan
+        actual=validate_smoke_retry(smoke_plan,root,plan['code_first_smoke_retry'])
+        if prior is not None:
+            from pi_cdr_quality_local_checkout import private_read
+            units=validate_lease_retry(plan,root,prior)
+            for unit in units:native_terminal(unit)
+            queue=private_read(Path('/var/lib/shared-pi-queue/state.json'))
+            _need(isinstance(queue.get('jobs'),list) and not any(j.get('unit') in units for j in queue['jobs']),
+                  'actual prior failed native queue remains active')
         _need(terminal_admission(root/'operation/transaction',actual['queue']['unit'])==actual,
               'actual original stock recovery and owned manual lease closure unavailable')
 
@@ -253,8 +322,13 @@ def continuation_state(plan, source, operation, canary):
     files = D.source_files(source)
     if plan.get('code_first_smoke_retry') is not None:
         D.git(source,'merge-base','--is-ancestor',_SMOKE_STAGE_TARGET,plan['target_commit'])
-        _need(set(D.git(source,'diff','--name-only',_SMOKE_STAGE_TARGET,plan['target_commit']).splitlines())==
-              {'pi_code_first_publication_hold.py','scripts/lib/pr-product-ci-policy.mjs','.github/workflows/arm64-pi-upgrade-rehearsal.yml'},
+        allowed={'pi_code_first_publication_hold.py','scripts/lib/pr-product-ci-policy.mjs','.github/workflows/arm64-pi-upgrade-rehearsal.yml'}
+        if plan.get('code_first_lease_retry') is not None:
+            D.git(source,'merge-base','--is-ancestor',_LEASE_STAGE_TARGET,plan['target_commit'])
+            allowed.add('pi_cdr_quality_local_upgrade.py')
+            _need(set(D.git(source,'diff','--name-only',_LEASE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
+                  'lease-owner successor extends beyond exact reviewed controller/hold/policy/workflow')
+        _need(set(D.git(source,'diff','--name-only',_SMOKE_STAGE_TARGET,plan['target_commit']).splitlines())==allowed,
               'second timeout successor extends beyond exact hold, policy and workflow trigger')
         D.git(source,'merge-base','--is-ancestor',_SMOKE_PRIOR_TARGET,plan['target_commit'])
         _need(set(D.git(source,'diff','--name-only',_SMOKE_PRIOR_TARGET,plan['target_commit']).splitlines())==_CONT_PATHS,
