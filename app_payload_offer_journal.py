@@ -4,18 +4,21 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path, PurePosixPath
 import re
 import time
 from urllib.parse import urlsplit, quote
 from zoneinfo import ZoneInfo
 
+from ar_local_pi_runtime import default_ram_root
 from cdr_atomic import canonical_json_bytes
 from cdr_domain.identity import provider_uid
 from cdr_journal_evidence import _provider_directories
 from cdr_observation_selection import load_pointer_observation
 from cdr_raw_attempt_journal import RawAttemptJournal
-from pi_cdr_quality_digest import read_digest
+from pi_cdr_quality_digest import _ancestors, _identity, _linked, read_digest
 
 CUTOFF = "2027-01-03"
 PROVIDER = "Arab Bank Australia Limited"
@@ -28,6 +31,15 @@ MAX_METADATA = 64 * 1024**2
 MAX_ENTRIES = 100000
 TZ = ZoneInfo("Australia/Hobart")
 _AUTHORITY = object()
+
+
+class _OfferUnavailable(Exception):
+    """A valid selected observation cannot prove this optional offer."""
+
+
+def _optional(ok, reason):
+    if not ok:
+        raise _OfferUnavailable(reason)
 
 
 def _need(ok, reason):
@@ -79,13 +91,14 @@ def _today():
     return datetime.now(TZ).date().isoformat()
 
 
-def _budget(deadline, maximum=MAX_METADATA):
+def _budget(deadline, maximum=MAX_METADATA, *, optional=False):
     consumed = 0
     entries_seen = 0
     def check(*, size=0, reserve_bytes=0, entries=0):
         nonlocal consumed, entries_seen
-        _need(time.monotonic() < deadline, "bounded verification deadline exceeded")
-        _need(consumed + max(size, reserve_bytes) <= maximum and
+        require = _optional if optional else _need
+        require(time.monotonic() < deadline, "bounded verification deadline exceeded")
+        require(consumed + max(size, reserve_bytes) <= maximum and
               entries_seen + entries <= MAX_ENTRIES * 4, "bounded verification read budget exceeded")
         consumed += size
         entries_seen += entries
@@ -124,7 +137,8 @@ def prepare_initial_capture_offer(state, day):
             return None
         deny = (state / f"{day}.done.json", state / "export-contracts-v2" / day,
                 state / "ledger-v2/events" / day, data / "runs" / day / "_exports",
-                data / "runs" / day / "banks", data / "runs-archive/.daily-raw-stage/runs" / day)
+                data / "runs" / day / "banks", data / "runs-archive/.daily-raw-stage/runs" / day,
+                default_ram_root() / "runs" / day, default_ram_root() / "exports" / day / "_exports")
         if any(path.exists() or path.is_symlink() for path in deny):
             return None
         prior_path = state / "observation-pointers-v2/latest-observation.json"
@@ -143,6 +157,14 @@ def prepare_initial_capture_offer(state, day):
         return _InitialCaptureWindow(_AUTHORITY, state, day, pointer, digest)
     except (OSError, ValueError, KeyError, TypeError, TimeoutError):
         return None  # no proof, no new route, never a replacement for existing capture
+
+
+def prepare_stock_daily_offer(state, day, args, manual):
+    """Only the existing automatic ordinary initial child may carry a window."""
+    if (manual or args.date or args.force or getattr(args, "resume_same_day", False)
+            or getattr(args, "quality_recapture", False) or args.final_gap_generation):
+        return None
+    return prepare_initial_capture_offer(state, day)
 
 
 def require_offer_source(context):
@@ -212,7 +234,9 @@ class _SelectedOfferSource:
         self.metadata_bytes = 0
         self.index_deadline = None
         self.indexed = False
-        self.match = None
+        self.matches = []
+        self.journal_base = None
+        self.expected_files = None
 
     def _check(self, deadline):
         _need(deadline is not None and time.monotonic() < deadline, "bounded metadata/identity deadline exceeded")
@@ -231,6 +255,8 @@ class _SelectedOfferSource:
         current = load_pointer_observation(self.state, self.selected["pointer"], budget=budget)
         _need(current == self.selected, "selected contract or ledger changed")
         self.pointer_digest.recheck(self.pointer_path, self.state)
+        if self.expected_files is not None:
+            self._verify_journal_files(deadline)
         for name, proof in self.proofs.items():
             self._check(deadline)
             proof.recheck(self.exports / name, self.exports)
@@ -238,19 +264,21 @@ class _SelectedOfferSource:
 
     def _read(self, name, maximum, *, metadata=True):
         deadline = self.index_deadline if metadata else time.monotonic() + 120
-        self._check(deadline)
+        check = _optional if metadata else _need
+        check(deadline is not None and time.monotonic() < deadline, "bounded artifact deadline exceeded")
         name = _relative(name)
         item = self.inventory.get(name)
-        _need(item is not None and 0 <= item["bytes"] <= maximum, "artifact absent or beyond size bound")
+        _need(item is not None, "artifact absent from contract")
+        check(item["bytes"] <= maximum, "artifact beyond optional size bound")
         if metadata:
             self.metadata_bytes += item["bytes"]
-            _need(self.metadata_bytes <= MAX_METADATA, "metadata read budget exceeded")
+            _optional(self.metadata_bytes <= MAX_METADATA, "metadata read budget exceeded")
         proof, raw = read_digest(self.exports / name, root=self.exports, capture=True, max_bytes=item["bytes"],
-                                 budget=_budget(deadline))
-        self._check(deadline)
+                                 budget=_budget(deadline, optional=metadata))
         _need(proof.size == item["bytes"] and proof.sha256 == item["sha256"], "contract artifact differs")
         previous = self.proofs.setdefault(name, proof)
         _need(previous == proof, "artifact identity changed")
+        check(time.monotonic() < deadline, "bounded artifact deadline exceeded")
         return raw
 
     def _json(self, name, maximum):
@@ -259,13 +287,63 @@ class _SelectedOfferSource:
         _need(canonical_json_bytes(parsed) == raw, "noncanonical journal metadata")
         return parsed
 
-    def _build_index(self):
-        if self.indexed:
-            return
-        self.recheck()
-        self.index_deadline = time.monotonic() + 600
+    def _verify_journal_files(self, deadline, *, base=None, expected=None, optional=False):
+        """Exact physical file inventory, without following links or reading bodies."""
+        root = self.exports / (self.journal_base if base is None else base)
+        expected = self.expected_files if expected is None else expected
+        budget_check = _optional if optional else _need
+        ancestors = _ancestors(root, self.exports)
+        _need(hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW") and
+              os.scandir in os.supports_fd and os.open in os.supports_dir_fd,
+              "platform cannot verify journal inventory safely")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        count = 0
+        actual = set()
+
+        def walk(fd, prefix="", depth=0):
+            nonlocal count
+            before = _identity(os.fstat(fd))
+            _need(depth <= 16 and stat.S_ISDIR(before[2]), "unsafe journal directory")
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    budget_check(time.monotonic() < deadline, "journal inventory deadline exceeded")
+                    count += 1
+                    budget_check(count <= MAX_ENTRIES * 2, "journal directory budget exceeded")
+                    info = entry.stat(follow_symlinks=False)
+                    name = _relative(prefix + entry.name)
+                    _need(not _linked(info), "linked journal artifact")
+                    if stat.S_ISDIR(info.st_mode):
+                        child = os.open(entry.name, flags, dir_fd=fd)
+                        try:
+                            _need(_identity(os.fstat(child)) == _identity(info), "journal directory changed")
+                            walk(child, name + "/", depth + 1)
+                            _need(_identity(entry.stat(follow_symlinks=False)) == _identity(info), "journal directory replaced")
+                        finally:
+                            os.close(child)
+                    else:
+                        _need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "unsafe journal artifact")
+                        actual.add(name)
+            _need(_identity(os.fstat(fd)) == before, "journal directory changed during inventory")
+
+        before = root.lstat()
+        _need(not _linked(before) and stat.S_ISDIR(before.st_mode), "unsafe journal root")
+        fd = os.open(root, flags)
+        try:
+            _need(_identity(os.fstat(fd)) == _identity(before), "journal root changed")
+            walk(fd)
+        finally:
+            os.close(fd)
+        _need(_identity(root.lstat()) == _identity(before) and _ancestors(root, self.exports) == ancestors,
+              "journal root replaced")
+        _need(actual == expected, "journal physical inventory differs")
+
+    def _promotion_inventory(self):
         status = _decode(self._read("ingest-status.json", 8 * 1024**2))
         _need(status == self.selected["status"], "selected ingest status changed")
+        if "raw_attempt_journal" not in status:
+            _need(not any(name.startswith("attempt-evidence/raw-attempt-journals-v1/") for name in self.inventory),
+                  "promoted journal lacks status pointer")
+            raise _OfferUnavailable("optional journal absent")
         pointer = status["raw_attempt_journal"]
         session = pointer["session_id"]
         base = _relative(pointer["path"])
@@ -278,8 +356,9 @@ class _SelectedOfferSource:
         manifest = _decode(manifest_raw)
         records = [dict(path=name[len(base)+1:], bytes=row["bytes"], sha256=row["sha256"])
                    for name, row in sorted(self.inventory.items()) if name.startswith(base+"/") and name != manifest_name]
-        _need(0 < len(records) <= MAX_ENTRIES and sum(row["bytes"] for row in records) <= 1024**3,
-              "promotion inventory budget")
+        _need(bool(records), "empty promotion inventory")
+        _optional(len(records) <= MAX_ENTRIES and sum(row["bytes"] for row in records) <= 1024**3,
+                  "promotion inventory budget")
         expected = dict(schema_version=1, artifact_path=base, source_journal_path="_raw-attempt-journals-v1/"+session,
                         source_tree_sha256=_digest({"files": records}), source_file_count=len(records),
                         source_bytes=sum(row["bytes"] for row in records), journal=manifest["journal"], source_files=records)
@@ -287,22 +366,37 @@ class _SelectedOfferSource:
               and all(type(pointer.get(k)) is type(expected[k]) and pointer[k] == expected[k]
                       for k in ("source_tree_sha256", "source_file_count", "source_bytes")),
               "promotion manifest identity differs")
+        expected_files = {row["path"] for row in records} | {"promotion-manifest.json"}
+        self._verify_journal_files(self.index_deadline, base=base, expected=expected_files, optional=True)
+        self.journal_base, self.expected_files = base, expected_files
+        return pointer, manifest, base, session
+
+    def _provider_identity(self):
+        directories = _provider_directories(self.selected["contract"]["provider_states"])
+        provider_rows = [row for row in self.selected["contract"]["provider_states"]
+                         if directories[row["provider_uid"]] == PROVIDER]
+        _optional(len(provider_rows) == 1, "unproved provider directory")
+        provider = provider_rows[0]
+        endpoint = urlsplit(provider["endpoint_url"])
+        _optional(endpoint.scheme == "https" and endpoint.hostname and not endpoint.username and not endpoint.password
+                  and not endpoint.query and not endpoint.fragment, "unsupported provider endpoint")
+        self.url = endpoint.geturl().rstrip("/") + "/" + quote(PID, safe="")
+        # The current stock contract carries legacy provider identity, not the
+        # pricing namespace. Only explicit bound register IDs may form official
+        # identity; never infer holder IDs from a brand/interim or capture hash.
+        holder = provider.get("data_holder_id") or provider.get("dataHolderId")
+        brand = provider.get("data_holder_brand_id") or provider.get("dataHolderBrandId")
+        self.provider_identity = provider_uid(register_holder_id=holder, register_brand_id=brand,
+                                              authority=endpoint.hostname, display_name=PROVIDER)[0]
+
+    def _verify_chain(self, pointer, manifest, base, session):
         current = self._json(base+"/current.json", 65536)
         names = sorted(name for name in self.inventory if name.startswith(base+"/events/"))
         keys = {name for name in self.inventory if name.startswith(base+"/keys/")}
         _need(current["schema_version"] == 1 and current["session_id"] == session and
-              type(current["sequence"]) is int and 0 < current["sequence"] <= MAX_ENTRIES and
+              type(current["sequence"]) is int and 0 < current["sequence"] and
               len(names) == len(keys) == current["sequence"], "journal sequence inventory")
-        directories = _provider_directories(self.selected["contract"]["provider_states"])
-        provider_rows = [row for row in self.selected["contract"]["provider_states"]
-                         if directories[row["provider_uid"]] == PROVIDER]
-        _need(len(provider_rows) == 1, "ambiguous provider directory")
-        provider = provider_rows[0]
-        endpoint = urlsplit(provider["endpoint_url"])
-        _need(endpoint.scheme == "https" and endpoint.hostname and not endpoint.username and not endpoint.password
-              and not endpoint.query and not endpoint.fragment, "invalid provider endpoint")
-        self.url = endpoint.geturl().rstrip("/") + "/" + quote(PID, safe="")
-        self.provider_fallback = provider_uid(register_holder_id=None, authority=endpoint.hostname, display_name=PROVIDER)[0]
+        _optional(current["sequence"] <= MAX_ENTRIES, "optional journal sequence budget")
         journal = RawAttemptJournal((self.exports/base).parent, session)  # constructor/read-only helpers only
         previous = None
         observed = None
@@ -333,24 +427,28 @@ class _SelectedOfferSource:
             observed = max(observed, completed) if observed else completed
             completed_head, previous = response["completed_at"], event["event_digest"]
             if (context.get("provider"), context.get("product_id"), context.get("phase")) == (PROVIDER, PID, "product_detail") and response.get("outcome") == "success":
-                _need(request["method"] == "GET" and request["url"] == self.url and response["status"] == 200 and
-                      all(stamp.astimezone(TZ).date().isoformat() == self.day for stamp in (started, completed)) and
-                      0 < size <= MAX_BODY, "target event is not exact same-day successful public detail")
-                # Production evidence must have occurred within the actual
-                # new child capture, not merely on the same calendar date.
-                if self.capture_window is not None:
-                    _need(self.capture_window.started <= started <= completed <= self.finalized,
-                          "target event predates admitted new daily capture")
-                matches.append((name, key_name, body, digest, size))
+                if (request["method"] == "GET" and request["url"] == self.url and response["status"] == 200 and
+                        all(stamp.astimezone(TZ).date().isoformat() == self.day for stamp in (started, completed)) and
+                        0 < size <= MAX_BODY and completed <= self.finalized and
+                        (self.capture_window is None or self.capture_window.started <= started)):
+                    matches.append((name, key_name, body, digest, size))
         summary = dict(schema_version=1, session_id=session, attempts=len(names), head_digest=previous, verified=True)
         if "observed_at" in pointer or "observed_at" in manifest["journal"]:
             summary["observed_at"] = observed.isoformat().replace("+00:00","Z")
         _need(not keys and current["head_digest"] == previous and current["updated_at"] == completed_head and
               summary == manifest["journal"] and all(type(pointer.get(k)) is type(v) and pointer[k] == v for k,v in summary.items()),
               "journal terminal proof differs")
-        _need(len(matches) <= 1, "ambiguous successful product detail events")
-        self.match = matches[0] if matches else None
-        self._check(self.index_deadline)
+        return matches
+
+    def _build_index(self):
+        if self.indexed:
+            return
+        self.recheck()
+        self.index_deadline = time.monotonic() + 600
+        pointer, manifest, base, session = self._promotion_inventory()
+        self._provider_identity()
+        self.matches = self._verify_chain(pointer, manifest, base, session)
+        _optional(time.monotonic() < self.index_deadline, "optional journal index deadline exceeded")
         self.indexed = True
         self.index_deadline = None
         self.recheck()
@@ -365,18 +463,27 @@ class _SelectedOfferSource:
         source_file = product.get("source_file")
         expected = self.state.parent / "runs-archive/.daily-raw-stage/runs" / self.day
         # Metadata binding only. Never open the raw-stage or exported absolute path.
-        _need(isinstance(source_file,str) and source_file in
-              (str(expected.joinpath(*SOURCE_SUFFIX)),str(self.exports.parent.joinpath(*SOURCE_SUFFIX))),
-              "exported source locator differs")
+        locators = {str(expected.joinpath(*SOURCE_SUFFIX)), str(self.exports.parent.joinpath(*SOURCE_SUFFIX))}
+        ram = default_ram_root()
+        marker = self.selected["marker"]
+        if marker.get("ram_staged") is True and marker.get("ram_root") == str(ram):
+            locators.add(str((ram / "runs" / self.day).joinpath(*SOURCE_SUFFIX)))
+        if not isinstance(source_file, str) or source_file not in locators:
+            return None  # unsupported layout does not block ordinary selected rates
         capture = _decode(product["public_pricing_source_json"])
         _need(capture.get("schemaVersion") == 1 and capture.get("pointer") == "/data" and
               _hex(capture.get("sourceSha256")), "invalid original capture")
-        self._build_index()
-        if self.match is None:
+        try:
+            self._build_index()
+        except _OfferUnavailable:
+            self.recheck()  # mandatory selected-source and already acquired proofs
             return None
-        name, key_name, body, digest, size = self.match
-        _need(capture["sourceUrl"] == self.url and capture["providerId"] == self.provider_fallback and
-              capture["sourceSha256"] == digest, "capture/source event differs")
+        if capture.get("sourceUrl") != self.url or capture.get("providerId") != self.provider_identity:
+            return None  # unproved official identity or nonmatching source URL
+        matches = [match for match in self.matches if match[3] == capture["sourceSha256"]]
+        if len(matches) != 1:
+            return None  # no unique exact captured body occurrence
+        name, key_name, body, digest, size = matches[0]
         self.proofs[name].recheck(self.exports/name, self.exports)
         self.proofs[key_name].recheck(self.exports/key_name, self.exports)
         raw = self._read(body, MAX_BODY, metadata=False)

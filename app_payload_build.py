@@ -915,6 +915,12 @@ def build_and_publish_dual(
 
     if revisions:
         if verified is not None:
+            # A verified existing immutable edition is not an initial offer
+            # augmentation opportunity. Preserve stock aliases; retry cannot
+            # recreate the short-lived original capture authority.
+            if offer_source is not None:
+                from app_payload_offer_journal import require_offer_source
+                require_offer_source(offer_source).recheck(exports_dir, day=run_date)
             from app_payload_revisions import publish_verified_aliases
             return publish_verified_aliases(
                 verified, repo=repo, run_date=run_date, need_latest=need_latest,

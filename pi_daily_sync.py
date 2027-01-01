@@ -935,12 +935,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             # Establish a genuinely empty, prospective initial-capture window
             # under the existing ingest lock, before the actual daily child.
             offer_capture_window = None
-            if (not manual and not args.date and not args.force and not getattr(args, "resume_same_day", False)
-                    and not getattr(args, "quality_recapture", False) and not args.final_gap_generation
-                    and run_date >= "2027-01-03"
-                    and run_date == datetime.now(ZoneInfo("Australia/Hobart")).date().isoformat()):
-                from app_payload_offer_journal import prepare_initial_capture_offer
-                offer_capture_window = prepare_initial_capture_offer(data_state_root(REPO_ROOT), run_date)
+            if run_date >= "2027-01-03":
+                from app_payload_offer_journal import prepare_stock_daily_offer
+                offer_capture_window = prepare_stock_daily_offer(data_state_root(REPO_ROOT), run_date, args, manual)
             dashboard_paused = pause_dashboard_for_ingest()
             try:
                 try:

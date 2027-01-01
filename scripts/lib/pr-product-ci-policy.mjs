@@ -110,7 +110,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": "adab5054ebeecb858bce220f3a0b87bd9122f640",
       "prior_mode": "100644",
-      "sha": "83eb16fd459c5df16d42a1a66c7d285ec7f70aea",
+      "sha": "757d742f9188ecfc1843fbfb89336e40e3d2c83a",
       "status": "modified",
       "type": "blob"
     },
@@ -118,7 +118,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": null,
       "prior_mode": null,
-      "sha": "13bfc563f2403ed3bcf50f77647a1ff1a0240b60",
+      "sha": "83253318c7f99238d6f8ab9957b617a807e4a64c",
       "status": "added",
       "type": "blob"
     },
@@ -134,7 +134,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": "00a5510e04a0e6a662cbd318743a96cec3988838",
       "prior_mode": "100644",
-      "sha": "fefeda5d6cdf51c33b0aa04fb61d3cb9b7ee7098",
+      "sha": "7e514f79ca53f0913ce5313825a3d97b8b434b19",
       "status": "modified",
       "type": "blob"
     }
@@ -361,6 +361,13 @@ const RETAINED_OFFER_ORDINARY_PRODUCT_PATHS = new Set([
   'app_payload_build.py', 'app_payload_offer_journal.py', 'pi_daily_sync.py',
 ]);
 
+// Superseded V3 postimages remain denied as fragments; only active bootstrap is admitted.
+const RETIRED_RETAINED_OFFER_POSTIMAGES = Object.freeze({
+  'app_payload_build.py':'83eb16fd459c5df16d42a1a66c7d285ec7f70aea',
+  'app_payload_offer_journal.py':'13bfc563f2403ed3bcf50f77647a1ff1a0240b60',
+  'pi_daily_sync.py':'fefeda5d6cdf51c33b0aa04fb61d3cb9b7ee7098',
+});
+
 export function requestsGenuinePiRoute(files) {
   const names=namesOf(files),a=GENUINE_PI_ADMISSION;
   // Exact reviewed retained-offer producer postimages cannot be introduced as
@@ -369,7 +376,7 @@ export function requestsGenuinePiRoute(files) {
   const retainedOfferFragment=files.some(file=>file&&typeof file==='object'&&
     file.status!=='removed'&&typeof file.sha==='string'&&
     [file.filename,file.previous_filename].some(path=>RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(path)&&
-      file.sha===a.bootstrapFiles[path]?.sha));
+      (file.sha===a.bootstrapFiles[path]?.sha||file.sha===RETIRED_RETAINED_OFFER_POSTIMAGES[path])));
   return requestsGenuinePiBootstrap(files) || retainedOfferFragment || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
     (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||(Object.hasOwn(a.bootstrapFiles,name)&&!CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)&&!RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(name))||Object.hasOwn(a.closure,name)));
 }
