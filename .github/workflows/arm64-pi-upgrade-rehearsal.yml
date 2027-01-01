@@ -133,9 +133,33 @@ jobs:
           # Observe the actual kernel topology as the same ordinary identity,
           # then make just that actual file inaccessible in a private unit.
           sudo -n -u "$ordinary" /usr/bin/python3 -I -B -c 'import os; from pathlib import Path; raise SystemExit(0 if os.geteuid()==1000 and Path("/sys/devices/system/node/online").read_text().strip() else 2)'
+          # UID1000 cannot traverse the runner account's home. Stage only the
+          # exact pinned launcher in a root-allocated, private two-level path.
+          gid="$(id -g "$ordinary")"; test "$gid" -gt 0
+          stage="$(sudo -n mktemp -d /tmp/ar-local-topology-source.XXXXXXXX)"
+          [[ "$stage" =~ ^/tmp/ar-local-topology-source\.[A-Za-z0-9]{8}$ ]]
+          test "$(sudo -n stat -c '%u:%g:%a' "$stage")" = '0:0:700'
+          source="$stage/source/pi_shared_task.py"
+          cleanup_stage() {
+            sudo -n rm -f -- "$source"
+            sudo -n rmdir -- "$stage/source" "$stage"
+          }
+          trap cleanup_stage EXIT
+          sudo -n install -d -o 1000 -g 0 -m 0500 "$stage/source"
+          sudo -n install -o 1000 -g 0 -m 0400 "$repo/pi_shared_task.py" "$source"
+          sudo -n chgrp "$gid" "$stage"
+          sudo -n chmod 0710 "$stage"
+          test "$(sudo -n stat -c '%u:%g:%a' "$stage")" = "0:$gid:710"
+          test "$(sudo -n stat -c '%u:%g:%a' "$stage/source")" = '1000:0:500'
+          test "$(sudo -n stat -c '%u:%g:%a:%h' "$source")" = '1000:0:400:1'
+          test "$(sudo -n -u "$ordinary" sha256sum "$source" | cut -d' ' -f1)" = 'c6a26ff2fe03884179c284518653405d4efb09e865b00e5c047f8cdcdda7db3c'
           host_namespace="$(readlink /proc/self/ns/mnt)"
-          sudo -n systemd-run --unit=ar-local-native-topology-read-admission --wait --collect --pipe --service-type=exec             --property=User="$ordinary" --property=RuntimeMaxSec=30 --property=KillMode=control-group             --property=NoNewPrivileges=yes --property=PrivateMounts=yes             --property=InaccessiblePaths=/sys/devices/system/node/online             /usr/bin/python3 -I -B - "$repo/pi_shared_task.py" "$host_namespace" <<'PY'
-          import contextlib, errno, importlib.util, io, json, os, sys
+          sudo -n systemd-run --unit=ar-local-native-topology-read-admission --wait --collect --pipe --service-type=exec \
+            --property=User="$ordinary" --property=RuntimeMaxSec=30 --property=KillMode=control-group \
+            --property=NoNewPrivileges=yes --property=PrivateMounts=yes \
+            --property=InaccessiblePaths=/sys/devices/system/node/online --property=ReadOnlyPaths="$stage/source" \
+            /usr/bin/python3 -I -B - "$source" "$host_namespace" <<'PY'
+          import contextlib, errno, hashlib, io, json, os, stat, sys, types
           from pathlib import Path
           def need(ok, message):
               if not ok:
@@ -149,10 +173,27 @@ jobs:
               observed_errno = error.errno
           else:
               raise SystemExit('HOLD: actual topology remains readable inside isolated namespace')
-          spec = importlib.util.spec_from_file_location('actual_scoped_launcher', sys.argv[1])
-          need(spec is not None and spec.loader is not None, 'exact target launcher source unavailable')
-          launcher = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(launcher)
+          source = Path(sys.argv[1])
+          directory = source.parent.stat(follow_symlinks=False)
+          need(stat.S_ISDIR(directory.st_mode) and directory.st_uid == 1000 and
+               directory.st_gid == 0 and stat.S_IMODE(directory.st_mode) == 0o500,
+               'private launcher source directory identity differs')
+          need(os.statvfs(source.parent).f_flag & os.ST_RDONLY, 'private launcher mount is not read-only')
+          with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source_file:
+              info = os.fstat(source_file.fileno())
+              need(stat.S_ISREG(info.st_mode) and info.st_uid == 1000 and info.st_gid == 0 and
+                   stat.S_IMODE(info.st_mode) == 0o400 and info.st_nlink == 1 and info.st_size == 10828,
+                   'private launcher source identity differs')
+              source_bytes = source_file.read(10829)
+          need(len(source_bytes) == 10828 and hashlib.sha256(source_bytes).hexdigest() ==
+               'c6a26ff2fe03884179c284518653405d4efb09e865b00e5c047f8cdcdda7db3c' and
+               hashlib.sha1(b'blob ' + str(len(source_bytes)).encode() + b'\0' + source_bytes).hexdigest() ==
+               '5296d6e549476fe9acd0873d3991a627dfd51dec',
+               'private launcher exact source bytes differ')
+          # Execute the verified bytes directly, never reopen a mutable path.
+          launcher = types.ModuleType('actual_scoped_launcher')
+          launcher.__file__ = str(source)
+          exec(compile(source_bytes, str(source), 'exec'), launcher.__dict__)
           try:
               launcher._scoped_numa_properties('upgrade-local-worker')
           except ValueError as error:
@@ -172,6 +213,9 @@ jobs:
                             'recovery':'ordinary_no_numa','warning':'observed',
                             'full_private_command_argv':'NOT_ASSESSED','live_pi':'NOT_ASSESSED'}))
           PY
+          test "$(sudo -n -u "$ordinary" sha256sum "$source" | cut -d' ' -f1)" = 'c6a26ff2fe03884179c284518653405d4efb09e865b00e5c047f8cdcdda7db3c'
+          cleanup_stage
+          trap - EXIT
           # Verify the host view is unchanged and no production or queue worker
           # has run. No private command or plan digest enters this runner.
           sudo -n -u "$ordinary" /usr/bin/python3 -I -B -c 'import os; from pathlib import Path; raise SystemExit(0 if os.geteuid()==1000 and Path("/sys/devices/system/node/online").read_text().strip() else 2)'
