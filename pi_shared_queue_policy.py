@@ -8,7 +8,7 @@ resource they can mutate. The reserved resource ``host`` excludes all jobs.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import re
 from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo
@@ -123,6 +123,22 @@ def _protected(now: datetime) -> tuple[bool, datetime]:
     if local >= start:
         start += timedelta(days=1)
     return critical, start
+
+
+def owner_canary_window(now: datetime) -> bool:
+    """Opt-in owner qualification must leave the whole 180s outside the quiet period."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        return False
+    local = now.astimezone(ZoneInfo("Australia/Hobart"))
+    start = local.replace(hour=0, minute=30, second=0, microsecond=0)
+    end = local.replace(hour=3, minute=30, second=0, microsecond=0)
+    if start <= local < end:
+        return False
+    if local >= end:
+        start += timedelta(days=1)
+    # Compare actual UTC elapsed time across timezone changes. Require strict
+    # clearance, not equality at the beginning of the protected interval.
+    return now.astimezone(timezone.utc) + timedelta(seconds=180) < start.astimezone(timezone.utc)
 
 
 def _protected_ingest(job: _Job) -> bool:
