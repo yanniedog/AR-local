@@ -84,6 +84,17 @@ export const GENUINE_PI_WORKFLOW = {
 };
 PRODUCT_CI_WORKFLOWS.push(GENUINE_PI_WORKFLOW);
 
+export const RETAINED_OFFER_BOOTSTRAP_PATHS = Object.freeze([
+  '.github/workflows/arm64-pi-upgrade-rehearsal.yml',
+  'app_payload_build.py',
+  'app_payload_details.py',
+  'app_payload_offer_evidence.py',
+  'app_payload_offer_journal.py',
+  'app_payload_offer_source.py',
+  'pi_cdr_quality_activate.py',
+  'pi_daily_sync.py',
+]);
+
 // Reviewed stable trust-root closure is separate from the tested candidate.
 // Do not self-authorize candidate workflow/launcher code. The current actual
 // bootstrap is restricted to this exact source map; actual native qualification and deployment remain separate.
@@ -92,17 +103,65 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
   bootstrapFiles: {
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
-      "prior_blob": "4daee5326b476b74c99e7dcc3e949a49c7dce2ca",
+      "prior_blob": "a07974fb7872d334e6b55afc427f589884942a7a",
       "prior_mode": "100644",
-      "sha": "a07974fb7872d334e6b55afc427f589884942a7a",
+      "sha": "b59b5bc1705319ae30c62233e36fcffe8a2a6cab",
       "status": "modified",
       "type": "blob"
     },
-    "pi_code_first_publication_hold.py": {
+    "app_payload_build.py": {
       "mode": "100644",
-      "prior_blob": "f2e12885b48fc72c53fcc5d59409aac097802ff3",
+      "prior_blob": "adab5054ebeecb858bce220f3a0b87bd9122f640",
       "prior_mode": "100644",
-      "sha": "eb84afb83427b4137579a6612c92d616a519590c",
+      "sha": "4dbf22f07053d9370c9b4883b1142982cf0ee39f",
+      "status": "modified",
+      "type": "blob"
+    },
+    "app_payload_details.py": {
+      "mode": "100644",
+      "prior_blob": "281eec17cc8ccf69e22127a5b17585ce010ae844",
+      "prior_mode": "100644",
+      "sha": "9276fce74d58e949da886f0fe72531b7110b9acd",
+      "status": "modified",
+      "type": "blob"
+    },
+    "app_payload_offer_evidence.py": {
+      "mode": "100644",
+      "prior_blob": "8738b772d1b91416ea5d737fcab28ae533050384",
+      "prior_mode": "100644",
+      "sha": "0a7cc529dedbade6e7ff7ffd60cfb80343be5116",
+      "status": "modified",
+      "type": "blob"
+    },
+    "app_payload_offer_journal.py": {
+      "mode": "100644",
+      "prior_blob": null,
+      "prior_mode": null,
+      "sha": "8f5316804f821c3d31d50f6e4f2ab5dbbfe8bfe7",
+      "status": "added",
+      "type": "blob"
+    },
+    "app_payload_offer_source.py": {
+      "mode": "100644",
+      "prior_blob": "260b8464a43e3b532aece3e9d73df4cd671dc8f5",
+      "prior_mode": "100644",
+      "sha": "481beccc784189e9ed1fd9218d2adad3ed8bc76d",
+      "status": "modified",
+      "type": "blob"
+    },
+    "pi_cdr_quality_activate.py": {
+      "mode": "100644",
+      "prior_blob": "05e88bf0959610b1bbfdb5bbd61625ae50949bc1",
+      "prior_mode": "100644",
+      "sha": "23e8889dab6c6c5d1148007c86dfdcdbda3995e1",
+      "status": "modified",
+      "type": "blob"
+    },
+    "pi_daily_sync.py": {
+      "mode": "100644",
+      "prior_blob": "00a5510e04a0e6a662cbd318743a96cec3988838",
+      "prior_mode": "100644",
+      "sha": "fefeda5d6cdf51c33b0aa04fb61d3cb9b7ee7098",
       "status": "modified",
       "type": "blob"
     }
@@ -117,7 +176,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "a07974fb7872d334e6b55afc427f589884942a7a"
+      "sha": "b59b5bc1705319ae30c62233e36fcffe8a2a6cab"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
@@ -162,7 +221,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     "pi_cdr_quality_activate.py": {
       "mode": "100644",
       "type": "blob",
-      "sha": "05e88bf0959610b1bbfdb5bbd61625ae50949bc1"
+      "sha": "23e8889dab6c6c5d1148007c86dfdcdbda3995e1"
     },
     "pi_cdr_quality_activate_checks.py": {
       "mode": "100644",
@@ -322,10 +381,24 @@ const CODE_FIRST_ORDINARY_PRODUCT_PATHS = new Set([
   'pi_product_evidence_retry.py', 'pi_publication_retry.py', 'publication_status.py',
 ]);
 
+// These six exact retained-offer producer paths already have ordinary app-ci
+// routing outside the complete reviewed migration. Bootstrap membership alone
+// must not turn standalone producer maintenance into a genuine Pi route.
+const RETAINED_OFFER_ORDINARY_PRODUCT_PATHS = new Set([
+  'app_payload_build.py', 'app_payload_details.py', 'app_payload_offer_evidence.py',
+  'app_payload_offer_journal.py', 'app_payload_offer_source.py', 'pi_daily_sync.py',
+]);
+
 export function requestsGenuinePiRoute(files) {
   const names=namesOf(files),a=GENUINE_PI_ADMISSION;
-  return requestsGenuinePiBootstrap(files) || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
-    (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||(Object.hasOwn(a.bootstrapFiles,name)&&!CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name))||Object.hasOwn(a.closure,name)));
+  // Exact reviewed retained-offer producer postimages cannot be introduced as
+  // an ordinary fragment of the coordinated migration. Other ordinary hashes
+  // retain their existing CI route; deleted files have no candidate postimage.
+  const retainedOfferFragment=files.some(file=>file&&typeof file==='object'&&
+    file.status!=='removed'&&RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(file.filename)&&
+    typeof file.sha==='string'&&file.sha===a.bootstrapFiles[file.filename]?.sha);
+  return requestsGenuinePiBootstrap(files) || retainedOfferFragment || names.some(name=>name!==APP_CI_MIGRATION_PATH &&
+    (GENUINE_PI_PATHS.some(pattern=>pathMatches(name,pattern))||a.ordinaryPaths.some(pattern=>pathMatches(name,pattern))||(Object.hasOwn(a.bootstrapFiles,name)&&!CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)&&!RETAINED_OFFER_ORDINARY_PRODUCT_PATHS.has(name))||Object.hasOwn(a.closure,name)));
 }
 export function requestsGenuinePiBootstrap(files) {
   const expected=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles);
@@ -386,6 +459,14 @@ export function getApplicableProductCi(files,evidence) {
       (names.includes('pi_shared_task.py') || names.includes('pi_code_first_publication_hold.py'))) {
     if(!ordinary.some(workflow=>workflow.name==='app-ci'))
       throw new Error('Exact paired migration must trigger ordinary app-ci; no genuine-only fallback');
+    return [...ordinary,GENUINE_PI_WORKFLOW];
+  }
+  // Exact retained-offer migration only: seven source files plus its pinned
+  // workflow. Actual producer CI and native ARM evidence both remain mandatory.
+  if(requestsGenuinePiBootstrap(files) && names.length===RETAINED_OFFER_BOOTSTRAP_PATHS.length &&
+      RETAINED_OFFER_BOOTSTRAP_PATHS.every(path=>names.includes(path))) {
+    if(!['app-ci','pr-closeout-ci'].every(name=>ordinary.some(workflow=>workflow.name===name)))
+      throw new Error('Exact retained-offer migration must trigger both ordinary producer and closeout CI');
     return [...ordinary,GENUINE_PI_WORKFLOW];
   }
   if(requestsGenuinePiBootstrap(files) && names.includes('pi_code_first_publication_hold.py') && names.some(name=>CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)))
