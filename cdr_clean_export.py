@@ -361,6 +361,7 @@ def append_bank_details(
     dataset: Dict[str, List[Dict[str, Any]]],
     base: Mapping[str, str],
     rec: Mapping[str, Any],
+    *, pnb15_capture=None, pnb15_source=None,
 ) -> None:
     wanted = {"Mortgage": {"lending"}, "Savings": {"deposit"}, "TD": {"deposit"}}.get(base.get("dataset", ""), {"deposit", "lending"})
     product_lvr_constraints: List[Dict[str, Any]] = []
@@ -404,6 +405,11 @@ def append_bank_details(
                 rate_row["public_rate_disposition"] = WITHDRAWAL_PENALTY_DISPOSITION
             else:
                 rate_row["public_rate_disposition"] = legacy_disposition(item, family, rate_row["rate"])
+            pnb15_evidence = None
+            if pnb15_capture is not None:
+                from cdr_term_deposit_normalize import _pnb15_rate_evidence
+                pnb15_evidence = _pnb15_rate_evidence(pnb15_capture, pnb15_source, rec, base, family,
+                                                      idx, source_index, item, cleaned)
             ribbons = ribbon_columns_for_bank_rate_row(
                 base.get("dataset") or "",
                 family,
@@ -411,6 +417,7 @@ def append_bank_details(
                 cleaned,
                 product_lvr_constraints=product_lvr_constraints if family == "lending" else None,
                 product_eligibility=as_items(rec.get("eligibility")),
+                **({"pnb15_evidence": pnb15_evidence} if pnb15_evidence is not None else {}),
             )
             rate_row.update(ribbons)
             dataset["rates"].append(rate_row)
@@ -497,7 +504,9 @@ def load_provider_dimensions(banks_root: Path) -> List[Dict[str, str]]:
     return rows
 
 
-def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
+def parse_banks_run(run_root: Path, *, facts_sink=None, pnb15_capture=None) -> Dict[str, Any]:
+    from cdr_term_deposit_normalize import _pnb15_capture_matches
+    pnb15_prospective = pnb15_capture is not None and _pnb15_capture_matches(pnb15_capture, run_root)
     banks_root = run_root / "banks"
     dataset: Dict[str, Any] = {
         "generated_at": utc_now(),
@@ -571,7 +580,8 @@ def parse_banks_run(run_root: Path, *, facts_sink=None) -> Dict[str, Any]:
             product['rate_conditions_json'] = encode_rate_conditions(conditions).decode('utf-8')
         dataset["products"].append(product)
         first_rate = len(dataset["rates"])
-        append_bank_details(dataset, base, rec)
+        append_bank_details(dataset, base, rec, **({"pnb15_capture": pnb15_capture, "pnb15_source": source}
+            if pnb15_prospective and base.get("product_key") == "P&N Bank|15|TERM_DEPOSITS|TD 36-60 Mth (Qrt Int)" else {}))
         if base["provider"] == "Traditional Credit Union" and base["dataset"] == "Savings":
             from cdr_tcu_balance_scope import annotate_rates
             pricing_source = json.loads(product['public_pricing_source_json'])

@@ -747,6 +747,7 @@ def ribbon_columns_for_bank_rate_row(
     *,
     product_lvr_constraints: Optional[List[Mapping[str, Any]]] = None,
     product_eligibility: Optional[List[Mapping[str, Any]]] = None,
+    pnb15_evidence=None,
 ) -> Dict[str, Any]:
     """Return discrete ribbon-aligned columns merged into export bank rate rows."""
     from cdr_taxonomy import (
@@ -888,6 +889,7 @@ def ribbon_columns_for_bank_rate_row(
         payment_text = str(cleaned_item.get("additionalInfo") or "")
         interest_payment = normalize_term_deposit_interest_payment(
             cleaned_item, term_m, product_description=flat_base.get("description") or "",
+            **({"pnb15_evidence": pnb15_evidence} if pnb15_evidence is not None else {}),
         )
         deposit_rate_display = str(
             cleaned_item.get("depositRateType")

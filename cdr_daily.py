@@ -450,6 +450,7 @@ def run_once(args: argparse.Namespace) -> int:
     automatic_pi_stage = is_raspberry_pi() and not args.no_ram_stage
     persistent_output_stage = automatic_pi_stage and not args.ram_stage
     state_dir = (args.state.expanduser().resolve() if args.state else data_state_root(script_dir))
+    configured_ram_root = args.ram_root.expanduser().resolve()
     if persistent_output_stage:
         args.ram_root = select_capture_stage(args.ram_root, persistent_runs_root, date)
     marker = marker_path(state_dir, date)
@@ -459,6 +460,11 @@ def run_once(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ERROR: unsafe finalization layout: {exc}", file=sys.stderr)
         return 2
+    pnb15_capture = None
+    if date >= "2027-01-02":
+        from cdr_term_deposit_normalize import _prepare_pnb15_capture
+        pnb15_capture = _prepare_pnb15_capture(script_dir, state_dir, persistent_runs_root,
+            args.ram_root.expanduser().resolve(), configured_ram_root, date, args)
     state_dir.mkdir(parents=True, exist_ok=True)
     finish_verified_stage_cleanups(args, state_dir, persistent_runs_root)
     reuse_plan = None
@@ -633,6 +639,8 @@ def run_once(args: argparse.Namespace) -> int:
         else:
             run_ingest(script_dir, out_dir, date, extra_args)
 
+    if is_revision or reuse_plan is not None or not automatic_pi_stage:
+        pnb15_capture = None
     use_ram_stage = args.ram_stage or automatic_pi_stage
     ram_cleanup_paths: Optional[tuple[Path, Path]] = None
     staged_exports_to_install: Optional[Path] = None
@@ -670,12 +678,16 @@ def run_once(args: argparse.Namespace) -> int:
             # staged_exports is the persistent .daily-export-stage on the Pi
             # (--ram-stage on a dev box keeps it in RAM, where nothing can help).
             preserve_attempt_evidence(staged_runs / date, staged_exports)
+        if pnb15_capture is not None:
+            from cdr_term_deposit_normalize import _complete_pnb15_capture
+            pnb15_capture = _complete_pnb15_capture(pnb15_capture, staged_run)
         result = build_outputs(
             staged_runs / date,
             staged_exports,
             args.db,
             previous_run_root=previous_run_root,
             replay_parent=persistent_runs_root.parent / '.daily-replay-stage',
+            **({"pnb15_capture": pnb15_capture} if pnb15_capture is not None else {}),
         )
         promotion = persist_ingest_status(staged_runs / date, staged_exports)
         if promotion is not None:
@@ -705,6 +717,7 @@ def run_once(args: argparse.Namespace) -> int:
             args.db,
             previous_run_root=previous_run_root,
             replay_parent=persistent_runs_root.parent / '.daily-replay-stage',
+
         )
         promotion = persist_ingest_status(run_root / date, target_export_root)
         if promotion is not None:
