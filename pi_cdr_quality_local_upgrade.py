@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pi_cdr_quality_activate as D
 from pi_cdr_quality_activate_evidence import checked,read,record,sha,source_acceptance
 from pi_cdr_quality_runtime_state import require_controls,require_predecessor
-from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head
+from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head, qualification_plan, continuation_state
 from pi_cdr_quality_read_io import require_dropbehind_reads
 from pi_cdr_quality_local_checkout import PRODUCTION,SITE,local_checkout_owner,local_checkout,local_readback,local_switch_paths,local_recover_partial,private_read,private_write
 from tools.pi_upgrade.prepare_release_input import prepare,map_digest
@@ -184,28 +184,28 @@ def validate_canary(plan,source,operation,path):
         reviewed=checked(disposition)
         need(reviewed==source/'docs/evidence/cdr-quality-20260912/historical-dispositions.json'
              and D.source_files(source).get(reviewed.relative_to(source).as_posix())==disposition['sha256'],'historical disposition is not exact reviewed source')
-    minutes,runtime=canary_budget(plan)
+    minutes,runtime=canary_budget(plan);qualified=qualification_plan(plan);qualified_source=Path(qualified['source_root'])
     canary=read(path)
     queue=private_read(operation/'canary-queue.json');binding=queue['binding']
     need(queue.get('schema')=='ar-local-owner-canary-queue-v1' and queue.get('canary_sha256')==sha(path)
-         and queue.get('scope_sha256')==canary_scope(plan,source,operation) and binding.get('max_runtime')==runtime and canary.get('canary_minutes')==minutes,'actual admitted canary queue/duration proof differs')
+         and queue.get('scope_sha256')==canary_scope(qualified,qualified_source,operation) and binding.get('max_runtime')==runtime and canary.get('canary_minutes')==minutes,'actual admitted canary queue/duration proof differs')
     native_terminal(binding['unit']);claims=private_read(QUEUE_STATE)
     need(isinstance(claims.get('jobs'),list) and not any(j.get('unit')==binding['unit'] for j in claims['jobs']),'actual completed canary queue claim retained')
-    child=actual_canary_child(plan,source,operation,deadline=time.monotonic()+10)
+    child=actual_canary_child(qualified,qualified_source,operation,deadline=time.monotonic()+10)
     need(child is not None and child['unit']==queue['child']['unit'],'actual canary child closure differs')
-    need(canary.get('schema')=='ar-local-quality-local-canary-v1' and canary.get('result')=='PASS_GENUINE_RETAINED_SOURCE' and canary.get('target_commit')==plan['target_commit'] and 'tests' not in canary,'genuine retained-source canary unavailable')
+    need(canary.get('schema')=='ar-local-quality-local-canary-v1' and canary.get('result')=='PASS_GENUINE_RETAINED_SOURCE' and canary.get('target_commit')==qualified['target_commit'] and 'tests' not in canary,'genuine retained-source canary unavailable')
     need(canary.get('window_authorization')==plan.get('window_authorization') and canary.get('dispositions')==(read(checked(disposition)) if disposition else {}),'canary window or reviewed dispositions differ')
     from pi_cdr_quality_resources import require_receipt
-    res=read(checked(canary['resources']));require_receipt(res,expected_operation=operation,expected_commit=plan['target_commit'],expected_profile=canary['pressure_profile'],expected_canary_minutes=canary['canary_minutes'],record_host_swap_out=True)
-    cmd=res.get('command',[]);need(bool(cmd) and cmd[0]==interpreter_binding()['path'] and '--local-only' in cmd and 'canary-worker' in cmd and str(source/'pi_cdr_quality_activate.py') in cmd,'actual resource receipt does not bind genuine worker/interpreter')
-    need(D.clean_commit(source)==plan['target_commit'] and D.source_files(source)==canary['source_files'] and D.protected_files(DATA)==canary['protected_files'],'actual source/protected observation changed')
-    require_controls(DATA,canary['publication_controls'],canary['rollback_contract']);require_predecessor(PRODUCTION,canary['rollback_contract'])
+    res=read(checked(canary['resources']));require_receipt(res,expected_operation=operation,expected_commit=qualified['target_commit'],expected_profile=canary['pressure_profile'],expected_canary_minutes=canary['canary_minutes'],record_host_swap_out=True)
+    cmd=res.get('command',[]);need(bool(cmd) and cmd[0]==interpreter_binding()['path'] and '--local-only' in cmd and 'canary-worker' in cmd and str(qualified_source/'pi_cdr_quality_activate.py') in cmd,'actual resource receipt does not bind genuine worker/interpreter')
+    need(D.clean_commit(source)==plan['target_commit'] and D.protected_files(DATA)==canary['protected_files'],'actual source/protected observation changed')
+    candidate_files,controls=continuation_state(plan,source,operation,canary);require_controls(DATA,controls,canary['rollback_contract']);require_predecessor(PRODUCTION,canary['rollback_contract'])
     source_acceptance(read(checked(canary['source_audit'])),canary['generation_id'],canary['dispositions'])
     manifest=read(checked(canary['candidate_manifest']))
     from app_payload_revisions_state import validate_manifest
     validate_manifest(manifest,checked(canary['candidate_manifest']).parent)
     need(manifest.get('run_date')==canary['run_date'] and manifest.get('source_observation',{}).get('generation_id')==canary['generation_id'],'actual private candidate observation differs')
-    return canary,manifest
+    return canary,manifest,candidate_files,controls
 
 def genuine_acceptance(plan,canary,payload):
     from pi_cdr_quality_activate_checks import producer_review_checks,private_app_payload_checks,merged_pr,raw
@@ -233,7 +233,7 @@ def genuine_acceptance(plan,canary,payload):
     need(len(receipts)==1,'unique actual native receipt required');native=receipts[0]
     need(native.get('result')=='PASS_ACTUAL_NATIVE_PRIMITIVE_ONLY' and native.get('target')==head and native.get('previous')==plan['previous_commit'] and native.get('partial_prefix_branch_observed') is True and native.get('resources',{}).get('result')=='PASS','actual interrupted rollback proof missing')
     app=read(checked(plan['app']))
-    need(app.get('result')=='PASS' and app.get('producer_commit')==plan['target_commit'] and app.get('revision_protocol')==1 and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],'actual private app candidate binding missing')
+    need(app.get('result')=='PASS' and app.get('producer_commit')==qualification_plan(plan)['target_commit'] and app.get('revision_protocol')==1 and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],'actual private app candidate binding missing')
     merged_pr(raw(app['pull_request']),'yanniedog/AR-app',app['app_commit'])
     private_app_payload_checks(app,canary)
     import genuine_app
@@ -460,9 +460,9 @@ def validate_action(manifest,source,site_source,operation):
     need(created.tzinfo is not None and expires.tzinfo is not None and created<=now<expires and expires-created<=timedelta(hours=6)
          and expires<=deadline(now,extension),'local activation lifetime/window differs')
     p=checked(manifest['canary']);need(p==operation/'canary.json','exact local canary path differs')
-    canary,payload=validate_canary(manifest,source,operation,p)
-    need(canary['source_files']==manifest['maps']['producer_candidate'] and D.source_files(site_source)==manifest['maps']['site_candidate']
-         and all(canary[k]==manifest[k] for k in ('protected_files','publication_controls','rollback_contract')),'local activation differs from actual canary/source')
+    canary,payload,candidate_files,controls=validate_canary(manifest,source,operation,p)
+    need(candidate_files==manifest['maps']['producer_candidate'] and controls==manifest['publication_controls'] and D.source_files(site_source)==manifest['maps']['site_candidate']
+         and all(canary[k]==manifest[k] for k in ('protected_files','rollback_contract')),'local activation differs from actual canary/source')
     genuine_acceptance(manifest,canary,payload)
     verify_recovery(manifest,operation)
 
@@ -564,7 +564,7 @@ def terminal_record(manifest,result,target,site,work,*,daily,public_head=None):
     if code_first(manifest) and result=='PASS':status='CODE_FIRST_PENDING_SHIPPING_READER'
     return {'result':result,'execution_status':status,
             **({'publication_hold':manifest['publication_hold'], 'shipping_reader_status':'NOT_ASSESSED',
-                'retained_public_head':public_head,
+                'retained_public_head':public_head,'qualification_continuation':manifest.get('code_first_continuation'),
                 'publication_status':'HELD_NEW_CODE' if result=='PASS' else 'PREDECESSOR_RESTORED_OLD_CODE_NOT_QUARANTINED' if result=='RECOVERED' else 'NO_SWITCH_OLD_CODE_NOT_QUARANTINED'} if code_first(manifest) else {}),'target_commit':target,'site_commit':site,
             'candidate_code_sha':manifest['target_commit'],'controlled':manifest['controlled'],
             'operator':manifest['operator'],'started_at':manifest['created_at'],'completed_at':datetime.now(timezone.utc).isoformat(),
@@ -862,7 +862,7 @@ def controlled_authority(plan,source,*,recovery=False):
     changed=set(D.git(source,'diff','--name-only',CODE_FIRST_BASE,plan['target_commit']).splitlines())
     need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}, 'code-first amendment source paths differ from reviewed scope')
     need(plan.get('operator')=='pi','ordinary owner operator identity required')
-    return control,[plan['owner_scope_authorization']]
+    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])
 
 def queue_attempts(operation,manifest_path):
     entries=sorted(operation.glob('queue-attempt-*.json'));need(len(entries)<=16,'actual queue attempt journal exceeds bound')
@@ -914,19 +914,19 @@ def prepare_local_worker(path):
     need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
     control,deviations=controlled_authority(plan,source)
     need(D.clean_commit(PRODUCTION)==plan['previous_commit'] and D.clean_commit(SITE)==plan['site_previous_commit'],'actual deployed predecessor differs')
-    canary,payload=validate_canary(plan,source,operation,operation/'canary.json')
+    canary,payload,candidate_files,controls=validate_canary(plan,source,operation,operation/'canary.json')
     ci=read(checked(plan['ci']));app=read(checked(plan['app']))
     need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
-         and app.get('producer_commit')==plan['target_commit'] and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],
+         and app.get('producer_commit')==qualification_plan(plan)['target_commit'] and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],
          'actual exact producer/app evidence not yet available')
-    maps={'producer_candidate':canary['source_files'],'producer_predecessor':D.source_files(PRODUCTION),'site_candidate':D.source_files(site_source),'site_predecessor':D.source_files(SITE)}
+    maps={'producer_candidate':candidate_files,'producer_predecessor':D.source_files(PRODUCTION),'site_candidate':D.source_files(site_source),'site_predecessor':D.source_files(SITE)}
     need(maps['producer_candidate'].get('state/pi-dashboard-dom.html')==maps['producer_predecessor'].get('state/pi-dashboard-dom.html') and not any(n.startswith('state/') and n!='state/pi-dashboard-dom.html' for n in maps['producer_candidate']),'candidate changes actual ignored state boundary')
     recovery=recovery_refs(plan,source,site_source,operation,maps)
     from pi_cdr_quality_window import deadline
     extension=D.operation_guard(DATA,PRODUCTION,plan.get('window_authorization'),plan['target_commit'],operation,'quality-seal')
     created=datetime.now(timezone.utc);expires=min(created+timedelta(hours=6),deadline(created,extension));need(expires>created,'actual activation window expired')
     manifest={**plan,'schema':'ar-local-owner-local-activation-v1','plan_sha256':sha(path),'maps':maps,'code_recovery':recovery,
-              'protected_files':canary['protected_files'],'publication_controls':canary['publication_controls'],'rollback_contract':canary['rollback_contract'],
+              'protected_files':canary['protected_files'],'publication_controls':controls,'rollback_contract':canary['rollback_contract'],
               'canary':record(operation/'canary.json'),'interpreter':interpreter_binding(),'created_at':created.isoformat(),'expires_at':expires.isoformat(),
               'controlled':control,'deviations':deviations,'preparation_queue':binding,'preparation_command':[sys.executable,*sys.argv],'command':[sys.executable,'-B',str(source/'pi_cdr_quality_activate.py'),'upgrade-local','--plan',str(path)]}
     body=(json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode();digest=hashlib.sha256(body).hexdigest()
@@ -969,7 +969,7 @@ def dispatch(command,path):
         # inventory and all bundle builds run inside the admitted task.
         ci=read(checked(plan['ci']));app=read(checked(plan['app']))
         need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
-             and app.get('producer_commit')==plan['target_commit'],'actual exact producer/app evidence not yet available')
+             and app.get('producer_commit')==qualification_plan(plan)['target_commit'],'actual exact producer/app evidence not yet available')
         manifest_path,manifest=queue_prepare(plan,source,operation,path)
     work=operation/'transaction';terminal=terminal_path(work)
     prior=latest_attempt(operation,manifest_path)
