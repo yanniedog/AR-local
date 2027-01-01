@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pi_cdr_quality_activate as D
 from pi_cdr_quality_activate_evidence import checked,read,record,sha,source_acceptance
 from pi_cdr_quality_runtime_state import require_controls,require_predecessor
-from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head, qualification_plan, continuation_state, qualification_operation, require_prior_smoke_recovery, check_macro_read_sidecars, macro_durable_snapshot
+from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head, qualification_plan, continuation_state, qualification_operation, require_prior_smoke_recovery, check_macro_read_sidecars, macro_durable_snapshot, record_native_start_failure
 from pi_cdr_quality_read_io import require_dropbehind_reads
 from pi_cdr_quality_local_checkout import PRODUCTION,SITE,local_checkout_owner,local_checkout,local_readback,local_switch_paths,local_recover_partial,private_read,private_write
 from tools.pi_upgrade.prepare_release_input import prepare,map_digest
@@ -409,7 +409,9 @@ def recovery_lease(work,role):
 @contextmanager
 def native_backend(context,role):
     binding=actual_queue_binding(idle=True)
-    monitor=Observer(binding).start()
+    monitor=Observer(binding)
+    try:monitor.start()
+    except BaseException as error:record_native_start_failure(context['work'],monitor,error);raise
     def guard():
         lease(role,context['work']);monitor.check()
         need(actual_queue_binding()==binding,'actual exclusive queue changed during checkout')
@@ -656,10 +658,10 @@ def activation_worker(path,recover=False):
             phase='pre-switch-smoke'
             D.smoke(source,operation=work,phase='pre-switch',commit=manifest['target_commit'],files=manifest['maps']['producer_candidate'])
             protected(manifest,macro);D.activation_admission(manifest)
-            private_write(work/'switch-intent.json',{'target':manifest['target_commit'],'site_target':manifest['site_target_commit']})
-            phase='paired-switch'
-            service_action(work,'stop','ar-local-dashboard.service')
+            phase='pre-native-resource-admission'
             with native_backend(context,role) as backend:
+                backend.guard();private_write(work/'switch-intent.json',{'target':manifest['target_commit'],'site_target':manifest['site_target_commit']})
+                phase='paired-switch';service_action(work,'stop','ar-local-dashboard.service')
                 if manifest['site_target_commit']!=manifest['site_previous_commit']:
                     local_checkout(context,backend,SITE,'site_candidate',manifest['site_target_commit'],'forward-site')
                 local_checkout(context,backend,PRODUCTION,'producer_candidate',manifest['target_commit'],'forward-producer')
@@ -860,7 +862,7 @@ def controlled_authority(plan,source,*,recovery=False):
     changed=set(D.git(source,'diff','--name-only',CODE_FIRST_BASE,plan['target_commit']).splitlines())
     need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}, 'code-first amendment source paths differ from reviewed scope')
     need(plan.get('operator')=='pi','ordinary owner operator identity required')
-    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])+([plan['code_first_smoke_retry']] if plan.get('code_first_smoke_retry') else [])+([plan['code_first_lease_retry']] if plan.get('code_first_lease_retry') else [])
+    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])+([plan['code_first_smoke_retry']] if plan.get('code_first_smoke_retry') else [])+([plan['code_first_lease_retry']] if plan.get('code_first_lease_retry') else [])+([plan['code_first_resource_retry']] if plan.get('code_first_resource_retry') else [])
 
 def queue_attempts(operation,manifest_path):
     entries=sorted(operation.glob('queue-attempt-*.json'));need(len(entries)<=16,'actual queue attempt journal exceeds bound')
