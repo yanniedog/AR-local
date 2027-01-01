@@ -3,7 +3,231 @@ from __future__ import annotations
 
 import math
 import re
+import hashlib
+import json
+import os
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
 from typing import Any, Mapping, Optional
+
+_PNB15_AUTHORITY = object()
+_PNB15_KEY = "P&N Bank|15|TERM_DEPOSITS|TD 36-60 Mth (Qrt Int)"
+_PNB15_RAW_SHA = "7c40eb79046a815c29c80385e58ee3c48bdcb2a37133baba1da9ef5b038d251d"
+_PNB15_RECORD_SHA = "f1c81d2a4285dfc14c901505d5483a432b49b6152b536c5d6b316e440e839bc7"
+def _pnb15_day(stamp):
+    return stamp.astimezone(ZoneInfo("Australia/Hobart")).date().isoformat()
+
+
+def _pnb15_now():
+    return datetime.now(timezone.utc)
+
+
+def _pnb15_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def _pnb15_proc_bytes(path):
+    with path.open("rb") as stream:
+        raw = stream.read(65537)
+    if not raw or len(raw) > 65536:
+        raise ValueError("unbounded or absent stock process evidence")
+    return raw
+
+
+def _pnb15_stock_owner(repo, state):
+    """Read only the genuine stock queue/parent and its live ingest lock."""
+    from pi_cdr_quality_digest import read_digest
+    parent = os.getppid()
+    proc = Path("/proc") / str(parent)
+    argv = _pnb15_proc_bytes(proc / "cmdline").decode().rstrip("\0").split("\0")
+    if (len(argv) != 4 or Path(argv[0]).resolve() != Path("/usr/bin/python3").resolve()
+            or argv[1:] != [str(repo / "pi_daily_sync.py"), "--banks-only", "--skip-git-sync"]
+            or (proc / "cwd").resolve(strict=True) != repo):
+        raise ValueError("not the ordinary daily parent")
+    # The shared queue child remains in the actual scheduled service cgroup.
+    cgroup = _pnb15_proc_bytes(Path("/proc/self/cgroup")).decode()
+    if (cgroup != _pnb15_proc_bytes(proc / "cgroup").decode() or not any(
+            "ar-local-daily.service" in line.split(":", 2)[-1].split("/")
+            for line in cgroup.splitlines())):
+        raise ValueError("not the stock scheduled daily unit")
+    parent_stat = _pnb15_proc_bytes(proc / "stat").decode().rsplit(")", 1)[1].strip().split()
+    if len(parent_stat) <= 19:
+        raise ValueError("stock parent stat incomplete")
+    queue = Path("/proc") / str(int(parent_stat[1]))
+    queue_argv = _pnb15_proc_bytes(queue / "cmdline").decode().rstrip("\0").split("\0")
+    if (len(queue_argv) < 2 or Path(queue_argv[0]).resolve() != Path("/usr/bin/python3").resolve()
+            or queue_argv[1:] != ["/usr/local/lib/shared-pi-queue/pi_shared_queue.py", "run",
+                "--project", "ar-local", "--resource", "ar-local", "--mode", "exclusive",
+                "--cpu-slots", "3", "--wait-timeout", "21600", "--max-runtime", "21600",
+                "--", "/usr/bin/python3", str(repo / "pi_daily_sync.py"), "--banks-only", "--skip-git-sync"]
+            or _pnb15_proc_bytes(queue / "cgroup").decode() != cgroup):
+        raise ValueError("stock exclusive queue owner not established")
+    lock = state / "daily-ingest.lock"
+    uid = os.getuid()
+    before = lock.lstat()
+    if proc.stat().st_uid != uid or queue.stat().st_uid != uid or before.st_uid != uid:
+        raise ValueError("stock queue/parent/lock owner differs")
+    proof, body = read_digest(lock, root=state, capture=True, max_bytes=16384)
+    if ((before.st_dev, before.st_ino) != proof.identity[:2]
+            or before.st_ctime_ns != proof.identity[-1]):
+        raise ValueError("daily lock owner observation is not descriptor-bound")
+    boot = _pnb15_proc_bytes(Path("/proc/sys/kernel/random/boot_id")).decode().strip()
+    if body != f"pid={parent}\nrole=ingest\nboot_id={boot}\n".encode():
+        raise ValueError("daily ingest lock does not belong to the parent")
+    # Confirm the very lock inode is held by the real live parent, not a stale
+    # PID text record. Scope is read-only and bounded; no lock manipulation.
+    found = False
+    with os.scandir(proc / "fd") as entries:
+        for index, entry in enumerate(entries):
+            if index >= 128:
+                raise ValueError("parent descriptor inventory exceeds bound")
+            try:
+                info = entry.stat(follow_symlinks=True)
+            except FileNotFoundError:
+                continue
+            if (info.st_dev, info.st_ino) == proof.identity[:2]:
+                found = True
+                break
+    if not found or os.getppid() != parent:
+        raise ValueError("daily parent is not holding the exact lock inode")
+    proof.recheck(lock, state)
+    after = lock.lstat()
+    if (after.st_uid != uid or (after.st_dev, after.st_ino) != proof.identity[:2]
+            or after.st_ctime_ns != proof.identity[-1] or proc.stat().st_uid != uid or queue.stat().st_uid != uid):
+        raise ValueError("stock owner changed during lock verification")
+    # Each fresh read proves the exact regular descriptor and stable enclosing
+    # directories. The stock child may legitimately update the state directory
+    # mtime while producing evidence; retain stable ancestor identity, not that mtime.
+    stable_ancestors = tuple((path, identity[:3]) for path, identity in proof.ancestors)
+    return parent, parent_stat[19], str(queue), uid, proof.sha256, proof.size, proof.identity, stable_ancestors
+
+
+@dataclass(frozen=True)
+class _PNB15Capture:
+    authority: object
+    repo: Path
+    state: Path
+    raw_root: Path
+    day: str
+    started: datetime
+    owner: tuple
+    completed: Optional[datetime] = None
+
+    def matches(self, run_root):
+        return (self.authority is _PNB15_AUTHORITY and self.completed is not None
+                and self.started <= self.completed
+                and _pnb15_day(self.started) == self.day
+                and _pnb15_day(self.completed) == self.day
+                and Path(run_root).absolute() == self.raw_root)
+
+
+def _prepare_pnb15_capture(repo, state, runs, ram_root, configured_ram_root, day, args):
+    """Prior to cleanup: only the actual scheduled initial stock child."""
+    from ar_local_pi_runtime import data_runs_root, data_state_root, default_ram_root, is_raspberry_pi
+    from ar_local_launcher_constants import DAILY_WORKER_COUNT
+    try:
+        repo, state, runs, ram_root = map(Path, (repo, state, runs, ram_root))
+        started = _pnb15_now()
+        if (not is_raspberry_pi() or _pnb15_day(started) != day
+                or day < "2027-01-02" or args.date is not None or args.force or args.resume_same_day
+                or args.final_gap_generation or args.final_gap_reservation or args.daemon
+                or args.state is not None or args.db is not None or args.exports is not None
+                or args.ram_stage or args.no_ram_stage or not args.archive_failed_ram_stage
+                or not args.clean_ram_stage or not args.banks_only
+                or args.ingest_arg != ["--workers", str(DAILY_WORKER_COUNT)]
+                or runs != data_runs_root(repo) or state != data_state_root(repo)
+                or Path(configured_ram_root) != default_ram_root()
+                or any(path.resolve(strict=True) != path for path in (repo, state, runs))):
+            return None
+        disk = runs.parent / "runs-archive" / ".daily-raw-stage"
+        if ram_root not in (Path(configured_ram_root), disk):
+            return None
+        deny = (state / f"{day}.done.json", state / "export-contracts-v2" / day,
+                state / "ledger-v2/events" / day, state / "ingest-executions" / day, runs / day,
+                runs.parent / ".daily-export-stage" / day,
+                disk / "runs" / day, disk / "exports" / day,
+                Path(configured_ram_root) / "runs" / day, Path(configured_ram_root) / "exports" / day)
+        for path in deny:
+            try:
+                path.lstat()
+                return None
+            except FileNotFoundError:
+                pass
+        owner = _pnb15_stock_owner(repo, state)
+        # Recheck emptiness after bounded parent/lock inspection, before capture.
+        for path in deny:
+            try:
+                path.lstat()
+                return None
+            except FileNotFoundError:
+                pass
+        return _PNB15Capture(_PNB15_AUTHORITY, repo, state, ram_root / "runs" / day,
+                             day, started, owner)
+    except (AttributeError, OSError, ValueError, RuntimeError, UnicodeError, KeyError):
+        return None  # Optional authority unavailable; never block the stock run.
+
+
+def _complete_pnb15_capture(capture, raw_root):
+    from dataclasses import replace
+    if type(capture) is not _PNB15Capture or capture.authority is not _PNB15_AUTHORITY:
+        return None
+    try:
+        now = _pnb15_now()
+        if (capture.completed is not None or Path(raw_root).resolve(strict=True) != capture.raw_root
+                or not capture.started <= now or _pnb15_day(now) != capture.day
+                or _pnb15_stock_owner(capture.repo, capture.state) != capture.owner):
+            return None
+        return replace(capture, completed=now)
+    except (OSError, ValueError, RuntimeError, UnicodeError, KeyError):
+        return None
+
+
+def _pnb15_capture_matches(capture, run_root):
+    try:
+        if type(capture) is not _PNB15Capture or not capture.matches(run_root):
+            return False
+        return _pnb15_stock_owner(capture.repo, capture.state) == capture.owner
+    except (OSError, ValueError, RuntimeError, UnicodeError, KeyError):
+        return False
+
+
+@dataclass(frozen=True)
+class _PNB15RateEvidence:
+    authority: object
+    capture: _PNB15Capture
+    clean_sha: str
+
+
+def _pnb15_rate_evidence(capture, source, rec, base, family, index, source_index, item, cleaned):
+    if (type(capture) is not _PNB15Capture or not _pnb15_capture_matches(capture, capture.raw_root)
+            or type(source) is not bytes or hashlib.sha256(source).hexdigest() != _PNB15_RAW_SHA
+            or _pnb15_digest(rec) != _PNB15_RECORD_SHA
+            or base.get("dataset") != "TD" or family != "deposit" or base.get("product_key") != _PNB15_KEY
+            or base.get("provider") != "P&N Bank" or base.get("product_id") != "15"
+            or base.get("product_name") != "TD 36-60 Mth (Qrt Int)" or base.get("category") != "TERM_DEPOSITS"
+            or base.get("brand") != "PNB" or index != 1 or source_index != 1):
+        return None
+    decoded = json.loads(source)
+    rates = rec.get("depositRates")
+    if (not isinstance(decoded, dict) or decoded.get("data") != rec or not isinstance(rates, list)
+            or len(rates) != 1 or rates[0] != item):
+        return None
+    # The existing non-expanded published_rate_slots uses clean_value(item).
+    # Bind that exact cleaned projection, not a caller-supplied tier variation.
+    from cdr_clean_export import clean_value
+    if cleaned != clean_value(rates[0]):
+        return None
+    return _PNB15RateEvidence(_PNB15_AUTHORITY, capture, _pnb15_digest(cleaned))
+
+
+def _pnb15_verified_rate(evidence, item):
+    return (type(evidence) is _PNB15RateEvidence and evidence.authority is _PNB15_AUTHORITY
+            and _pnb15_capture_matches(evidence.capture, evidence.capture.raw_root)
+            and evidence.clean_sha == _pnb15_digest(item))
+
 
 _YEARS_AND_MONTHS = re.compile(r"^P(\d+)Y(\d+)M$", re.IGNORECASE)
 _ISO_DURATION = re.compile(r"^P(\d+)([DMYW])$", re.IGNORECASE)
@@ -193,7 +417,7 @@ def _collapse_ws(value: str) -> str:
 
 def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[float], *,
                                product_description: str = "",
-                               pnb15_exact_quarterly: bool = False) -> str:
+                               pnb15_evidence=None) -> str:
     app_type = _lower(item.get("applicationType"))
     frequency = re.sub(r"^P0+(?=[1-9]\d*[DMWY]$)", "P", str(item.get("applicationFrequency") or "").strip().upper())
     cadence = PAYMENT_FREQUENCY_CADENCES.get(frequency)
@@ -205,12 +429,13 @@ def normalize_interest_payment(item: Mapping[str, Any], term_months: Optional[fl
     explicit = set()
     reviewed_override = False
     unreviewed_payment_prose = False
+    pnb15_verified = _pnb15_verified_rate(pnb15_evidence, item)
     for value in text:
         if not isinstance(value, str):
             continue
         # Reviewed exact P&N15 source and canonical product body, ordinal 0, only P60M.
         # Keep raw MATURITY/P3M conflict and 35-month tier boundary unchanged.
-        if (pnb15_exact_quarterly and value == item.get("additionalInfo")
+        if (pnb15_verified and value == item.get("additionalInfo")
                 and value == "Choice of term 36 - 60 months with interest paid quarterly"
                 and product_description == "Take control of your investment with a term deposit from P&N Bank, offering a guaranteed rate of return and a high level of security."
                 and item.get("depositRateType") == "FIXED"
