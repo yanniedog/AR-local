@@ -5,7 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {githubApi,readApiPages,readProductCi,mergedPrIdentity,PRODUCT_CI_WORKFLOWS} from './lib/pr-product-ci.mjs';
-import {GENUINE_PI_ADMISSION,GENUINE_PI_WORKFLOW} from './lib/pr-product-ci-policy.mjs';
+import {GENUINE_PI_ADMISSION,GENUINE_PI_WORKFLOW,RETAINED_OFFER_BOOTSTRAP_PATHS,requestsGenuinePiRoute} from './lib/pr-product-ci-policy.mjs';
 import {readOpenFeedback,readMergedFeedback,mergedFeedbackViolations} from './lib/pr-merged-feedback.mjs';
 import {readUniversalCheck,readMergedUniversalCheck} from './lib/pr-ci-readiness.mjs';
 import {combineRequiredGate} from './lib/pr-required-gate.mjs';
@@ -141,6 +141,25 @@ function run(){
         ['app-ci',GENUINE_PI_WORKFLOW.name,'pr-closeout-ci'].sort(),'actual exact paired migration must retain all three checks');
       // Existing checkObservedOutcome below rejects failed/unavailable
       // source evidence, including an exact path pair with a wrong tree.
+    }
+  }
+  // Exact eight-path retained-offer migration. Keep the existing two-path
+  // counterpart check separate; do not infer a new route from arbitrary sets.
+  if(paired.length===RETAINED_OFFER_BOOTSTRAP_PATHS.length){
+    need(RETAINED_OFFER_BOOTSTRAP_PATHS.every(path=>paired.includes(path)),
+      'unknown or incomplete exact retained-offer migration admission');
+    const files=readApiPages(githubApi,`${prefix}/pulls/${pr.number}/files`,null,{maxPages:31});
+    need(files.length===pr.changed_files,'actual retained-offer changed-file inventory incomplete');
+    const names=files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean));
+    if(requestsGenuinePiRoute(files)&&names.some(path=>paired.includes(path))){
+      const exact=files.length===paired.length&&names.length===paired.length&&new Set(names).size===paired.length&&
+        paired.every(path=>names.includes(path))&&files.every(file=>{
+          const expected=GENUINE_PI_ADMISSION.bootstrapFiles[file.filename];
+          return expected&&file.status===expected.status&&file.sha===expected.sha&&!file.previous_filename;
+        });
+      if(!exact)need(product.ok===false,'unpaired/extended retained-offer migration must fail closed');
+      else if(product.ok===true)assert.deepEqual(product.checks.map(check=>check.name).sort(),
+        ['app-ci',GENUINE_PI_WORKFLOW.name,'pr-closeout-ci'].sort(),'exact retained-offer migration must retain all three checks');
     }
   }
   const combined=combineRequiredGate(product,violations);checkObservedOutcome(product,violations,combined);
