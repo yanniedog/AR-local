@@ -52,6 +52,7 @@ export const GENUINE_PI_PATHS = [
   'pi_cdr_quality_local_checkout.py',
   'pi_cdr_quality_local_upgrade.py',
   'pi_cdr_quality_*.py',
+  'pi_code_first_publication_hold.py', 'pi_shared_task.py',
   'ar_local_backup_policy.py',
   'ar_local_ingest_schedule.py',
   'ar_local_operation_lock.py',
@@ -91,36 +92,20 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
   bootstrapFiles: {
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
-      "prior_blob": "42afd5e86991e30f6d3a9096e9a6210809fe1e4a",
+      "prior_blob": "99415f072a1c8bbaff4b01f4456206537f8113e9",
       "prior_mode": "100644",
-      "sha": "99415f072a1c8bbaff4b01f4456206537f8113e9",
-      "status": "modified",
-      "type": "blob"
-    },
-    "pi_cdr_quality_local_upgrade.py": {
-      "mode": "100644",
-      "prior_blob": "6715513d55d68e06779d3812ab4eeb6833118b71",
-      "prior_mode": "100644",
-      "sha": "39173aadf32df57dbf4309e8714f25f1bc719a45",
-      "status": "modified",
-      "type": "blob"
-    },
-    "pi_code_first_publication_hold.py": {
-      "mode": "100644",
-      "prior_blob": "c3c572222243bb62663d06db655a8f011e1251b5",
-      "prior_mode": "100644",
-      "sha": "f2e12885b48fc72c53fcc5d59409aac097802ff3",
+      "sha": "70982c194be34b1d114759700dcb959ed74d5ac9",
       "status": "modified",
       "type": "blob"
     },
     "pi_shared_task.py": {
       "mode": "100644",
-      "prior_blob": "4d874f1f1806bbf2330d66a362a1c885aebdb488",
+      "prior_blob": "835bafed60264240aac7725008a138ebac4fe3d1",
       "prior_mode": "100644",
-      "sha": "835bafed60264240aac7725008a138ebac4fe3d1",
+      "sha": "4739c72b2f5fbdeeab3502a3b8e6f74fdb058801",
       "status": "modified",
       "type": "blob"
-    },
+    }
     },
     ordinaryPaths: [], // genuine ordinary source scope not yet admitted
   closure: {
@@ -132,7 +117,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "99415f072a1c8bbaff4b01f4456206537f8113e9"
+      "sha": "70982c194be34b1d114759700dcb959ed74d5ac9"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
@@ -334,7 +319,7 @@ const CODE_FIRST_ORDINARY_PRODUCT_PATHS = new Set([
   'app_payload_build.py', 'app_payload_observed.py', 'app_payload_public_github.py',
   'app_payload_publish.py', 'app_payload_revisions_github.py', 'app_payload_secure_upload.py',
   'app_payload_v2.py', 'app_payload_v3_github.py', 'pi_payload_daily_archive.py',
-  'pi_product_evidence_retry.py', 'pi_publication_retry.py', 'publication_status.py', 'pi_shared_task.py',
+  'pi_product_evidence_retry.py', 'pi_publication_retry.py', 'publication_status.py',
 ]);
 
 export function requestsGenuinePiRoute(files) {
@@ -396,6 +381,9 @@ export function getApplicableProductCi(files,evidence) {
   // The exact mixed publication bootstrap requires both the ordinary product
   // regression suite and the genuine ARM native primitive. The ordinary suite
   // is supplemental only; no mock result substitutes for actual native proof.
+  // Exact paired launcher/workflow migration must retain producer tests too.
+  if(requestsGenuinePiBootstrap(files) && names.length===2 && names.includes('pi_shared_task.py') && names.includes(GENUINE_PI_WORKFLOW.path))
+    return [...ordinary,GENUINE_PI_WORKFLOW];
   if(requestsGenuinePiBootstrap(files) && names.includes('pi_code_first_publication_hold.py') && names.some(name=>CODE_FIRST_ORDINARY_PRODUCT_PATHS.has(name)))
     return [...ordinary,GENUINE_PI_WORKFLOW];
   return [...ordinary.filter(w=>w.name!=='app-ci'),GENUINE_PI_WORKFLOW];
