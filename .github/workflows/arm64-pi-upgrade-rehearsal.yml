@@ -3,6 +3,7 @@ name: ARM64 Pi upgrade rehearsal
 on:
   pull_request:
     paths:
+      - 'pi_code_first_publication_hold.py'
       - 'pi_cdr_quality_activate.py'
       - 'pi_cdr_quality_activate_checks.py'
       - 'pi_cdr_quality_local_checkout.py'
