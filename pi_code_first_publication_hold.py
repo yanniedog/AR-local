@@ -531,15 +531,19 @@ def continuation_state(plan, source, operation, canary):
         controls['files'][_SMOKE_TIMEOUT_RETRY]=_SMOKE_TIMEOUT_AFTER
         require_smoke_timeout_delta(data)
     _need(control_state(data)==controls,'current controls differ beyond exact terminal sidecar retry delta')
-    from pi_cdr_quality_digest import read_digest
+    from pi_cdr_quality_digest import _identity, read_digest
     retry_path=data/'state'/_CONT_RETRY
     retry_digest,retry=read_digest(retry_path,root=data/'state',capture=True,max_bytes=_CONT_AFTER['bytes'])
     info=retry_path.lstat()
+    # Bind the owner observation to the exact descriptor-verified identity.
+    _need(_identity(info)==retry_digest.identity,
+          'terminal retry custody differs from verified descriptor identity')
     retry_digest.recheck(retry_path,data/'state')
+    mode,links=retry_digest.identity[2:4]
     value=json.loads(retry,object_pairs_hook=_unique)
     _need(retry_digest.size==_CONT_AFTER['bytes'] and retry_digest.sha256==_CONT_AFTER['sha256']
-          and info.st_uid==os.geteuid() and stat.S_ISREG(info.st_mode) and info.st_nlink==1
-          and stat.S_IMODE(info.st_mode)==0o600
+          and info.st_uid==os.geteuid() and stat.S_ISREG(mode) and links==1
+          and stat.S_IMODE(mode)==0o600
           and value.get('source_key')==Path(_CONT_RETRY).stem and value.get('status')=='held'
           and value.get('reason')=='sidecar_partial' and value.get('attempts')==4 and value.get('cooldown_seconds')==21600,
           'actual terminal retry bookkeeping/cooldown differs')
