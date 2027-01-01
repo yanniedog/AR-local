@@ -120,18 +120,23 @@ function run(){
   need(product.headSha===head&&product.baseRef===repository.default_branch&&product.baseSha===pr.base.sha,'actual current product identity differs');
   // Exercise the exact migration selector only against real PR files and
   // actual authenticated product checks; no manufactured head/tree/run.
-  const launcher='pi_shared_task.py', paired=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles);
-  if(paired.length===2&&paired.includes(launcher)&&paired.includes(GENUINE_PI_WORKFLOW.path)){
+  const paired=Object.keys(GENUINE_PI_ADMISSION.bootstrapFiles), workflow=GENUINE_PI_WORKFLOW.path;
+  if(paired.length===2){
+    const counterparts=paired.filter(path=>path!==workflow);
+    need(paired.includes(workflow)&&counterparts.length===1&&
+      ['pi_shared_task.py','pi_code_first_publication_hold.py'].includes(counterparts[0]),
+      'unknown or incomplete exact paired migration admission');
+    const counterpart=counterparts[0];
     const files=readApiPages(githubApi,`${prefix}/pulls/${pr.number}/files`,null,{maxPages:31});
     need(files.length===pr.changed_files,'actual paired route changed-file inventory incomplete');
     const names=files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean));
-    if(names.includes(launcher)){
+    if(names.includes(counterpart)||names.includes(workflow)){
       const exact=files.length===2&&names.length===2&&new Set(names).size===2&&
-        names.includes(GENUINE_PI_WORKFLOW.path)&&files.every(file=>{
+        names.includes(counterpart)&&names.includes(workflow)&&files.every(file=>{
           const expected=GENUINE_PI_ADMISSION.bootstrapFiles[file.filename];
           return expected&&file.status===expected.status&&file.sha===expected.sha&&!file.previous_filename;
         });
-      if(!exact)need(product.ok===false,'unpaired/extended launcher migration must fail closed');
+      if(!exact)need(product.ok===false,'unpaired/extended trust-root migration must fail closed');
       else if(product.ok===true)assert.deepEqual(product.checks.map(check=>check.name).sort(),
         ['app-ci',GENUINE_PI_WORKFLOW.name,'pr-closeout-ci'].sort(),'actual exact paired migration must retain all three checks');
       // Existing checkObservedOutcome below rejects failed/unavailable
