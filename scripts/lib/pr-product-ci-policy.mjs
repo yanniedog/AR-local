@@ -94,7 +94,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": "99415f072a1c8bbaff4b01f4456206537f8113e9",
       "prior_mode": "100644",
-      "sha": "70982c194be34b1d114759700dcb959ed74d5ac9",
+      "sha": "c621ae68e9be4209cf162d5ae86593cb28836ba7",
       "status": "modified",
       "type": "blob"
     },
@@ -102,7 +102,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
       "mode": "100644",
       "prior_blob": "835bafed60264240aac7725008a138ebac4fe3d1",
       "prior_mode": "100644",
-      "sha": "4739c72b2f5fbdeeab3502a3b8e6f74fdb058801",
+      "sha": "5296d6e549476fe9acd0873d3991a627dfd51dec",
       "status": "modified",
       "type": "blob"
     }
@@ -117,7 +117,7 @@ export const GENUINE_PI_ADMISSION = Object.freeze({
     ".github/workflows/arm64-pi-upgrade-rehearsal.yml": {
       "mode": "100644",
       "type": "blob",
-      "sha": "70982c194be34b1d114759700dcb959ed74d5ac9"
+      "sha": "c621ae68e9be4209cf162d5ae86593cb28836ba7"
     },
     "ar_local_backup_policy.py": {
       "mode": "100644",
