@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pi_cdr_quality_activate as D
 from pi_cdr_quality_activate_evidence import checked,read,record,sha,source_acceptance
 from pi_cdr_quality_runtime_state import require_controls,require_predecessor
-from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head, qualification_plan, continuation_state
+from pi_code_first_publication_hold import BASE as CODE_FIRST_BASE, PREVIOUS as CODE_FIRST_PREVIOUS, OWNER_SHA as CODE_FIRST_OWNER, code_first, require_bound_hold, verify_public_head, qualification_plan, continuation_state, qualification_operation, require_prior_smoke_recovery, check_macro_read_sidecars, macro_durable_snapshot
 from pi_cdr_quality_read_io import require_dropbehind_reads
 from pi_cdr_quality_local_checkout import PRODUCTION,SITE,local_checkout_owner,local_checkout,local_readback,local_switch_paths,local_recover_partial,private_read,private_write
 from tools.pi_upgrade.prepare_release_input import prepare,map_digest
@@ -99,7 +99,7 @@ def canary_scope(plan,source,operation):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
 def selected_canary(plan,source,operation,plan_path):
-    _,runtime=canary_budget(plan)
+    _,runtime=canary_budget(plan);operation=qualification_operation(plan)
     path=operation/'canary.json'
     if not path.exists():
         need(not operation.exists(),'retained incomplete canary operation requires exact review; no duplicate launch')
@@ -179,6 +179,7 @@ def fresh_canary_worker(path):
     return {'result':'PASS','scope':'GENUINE_RETAINED_SOURCE_CANARY_ONLY'}
 
 def validate_canary(plan,source,operation,path):
+    operation=qualification_operation(plan);require_prior_smoke_recovery(plan,terminal_admission);need(path==operation/'canary.json','exact original canary path differs')
     disposition=plan.get('dispositions')
     if disposition:
         reviewed=checked(disposition)
@@ -265,18 +266,12 @@ def genuine_acceptance(plan,canary,payload):
 
 def macro_state():
     directory=PRODUCTION/'state';names={'local-macro.sqlite','macro-refresh-status.json','macro-refresh-status.lock'}
-    need(directory.resolve()==directory and {p.name for p in directory.iterdir()}==names|{'pi-dashboard-dom.html'},'unexpected actual code-root state')
-    result={}
-    for name in sorted(names):
-        p=directory/name;i=p.lstat()
-        need(p.resolve()==p and stat.S_ISREG(i.st_mode) and i.st_nlink==1 and i.st_uid==os.geteuid() and i.st_size<=16*1024**2,'actual macro state custody differs')
-        value=[i.st_dev,i.st_ino,i.st_size,i.st_mtime_ns,i.st_mode,i.st_uid,sha(p)]
-        j=p.lstat();need(value[:6]==[j.st_dev,j.st_ino,j.st_size,j.st_mtime_ns,j.st_mode,j.st_uid],'macro state changed during read')
-        result[name]=value
+    need(directory.resolve()==directory,'unexpected actual code-root state');check_macro_read_sidecars(directory,names)
+    result=macro_durable_snapshot(directory,names)
     conn=sqlite3.connect('file:'+str(directory/'local-macro.sqlite')+'?mode=ro&immutable=1',uri=True,timeout=2)
     try:need(conn.execute('PRAGMA quick_check(1)').fetchone()==('ok',),'actual macro SQLite integrity differs')
     finally:conn.close()
-    return result
+    check_macro_read_sidecars(directory,names);need(macro_durable_snapshot(directory,names)==result,'macro durable bytes changed during integrity check');return result
 
 @contextmanager
 def macro_lock():
@@ -459,7 +454,7 @@ def validate_action(manifest,source,site_source,operation):
     extension=D.operation_guard(DATA,PRODUCTION,manifest.get('window_authorization'),manifest['target_commit'],operation,'quality-activate')
     need(created.tzinfo is not None and expires.tzinfo is not None and created<=now<expires and expires-created<=timedelta(hours=6)
          and expires<=deadline(now,extension),'local activation lifetime/window differs')
-    p=checked(manifest['canary']);need(p==operation/'canary.json','exact local canary path differs')
+    p=checked(manifest['canary']);need(p==qualification_operation(manifest)/'canary.json','exact local canary path differs')
     canary,payload,candidate_files,controls=validate_canary(manifest,source,operation,p)
     need(candidate_files==manifest['maps']['producer_candidate'] and controls==manifest['publication_controls'] and D.source_files(site_source)==manifest['maps']['site_candidate']
          and all(canary[k]==manifest[k] for k in ('protected_files','rollback_contract')),'local activation differs from actual canary/source')
@@ -862,7 +857,7 @@ def controlled_authority(plan,source,*,recovery=False):
     changed=set(D.git(source,'diff','--name-only',CODE_FIRST_BASE,plan['target_commit']).splitlines())
     need(changed=={"pi_code_first_publication_hold.py","app_payload_secure_upload.py","app_payload_revisions_github.py","app_payload_public_github.py","app_payload_v3_github.py","app_payload_v2.py","app_payload_publish.py","app_payload_build.py","app_payload_observed.py","publication_status.py","pi_cdr_quality_local_upgrade.py","pi_publication_retry.py","pi_payload_daily_archive.py","pi_product_evidence_retry.py","scripts/lib/pr-product-ci-policy.mjs",".github/workflows/arm64-pi-upgrade-rehearsal.yml"}, 'code-first amendment source paths differ from reviewed scope')
     need(plan.get('operator')=='pi','ordinary owner operator identity required')
-    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])
+    return control,[plan['owner_scope_authorization']]+([plan['code_first_continuation']] if plan.get('code_first_continuation') else [])+([plan['code_first_smoke_retry']] if plan.get('code_first_smoke_retry') else [])
 
 def queue_attempts(operation,manifest_path):
     entries=sorted(operation.glob('queue-attempt-*.json'));need(len(entries)<=16,'actual queue attempt journal exceeds bound')
@@ -914,7 +909,7 @@ def prepare_local_worker(path):
     need(D.clean_commit(source)==plan['target_commit'] and D.main_commit(source)==plan['target_commit'] and D.clean_commit(site_source)==plan['site_target_commit'] and site_main(site_source)==plan['site_target_commit'],'exact clean authoritative source required')
     control,deviations=controlled_authority(plan,source)
     need(D.clean_commit(PRODUCTION)==plan['previous_commit'] and D.clean_commit(SITE)==plan['site_previous_commit'],'actual deployed predecessor differs')
-    canary,payload,candidate_files,controls=validate_canary(plan,source,operation,operation/'canary.json')
+    canary,payload,candidate_files,controls=validate_canary(plan,source,operation,qualification_operation(plan)/'canary.json')
     ci=read(checked(plan['ci']));app=read(checked(plan['app']))
     need(ci.get('result')=='PASS' and ci.get('merge_commit')==plan['target_commit'] and app.get('result')=='PASS'
          and app.get('producer_commit')==qualification_plan(plan)['target_commit'] and app.get('candidate_core_sha256')==payload['files']['core']['sha256'],
@@ -927,7 +922,7 @@ def prepare_local_worker(path):
     created=datetime.now(timezone.utc);expires=min(created+timedelta(hours=6),deadline(created,extension));need(expires>created,'actual activation window expired')
     manifest={**plan,'schema':'ar-local-owner-local-activation-v1','plan_sha256':sha(path),'maps':maps,'code_recovery':recovery,
               'protected_files':canary['protected_files'],'publication_controls':controls,'rollback_contract':canary['rollback_contract'],
-              'canary':record(operation/'canary.json'),'interpreter':interpreter_binding(),'created_at':created.isoformat(),'expires_at':expires.isoformat(),
+              'canary':record(qualification_operation(plan)/'canary.json'),'interpreter':interpreter_binding(),'created_at':created.isoformat(),'expires_at':expires.isoformat(),
               'controlled':control,'deviations':deviations,'preparation_queue':binding,'preparation_command':[sys.executable,*sys.argv],'command':[sys.executable,'-B',str(source/'pi_cdr_quality_activate.py'),'upgrade-local','--plan',str(path)]}
     body=(json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode();digest=hashlib.sha256(body).hexdigest()
     need(actual_queue_binding(idle=True)==binding,'actual bundle preparation queue ownership changed')
