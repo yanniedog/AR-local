@@ -386,3 +386,44 @@ class _SelectedOfferSource:
         # Existing verified_record checks exact capture projection and original
         # bytes, then existing _project emits authentic raw rate pointers.
         return raw
+
+
+
+def build_selected_details(products, exports, context):
+    """Prospective PERSTD-only offer completion; leave stock detail fees intact.
+
+    The unchanged, historically pinned projection remains the sole builder of
+    ordinary details. Only an unavailable retained-offer status for the one
+    admitted product is eligible for this authenticated source completion.
+    """
+    from app_payload_common import compact
+    from app_payload_details import _rate_conditions, build_details
+    from app_payload_offer_evidence import MAX_EVIDENCE_BYTES, _verified_offer, packed_offer_evidence
+    from app_payload_offer_source import retained_bytes
+    from app_payload_offer_terms import offer_terms
+
+    context = require_offer_source(context)
+    details = build_details(products, exports=exports)
+    entry = details.get(KEY)
+    if not entry or entry.get("offerEvidenceStatus") != "retained_source_unavailable":
+        return details
+    matching = [product for product in products if product.get("product_key") == KEY]
+    _need(len(matching) == 1, "duplicate or absent retained offer detail product")
+    product = matching[0]
+    if exports is None or exports.name != "_exports" or not product.get("source_file"):
+        return details
+    # The stock path read already checked path identity/shape. Do not silently
+    # substitute a journal result if that persistent source has since appeared.
+    _need(retained_bytes(exports, product) is None, "retained offer source changed after detail projection")
+    raw = context.retained_body(product)
+    if raw is None:
+        return details
+    envelope, record = _verified_offer(product, _rate_conditions(product), raw)
+    fields = {}
+    if envelope:
+        remaining = MAX_EVIDENCE_BYTES - len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode())
+        fields = {"offerEvidence": packed_offer_evidence(envelope),
+                  "offerTerms": offer_terms(record, product["dataset"], envelope, remaining)}
+    entry.pop("offerEvidenceStatus")
+    entry.update(compact(fields))
+    return details

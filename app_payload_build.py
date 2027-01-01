@@ -413,8 +413,11 @@ def _compute_payload(
             "ribbon": aggregate_ribbon(section_rows, section),
         }
 
-    details_products = build_details(products, exports=exports_dir, **({"offer_source": offer_source} if offer_source is not None else {}))
-    if offer_source is not None:
+    if offer_source is None:
+        details_products = build_details(products, exports=exports_dir)
+    else:
+        from app_payload_offer_journal import build_selected_details
+        details_products = build_selected_details(products, exports_dir, offer_source)
         offer_source.recheck(exports_dir, selected_contract, run_date)
     apply_detail_standardization(products, details_products, sections)
     attach_decision_facts(details_products, sections, run_date)

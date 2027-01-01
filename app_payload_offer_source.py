@@ -14,7 +14,7 @@ from cdr_public_rates_cdr import capture_pricing_source
 MAX_SOURCE = 32 * 1024**2
 
 
-def retained_bytes(exports: Path | None, product: dict, *, offer_source=None) -> bytes | bytearray | None:
+def retained_bytes(exports: Path | None, product: dict) -> bytes | bytearray | None:
     # Never open a provider/export-supplied absolute path. Restored snapshots
     # commonly have a different prefix, and archived exports can lack raw data.
     if exports is None or exports.name != "_exports" or not product.get("source_file"):
@@ -34,7 +34,7 @@ def retained_bytes(exports: Path | None, product: dict, *, offer_source=None) ->
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return offer_source.retained_body(product) if offer_source is not None else None
+        return None
     if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_SOURCE:
         raise ValueError("invalid retained offer source file")
     raw = read_source_bytes(path, MAX_SOURCE)

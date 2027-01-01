@@ -387,12 +387,16 @@ def canary_worker(args) -> dict:
         }
         for section in SECTIONS
     }
-    if offer_source is not None:
+    # The historical/default comparison has no prospective offer context.
+    # Future contextual details use the independently audited export, not the
+    # candidate's details, and recheck their actual selected source on both sides.
+    if run_date >= "2027-01-03" and offer_source is not None:
+        from app_payload_offer_journal import build_selected_details
         offer_source.recheck(exports, contract, run_date)
-    expected_products = build_details(exported_products, exports=exports,
-                                      **({"offer_source": offer_source} if offer_source is not None else {}))
-    if offer_source is not None:
+        expected_products = build_selected_details(exported_products, exports, offer_source)
         offer_source.recheck(exports, contract, run_date)
+    else:
+        expected_products = build_details(exported_products, exports=exports)
     apply_detail_standardization(exported_products, expected_products, hint_sections)
     attach_decision_facts(expected_products, hint_sections, run_date)
     if canonical_digest(details["products"]) != canonical_digest(expected_products):

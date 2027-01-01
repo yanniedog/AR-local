@@ -144,33 +144,30 @@ function run(){
     }
   }
   // The current reviewed retained-offer admission must have exactly these
-  // eight paths. Verify the inventory independently of the route predicate
+  // five paths. Verify the inventory independently of the route predicate
   // under test; neither a false predicate nor a shortened map can skip it.
   const retainedOfferExpected = [
     '.github/workflows/arm64-pi-upgrade-rehearsal.yml', 'app_payload_build.py',
-    'app_payload_details.py', 'app_payload_offer_evidence.py', 'app_payload_offer_journal.py',
-    'app_payload_offer_source.py', 'pi_cdr_quality_activate.py', 'pi_daily_sync.py',
+    'app_payload_offer_journal.py', 'pi_cdr_quality_activate.py', 'pi_daily_sync.py',
   ];
-  need(paired.length===8&&RETAINED_OFFER_BOOTSTRAP_PATHS.length===8&&
+  need(paired.length===5&&RETAINED_OFFER_BOOTSTRAP_PATHS.length===5&&
     retainedOfferExpected.every(path=>paired.includes(path)&&RETAINED_OFFER_BOOTSTRAP_PATHS.includes(path)),
     'unknown or incomplete exact retained-offer migration admission');
   const retainedFiles=readApiPages(githubApi,`${prefix}/pulls/${pr.number}/files`,null,{maxPages:31});
   need(retainedFiles.length===pr.changed_files,'actual retained-offer changed-file inventory incomplete');
   const retainedNames=retainedFiles.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean));
-  const exactRetainedInventory=retainedFiles.length===8&&retainedNames.length===8&&new Set(retainedNames).size===8&&
+  const exactRetainedInventory=retainedFiles.length===5&&retainedNames.length===5&&new Set(retainedNames).size===5&&
     retainedOfferExpected.every(path=>retainedNames.includes(path));
   const retainedOfferProducerPostimages = {
-    'app_payload_build.py':'4dbf22f07053d9370c9b4883b1142982cf0ee39f',
-    'app_payload_details.py':'9276fce74d58e949da886f0fe72531b7110b9acd',
-    'app_payload_offer_evidence.py':'0a7cc529dedbade6e7ff7ffd60cfb80343be5116',
-    'app_payload_offer_journal.py':'8f5316804f821c3d31d50f6e4f2ab5dbbfe8bfe7',
-    'app_payload_offer_source.py':'481beccc784189e9ed1fd9218d2adad3ed8bc76d',
+    'app_payload_build.py':'83eb16fd459c5df16d42a1a66c7d285ec7f70aea',
+    'app_payload_offer_journal.py':'13bfc563f2403ed3bcf50f77647a1ff1a0240b60',
     'pi_daily_sync.py':'fefeda5d6cdf51c33b0aa04fb61d3cb9b7ee7098',
   };
   need(Object.entries(retainedOfferProducerPostimages).every(([path,blob])=>GENUINE_PI_ADMISSION.bootstrapFiles[path]?.sha===blob),
     'reviewed retained-offer producer postimage pins differ');
   const touchesRetainedProducerPostimage=retainedFiles.some(file=>file.status!=='removed'&&
-    Object.hasOwn(retainedOfferProducerPostimages,file.filename)&&file.sha===retainedOfferProducerPostimages[file.filename]);
+    [file.filename,file.previous_filename].some(path=>Object.hasOwn(retainedOfferProducerPostimages,path)&&
+      file.sha===retainedOfferProducerPostimages[path]));
   const touchesRetainedTrustRoot=retainedNames.includes(workflow)||retainedNames.includes('pi_cdr_quality_activate.py');
   if(exactRetainedInventory||touchesRetainedTrustRoot||touchesRetainedProducerPostimage){
     need(requestsGenuinePiRoute(retainedFiles),'actual retained-offer trust-root inventory did not request genuine Pi route');

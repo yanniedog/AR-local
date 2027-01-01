@@ -166,10 +166,7 @@ def _display_identity(product, record):
 
 
 def build_details(products: List[Dict[str, Any]], *, include_source_documents: bool = True,
-                  include_criteria: bool = False, exports=None, offer_source=None) -> Dict[str, Dict[str, Any]]:
-    if offer_source is not None:
-        from app_payload_offer_journal import require_offer_source
-        offer_source = require_offer_source(offer_source)
+                  include_criteria: bool = False, exports=None) -> Dict[str, Dict[str, Any]]:
     details: Dict[str, Dict[str, Any]] = {}
     for product in products:
         key = product.get("product_key")
@@ -197,7 +194,7 @@ def build_details(products: List[Dict[str, Any]], *, include_source_documents: b
                 "eligibility": _detail_items(record, "eligibility", "eligibilityType"),
                 "constraints": _detail_items(record, "constraints", "constraintType"),
                 "rateConditions": conditions,
-                **offer_fields(product, conditions, exports, **({"offer_source": offer_source} if offer_source is not None else {})),
+                **offer_fields(product, conditions, exports),
                 "links": _detail_links(record),
                 # Preserve scoped citations; the existing packaging budget
                 # rejects oversized payloads instead of truncating evidence.
