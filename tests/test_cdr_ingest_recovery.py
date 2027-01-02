@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cdr_ingest_recovery import _index_captured, _reconcile, recover_transient_providers
+from cdr_ingest_recovery import _index_captured, _reconcile, recover_transient_providers, _run_already_admitted_recovery_scheduler
 
 CAPTURE = Path(__file__).parent / "fixtures" / "cdr-september7"
 
@@ -34,7 +34,7 @@ def test_attempts_bounded_and_original_failures_retained(tmp_path):
     row = next(row for row in failures() if row["bank"] == "Family First")
     journal(tmp_path, [row])
     calls = []
-    result = recover_transient_providers(tmp_path, [({}, row["bank"])],
+    result = _run_already_admitted_recovery_scheduler(tmp_path, [({}, row["bank"])],
                                         lambda item, **kw: calls.append(kw), log=lambda _: None, sleep=lambda _: None)
     assert len(calls) == 1 and "recovery_deadline" in calls[0]
     assert result["remaining_failures"] == 1  # no positive successful index proof
@@ -47,7 +47,7 @@ def test_recovery_crash_does_not_erase_failure_evidence(tmp_path):
     journal(tmp_path, [row])
     def crash(*a, **kw):
         raise RuntimeError("interrupted")
-    result = recover_transient_providers(tmp_path, [({}, row["bank"])], crash,
+    result = _run_already_admitted_recovery_scheduler(tmp_path, [({}, row["bank"])], crash,
                                         log=lambda _: None, sleep=lambda _: None)
     assert result["result"] == "recovery_error" and result["remaining_failures"] == 1
 
@@ -57,7 +57,7 @@ def test_budget_prevents_second_provider(tmp_path):
     journal(tmp_path, rows)
     times = iter([0, 0, 181])
     calls = []
-    result = recover_transient_providers(tmp_path, [({}, row["bank"]) for row in rows],
+    result = _run_already_admitted_recovery_scheduler(tmp_path, [({}, row["bank"]) for row in rows],
                                         lambda item, **kw: calls.append(item), log=lambda _: None,
                                         clock=lambda: next(times), sleep=lambda _: None)
     assert result["result"] == "budget_exhausted" and len(calls) == 1
@@ -133,7 +133,7 @@ def test_recovery_accepts_ingest_list_envelope_without_losing_accounting(tmp_pat
     failure = {"bank": "Defence Bank", "phase": "products_index", "status": 503}
     journal(tmp_path, [failure])
 
-    result = recover_transient_providers(
+    result = _run_already_admitted_recovery_scheduler(
         tmp_path, [({}, "Defence Bank")], lambda *a, **k: None,
         log=lambda _: None, sleep=lambda _: None,
     )

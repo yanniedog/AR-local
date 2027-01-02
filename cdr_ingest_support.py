@@ -11,8 +11,6 @@ import threading
 import time
 import urllib.parse
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
@@ -31,9 +29,11 @@ from cdr_product_classification import (
     normalize_cdr_product_category, pick_text, safe_url,
 )
 from cdr_raw_attempt_journal import RawAttemptJournal, utc_now as attempt_utc_now
+from cdr_retry_cooldown import OriginCooldown, strongest_cooldown
+from cdr_ingest_http_attempt import HttpRequestResult, MAX_RETRY_AFTER_SECONDS, _parse_retry_after, http_request_attempt
 from cdr_register_validation import register_summary_error
 from cdr_compatibility import (
-    _looks_like_html_gateway, classify_fetch_failure, parse_supported_versions,
+    classify_fetch_failure, parse_supported_versions,
     response_shape_error,
 )
 
@@ -258,6 +258,7 @@ class FetchResult:
     validation_error: Optional[str] = None
     partial_index: Optional[dict] = None
     body_sha256: Optional[str] = None
+    retry_cooldown: Optional[OriginCooldown] = None
 
     @cached_property
     def data(self) -> Any:
@@ -269,127 +270,17 @@ class FetchResult:
             return None
 
 
-@dataclass(frozen=True)
-class HttpRequestResult:
-    """Original byte digest plus the established three-value request interface."""
-    status: int
-    text: str
-    retry_after: Optional[float]
-    body_sha256: Optional[str]
-
-    def __iter__(self):
-        yield self.status
-        yield self.text
-        yield self.retry_after
-
-
-# Cap a server-requested Retry-After: an absurd or malicious value must not be
-# able to park an ingest worker thread (and starve the pool) for a long time.
-MAX_RETRY_AFTER_SECONDS = DEFAULT_HTTP_POLICY.max_retry_after_seconds
-
-
-def _parse_retry_after(value: Optional[str]) -> Optional[float]:
-    """Parse a Retry-After header (delta-seconds or HTTP-date) to seconds-from-now.
-
-    Returns None when absent/unparseable; an already-elapsed HTTP-date clamps to 0;
-    the result is capped at MAX_RETRY_AFTER_SECONDS so a huge value can't hang the
-    worker pool.
-    """
-    if not value:
-        return None
-    value = value.strip()
-    if value.isdigit():
-        return min(float(value), MAX_RETRY_AFTER_SECONDS)
-    try:
-        when = parsedate_to_datetime(value)
-    except (TypeError, ValueError, IndexError):
-        return None
-    if when is None:
-        return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    secs = max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
-    return min(secs, MAX_RETRY_AFTER_SECONDS)
-
-
 def http_request(
-    url: str,
-    headers: Dict[str, str],
-    *,
-    timeout: float,
+    url: str, headers: Dict[str, str], *, timeout: float,
     attempt_journal: Optional[RawAttemptJournal] = None,
     attempt_key: Optional[str] = None,
     attempt_context: Optional[Mapping[str, Any]] = None,
 ) -> HttpRequestResult:
-    """GET ``url``; return (status, body, retry_after_seconds). retry_after is the
-    parsed Retry-After header (None when absent), surfaced so the caller can honor
-    a server-requested backoff on 429/503."""
-    request_headers = {"User-Agent": DEFAULT_USER_AGENT, **(headers or {})}
-    started_at = attempt_utc_now()
-    response_headers: Mapping[str, str] = {}
-    body = b""
-    body_sha256: Optional[str] = None
-    wire_bytes = 0
-    inflated_bytes = 0
-    wire_sha256 = hashlib.sha256(b"").hexdigest()
-    peer_ip: Optional[str] = None
-    redirects: Iterable[Any] = ()
-    error_code: Optional[str] = None
-    error_message: Optional[str] = None
-    try:
-        response = request_https(url, request_headers, timeout=timeout)
-        status = response.status
-        response_headers = response.headers
-        body = response.body
-        body_sha256 = hashlib.sha256(body).hexdigest()
-        wire_bytes = response.wire_bytes
-        inflated_bytes = response.inflated_bytes
-        wire_sha256 = response.wire_sha256
-        peer_ip = response.peer_ip
-        redirects = response.redirects
-        retry_after = _parse_retry_after(response.headers.get("retry-after"))
-        text = body.decode("utf-8", errors="replace")
-        if status < 400 and _looks_like_html_gateway(text):
-            # Wire status is 2xx, but the body is a gateway interstitial — not CDR JSON.
-            outcome = "http_error"
-            error_code = "upstream_gateway_html"
-            error_message = "HTML gateway interstitial instead of CDR JSON"
-        else:
-            outcome = "success" if status < 400 else "http_error"
-    except HttpPolicyError as error:
-        status = error.status
-        retry_after = None
-        text = f"{error.code}: {error.public_message}"
-        error_code = error.code
-        error_message = error.public_message
-        outcome = "transport_error" if status == 599 else "policy_rejected"
-
-    completed_at = attempt_utc_now()
-    if attempt_journal is not None:
-        key = attempt_key or hashlib.sha256(
-            f"{started_at}\0{url}".encode("utf-8")
-        ).hexdigest()
-        attempt_journal.record(
-            key,
-            request_url=url,
-            request_headers=request_headers,
-            started_at=started_at,
-            completed_at=completed_at,
-            status=status,
-            outcome=outcome,
-            response_headers=response_headers,
-            body=body,
-            wire_bytes=wire_bytes,
-            inflated_bytes=inflated_bytes,
-            wire_sha256=wire_sha256,
-            peer_ip=peer_ip,
-            redirects=redirects,
-            retry_after_seconds=retry_after,
-            error_code=error_code,
-            error_message=error_message,
-            context=attempt_context,
-        )
-    return HttpRequestResult(status, text, retry_after, body_sha256)
+    return http_request_attempt(
+        url, headers, timeout=timeout, request_https=request_https,
+        user_agent=DEFAULT_USER_AGENT, attempt_utc_now=attempt_utc_now, attempt_journal=attempt_journal,
+        attempt_key=attempt_key, attempt_context=attempt_context,
+    )
 
 
 def fetch_with_retries(
@@ -409,6 +300,7 @@ def fetch_with_retries(
     last_text = ""
     last_retry_after: Optional[float] = None
     last_body_sha256: Optional[str] = None
+    cooldown: Optional[OriginCooldown] = None
     max_retries = max(0, min(int(max_retries), DEFAULT_HTTP_POLICY.max_retries))
     timeout = max(0.001, min(float(timeout), DEFAULT_HTTP_POLICY.max_request_seconds))
     if deadline is None:
@@ -441,6 +333,7 @@ def fetch_with_retries(
             )
         status, text, retry_after = response
         last_body_sha256 = getattr(response, "body_sha256", None)
+        cooldown = strongest_cooldown(cooldown, getattr(response, "retry_cooldown", None))
         last_status, last_text = status, text
         last_retry_after = retry_after
         failure = classify_fetch_failure(status, text)
@@ -458,7 +351,7 @@ def fetch_with_retries(
                 retry_after=retry_after,
                 failure_category=None if (200 <= status < 300 and not gateway_html) else failure.category,
                 retryable=failure.retryable,
-                body_sha256=last_body_sha256,
+                body_sha256=last_body_sha256, retry_cooldown=cooldown,
             )
         if attempt > max_retries:
             break
@@ -479,7 +372,7 @@ def fetch_with_retries(
         ok=False, status=last_status, url=url, text=last_text, attempts=attempt,
         retry_after=last_retry_after,
         failure_category=failure.category, retryable=failure.retryable,
-        body_sha256=last_body_sha256,
+        body_sha256=last_body_sha256, retry_cooldown=cooldown,
     )
 
 
@@ -571,6 +464,7 @@ def fetch_cdr_json(
 
     last: Optional[FetchResult] = None
     substantive_failure: Optional[FetchResult] = None
+    cooldown: Optional[OriginCooldown] = None
     while queue and remaining > 0 and (deadline is None or time.monotonic() < deadline):
         v = queue.pop(0)
         if v in tried:
@@ -602,6 +496,7 @@ def fetch_cdr_json(
         remaining -= res.attempts
         total_attempts += res.attempts
         last = res
+        cooldown = strongest_cooldown(cooldown, res.retry_cooldown)
         data = res.data
         shape_error = response_shape_error(
             data, phase=str((attempt_context or {}).get("phase") or ""),
@@ -614,11 +509,13 @@ def fetch_cdr_json(
             partial_index = partial_index_evidence(data)
             if partial_index:
                 return FetchResult(True, res.status, url, res.text, attempts=total_attempts,
-                                   version=v, partial_index=partial_index, body_sha256=res.body_sha256)
+                                   version=v, partial_index=partial_index, body_sha256=res.body_sha256,
+                                   retry_cooldown=cooldown)
         if res.ok and data is not None and not has_cdr_errors(data) and shape_error is None:
             return FetchResult(
                 ok=True, status=res.status, url=url, text=res.text,
                 attempts=total_attempts, version=v, body_sha256=res.body_sha256,
+                retry_cooldown=cooldown,
             )
 
         # A subsequent unsupported-version probe must not hide the holder's
@@ -687,7 +584,7 @@ def fetch_cdr_json(
         attempts=total_attempts, retry_after=failure.retry_after,
         failure_category=failure.failure_category,
         retryable=failure.retryable, validation_error=failure.validation_error,
-        body_sha256=failure.body_sha256,
+        body_sha256=failure.body_sha256, retry_cooldown=cooldown,
     )
 
 

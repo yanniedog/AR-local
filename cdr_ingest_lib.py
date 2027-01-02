@@ -1019,6 +1019,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     recovery = recover_transient_providers(
         banks_root, bank_work, run_one, log=log_ts,
+        cooldown_tracker=attempt_journal.retry_cooldowns,
         budget_seconds=0 if args.max_pages is not None or args.max_products is not None else 180.0,
     )
     disclosure_error = None

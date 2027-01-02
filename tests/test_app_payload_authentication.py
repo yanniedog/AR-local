@@ -118,7 +118,7 @@ def test_compact_evidence_does_not_override_late_version_rejection():
 
 
 def test_large_authentication_errors_keep_same_day_queues_and_transient_recovery(tmp_path):
-    from cdr_ingest_recovery import recover_transient_providers
+    from cdr_ingest_recovery import _run_already_admitted_recovery_scheduler
     from cdr_recovery_queue import MAX_FAILURE_LINE_BYTES
     banks = tmp_path / "banks"
     banks.mkdir()
@@ -142,7 +142,7 @@ def test_large_authentication_errors_keep_same_day_queues_and_transient_recovery
     assert status["unresolved_requests_complete"] and status["unresolved_request_sample_count"] == 5
     assert all(len(line) < MAX_FAILURE_LINE_BYTES for line in (banks / "failures.jsonl").read_bytes().splitlines())
     retry = mock.Mock()
-    report = recover_transient_providers(banks, work, retry, log=lambda _: None, sleep=lambda _: None)
+    report = _run_already_admitted_recovery_scheduler(banks, work, retry, log=lambda _: None, sleep=lambda _: None)
     assert report["result"] == "completed" and retry.call_count == 1
 
 

@@ -53,6 +53,7 @@ class HttpPolicyError(RuntimeError):
         self.code = code
         self.public_message = message
         self.status = status
+        self.redirects = ()
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,8 @@ class RedirectEvidence:
     status: int
     source_url: str
     target_url: str
+    retry_after_observed: bool = False
+    retry_after_header: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -563,12 +566,33 @@ def request_https(
     clock: Callable[[], float] = time.monotonic,
 ) -> PolicyResponse:
     """Perform one bounded logical GET, following only same-origin redirects."""
+    redirects: list[RedirectEvidence] = []
+    try:
+        return _request_https(url, headers, timeout=timeout, deadline=deadline, policy=policy,
+                              resolver=resolver, exchange=exchange, clock=clock, redirects=redirects)
+    except HttpPolicyError as error:
+        error.redirects = tuple(redirects)
+        raise
+
+
+def _request_https(
+    url: str,
+    headers: Mapping[str, str],
+    *,
+    timeout: float,
+    deadline: Optional[float] = None,
+    policy: HttpPolicy = DEFAULT_HTTP_POLICY,
+    resolver: Resolver = socket.getaddrinfo,
+    exchange: Exchange = _exchange_once,
+    clock: Callable[[], float] = time.monotonic,
+    redirects: list[RedirectEvidence],
+) -> PolicyResponse:
+    """Perform one bounded logical GET, following only same-origin redirects."""
     if timeout <= 0:
         raise HttpPolicyError("invalid_timeout", "Request timeout must be positive")
     safe_headers = _request_headers(headers)
     initial = canonical_https_url(url, policy=policy)
     current_url = initial.url
-    redirects: list[RedirectEvidence] = []
     absolute_deadline = (
         clock() + min(timeout, policy.max_request_seconds)
         if deadline is None
@@ -622,6 +646,7 @@ def request_https(
         if candidate.origin != initial.origin:
             raise HttpPolicyError("redirect_cross_origin", "Cross-origin redirects are not permitted", status=597)
         redirects.append(
-            RedirectEvidence(status=response.status, source_url=target.url, target_url=candidate.url)
+            RedirectEvidence(status=response.status, source_url=target.url, target_url=candidate.url,
+                             retry_after_observed=True, retry_after_header=response_headers.get("retry-after"))
         )
         current_url = candidate.url

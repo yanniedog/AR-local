@@ -17,6 +17,7 @@ from cdr_atomic import atomic_write_json
 from cdr_compatibility import pagination_accounting_error, response_shape_error
 from cdr_http_policy import DEFAULT_HTTP_POLICY
 from cdr_ingest_support import extract_products
+from cdr_retry_cooldown import recovery_authority, recovery_due, wait_fits_shared_budget
 
 RECOVERY_SECONDS = 180.0
 RECOVERY_PROVIDERS = 12
@@ -119,11 +120,102 @@ def _record_unattempted(report: dict, eligible: set, scheduled: set, admitted: s
         {"provider": provider, "reason": (
             "provider_not_scheduled" if provider not in scheduled else
             "provider_limit" if provider not in admitted else
-            "recovery_disabled" if report["budget_seconds"] <= 0 else report["result"]
+            "recovery_disabled" if report["budget_seconds"] <= 0 else
+            report.get("cooldown_holds", {}).get(provider, report["result"])
         )}
         for provider in sorted(eligible - set(report["attempted"]))
     ]
     return report
+
+
+def _plan_ready_recovery(pending, holds, admission_due, now, deadline):
+    ready = None
+    future = []
+    # Re-read the same current-session tracker: aliases share an origin and
+    # actual responses from a prior holder can extend, not erase, its hold.
+    for item in tuple(pending):
+        due = now if admission_due is None else admission_due(item[0], now)
+        if due is None:
+            holds[item[1]] = "retry_cooldown_unknown"
+            pending.remove(item)
+        elif not wait_fits_shared_budget(due - now, deadline - now):
+            holds[item[1]] = "retry_after_beyond_budget"
+            pending.remove(item)
+        elif due <= now and ready is None:
+            ready = item
+        elif due > now:
+            future.append(due)
+    return ready, future
+
+
+def _wait_for_recovery(future, deadline, report, clock, sleep):
+    # Re-sample elapsed time so planning overhead cannot expand the budget.
+    before_sleep = clock()
+    if before_sleep >= deadline:
+        report["result"] = "budget_exhausted"
+        return False
+    wait = min(future) - before_sleep
+    if wait <= 0:
+        return True
+    if not wait_fits_shared_budget(wait, deadline - before_sleep):
+        report["result"] = "budget_exhausted"
+        return False
+    sleep(wait)
+    if clock() <= before_sleep:
+        report["result"] = "recovery_clock_not_advanced"
+        return False
+    return True
+
+
+def _dispatch_recovery_item(root, path, item, pending, rows, report, run_one, now, deadline, log,
+                            *, clock, dispatch_authority):
+    receipt = None
+    if dispatch_authority is not None:
+        # Logging can block. Take the real launch decision sample after it,
+        # then use one immutable authority snapshot for both the check and receipt.
+        log(f"[banks] checking bounded recovery: {item[1]}")
+        now = clock()
+        if now >= deadline:
+            report["result"] = "budget_exhausted"
+            return False, rows
+        checked_at = now
+        authority = dispatch_authority(item[0], checked_at)
+        now = clock()
+        if not wait_fits_shared_budget(0, deadline - now):
+            report["result"] = "budget_exhausted"
+            return False, rows
+        if now < checked_at:
+            report["result"] = "recovery_clock_not_advanced"
+            return False, rows
+        if authority is None or (authority.not_before is not None and authority.not_before > now):
+            return True, rows  # Re-plan; no slot, attempt or receipt consumed.
+        receipt = {"kind": "holder_callback_admission", "provider": item[1],
+                   **authority.receipt(), "dispatch_decision_monotonic": now,
+                   "shared_deadline_monotonic": deadline}
+    # Recompute share across remaining holders; retain all original in-fetch
+    # delays. Never extend the global deadline or spend a slot before due.
+    seconds = (deadline - now) / len(pending)
+    provider_deadline = min(deadline, now + seconds)
+    if dispatch_authority is not None and provider_deadline <= now:
+        report["result"] = "budget_exhausted"
+        return False, rows
+    if dispatch_authority is None:
+        log(f"[banks] bounded recovery: {item[1]}")
+    pending.remove(item)
+    report["attempted"].append(item[1])
+    report["allocations"].append({"provider": item[1], "seconds": seconds})
+    if receipt is not None:
+        receipt["provider_deadline_monotonic"] = provider_deadline
+        report["dispatch_decisions"].append(receipt)
+    try:
+        run_one(item, recovery_deadline=provider_deadline)
+        after = _read_failures(path)
+        rows = _reconcile(root, rows, after, item[1])
+        _write_failures(path, rows)
+    except Exception as exc:
+        report.update(result="recovery_error", error=type(exc).__name__)
+        return False, rows
+    return True, rows
 
 
 def _run_recovery_loop(
@@ -134,6 +226,8 @@ def _run_recovery_loop(
     run_one: Callable,
     *,
     budget_seconds: float,
+    admission_due: Callable[[dict, float], float | None] | None,
+    dispatch_authority: Callable | None,
     clock: Callable[[], float],
     sleep: Callable[[float], None],
     log: Callable[[str], None],
@@ -141,40 +235,53 @@ def _run_recovery_loop(
     deadline = clock() + budget_seconds
     sleep(min(5.0, max(0.0, budget_seconds / 10)))
     path = root / "failures.jsonl"
-    for position, item in enumerate(work):
+    pending = list(work)
+    holds = report.setdefault("cooldown_holds", {})
+    while pending:
         now = clock()
         if now >= deadline:
             report["result"] = "budget_exhausted"
             break
-        # Recompute share so unused time remains available to later holders.
-        seconds = (deadline - now) / (len(work) - position)
-        provider_deadline = min(deadline, now + seconds)
-        log(f"[banks] bounded recovery: {item[1]}")
-        report["attempted"].append(item[1])
-        report["allocations"].append({"provider": item[1], "seconds": seconds})
-        try:
-            run_one(item, recovery_deadline=provider_deadline)
-            after = _read_failures(path)
-            rows = _reconcile(root, rows, after, item[1])
-            _write_failures(path, rows)
-        except Exception as exc:
-            report.update(result="recovery_error", error=type(exc).__name__)
+        ready, future = _plan_ready_recovery(pending, holds, admission_due, now, deadline)
+        if ready is None:
+            if not future:
+                break
+            if not _wait_for_recovery(future, deadline, report, clock, sleep):
+                break
+            continue
+        item = ready
+        completed, rows = _dispatch_recovery_item(root, path, item, pending, rows, report,
+                                                  run_one, now, deadline, log, clock=clock,
+                                                  dispatch_authority=dispatch_authority)
+        if not completed:
             break
 
 
-def recover_transient_providers(
+def _run_already_admitted_recovery_scheduler(
     root: Path,
     bank_work: list,
     run_one: Callable,
     *,
     log: Callable[[str], None],
     budget_seconds: float = RECOVERY_SECONDS,
+    admission_due: Callable[[dict, float], float | None] | None = None,
+    dispatch_authority: Callable | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Retry affected providers once, sequentially, under a shared deadline."""
+    """Private scheduler mechanics; not a transport admission entrypoint.
+
+    The no-resolver mode operates on already-admitted work only. Production
+    must use recover_transient_providers, which always supplies a resolver.
+    This separation allows offline replay of actual local capture evidence
+    without manufacturing current-session transport authority.
+    """
     path = root / "failures.jsonl"
+    if (admission_due is None) != (dispatch_authority is None):
+        raise ValueError("recovery admission and dispatch authority must be paired")
     report = {"attempted": [], "allocations": [], "budget_seconds": budget_seconds, "result": "not_needed"}
+    if dispatch_authority is not None:
+        report["dispatch_decisions"] = []
     try:
         rows = _read_failures(path)
     except (OSError, ValueError):
@@ -201,7 +308,8 @@ def recover_transient_providers(
     report["initial_failure_journal"] = original.decode("utf-8")
     _run_recovery_loop(
         root, work, rows, report, run_one,
-        budget_seconds=budget_seconds, clock=clock, sleep=sleep, log=log,
+        budget_seconds=budget_seconds, admission_due=admission_due,
+        dispatch_authority=dispatch_authority, clock=clock, sleep=sleep, log=log,
     )
     try:
         report["remaining_failures"] = len(_read_failures(path))
@@ -210,3 +318,27 @@ def recover_transient_providers(
     _record_unattempted(report, eligible, scheduled, admitted)
     atomic_write_json(root / "_recovery" / "report.json", report)
     return report
+
+
+def recover_transient_providers(
+    root: Path,
+    bank_work: list,
+    run_one: Callable,
+    *,
+    log: Callable[[str], None],
+    budget_seconds: float = RECOVERY_SECONDS,
+    cooldown_tracker=None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Production-facing recovery: never dispatch without current-session authority."""
+    def admission_due(brand, now):
+        return recovery_due(cooldown_tracker, brand.get("endpoint_url"), now)
+
+    def dispatch_authority(brand, now):
+        return recovery_authority(cooldown_tracker, brand.get("endpoint_url"), now)
+
+    return _run_already_admitted_recovery_scheduler(
+        root, bank_work, run_one, log=log, budget_seconds=budget_seconds,
+        admission_due=admission_due, dispatch_authority=dispatch_authority, clock=clock, sleep=sleep,
+    )

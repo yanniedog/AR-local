@@ -11,7 +11,7 @@ import cdr_ingest_support as support
 from app_payload_authentication import authentication_exclusions
 from app_payload_partial_accounting import reconciled_partial_v1_allowed
 from cdr_compatibility import classify_fetch_failure, compact_failure_evidence
-from cdr_ingest_recovery import recover_transient_providers
+from cdr_ingest_recovery import _run_already_admitted_recovery_scheduler
 from cdr_http_policy import HttpPolicyError, PolicyResponse
 from cdr_raw_attempt_journal import RawAttemptJournal
 from tests.test_app_payload_partial_accounting import contract, seal
@@ -122,7 +122,7 @@ def test_dependency_outage_retries_same_version_then_one_recovery_pass(tmp_path,
     support.append_failure(tmp_path, {'bank': 'DDH Graham', 'phase': 'products_index',
         'snippet': BODY, **ingest._fetch_failure_fields(result)})
     retry = Mock()
-    report = recover_transient_providers(tmp_path, [({}, 'DDH Graham')], retry,
+    report = _run_already_admitted_recovery_scheduler(tmp_path, [({}, 'DDH Graham')], retry,
         log=lambda _: None, sleep=lambda _: None)
     assert report['result'] == 'completed' and retry.call_count == 1
     assert support.summarize_failures(tmp_path)['total'] == 1  # No positive recapture: never clear it.

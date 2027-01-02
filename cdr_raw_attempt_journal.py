@@ -121,10 +121,12 @@ def _sanitize_redirects(redirects: Iterable[Any]) -> list[dict[str, Any]]:
             raise AttemptJournalError("redirect evidence exceeds the policy limit")
         if isinstance(item, RedirectEvidence):
             status, source, target = item.status, item.source_url, item.target_url
+            observed, retry_after = item.retry_after_observed, item.retry_after_header
         elif isinstance(item, Mapping):
             status = item.get("status")
             source = item.get("source_url")
             target = item.get("target_url")
+            observed, retry_after = item.get("retry_after_observed", False), item.get("retry_after_header")
         else:
             raise AttemptJournalError("redirect evidence must be a mapping")
         result.append(
@@ -132,6 +134,9 @@ def _sanitize_redirects(redirects: Iterable[Any]) -> list[dict[str, Any]]:
                 "status": int(status),
                 "source_url": sanitize_url(str(source or "")),
                 "target_url": sanitize_url(str(target or "")),
+                **({"retry_after_observed": True,
+                    "retry_after_header": _bounded_text(retry_after, 512) if retry_after is not None else None}
+                   if observed is True else {}),
             }
         )
     return result
@@ -165,6 +170,8 @@ class RawAttemptJournal:
         self.lock_path = self.root / ".lock"
         self._fault_injector = fault_injector
         self._thread_lock = threading.Lock()
+        from cdr_retry_cooldown import RetryCooldownTracker
+        self.retry_cooldowns = RetryCooldownTracker(self.session_id)
 
     def _fault(self, stage: str) -> None:
         if self._fault_injector is not None:
@@ -428,6 +435,7 @@ class RawAttemptJournal:
         peer_ip: Optional[str],
         redirects: Iterable[Any],
         retry_after_seconds: Optional[float],
+        retry_cooldown: Optional[Any],
         error_code: Optional[str],
         error_message: Optional[str],
         context: Optional[Mapping[str, Any]],
@@ -467,6 +475,20 @@ class RawAttemptJournal:
             except ValueError as error:
                 raise AttemptJournalError("attempt peer address is invalid") from error
         body_digest = hashlib.sha256(body).hexdigest()
+        cooldown_receipt = None
+        if retry_cooldown is not None:
+            from cdr_retry_cooldown import OriginCooldown, retry_origin
+            if (not isinstance(retry_cooldown, OriginCooldown)
+                    or retry_cooldown.session != self.session_id
+                    or retry_cooldown.origin != retry_origin(request_url)
+                    or type(retry_cooldown.known) is not bool
+                    or not math.isfinite(retry_cooldown.observed_monotonic)
+                    or retry_cooldown.observed_monotonic < 0
+                    or (retry_cooldown.not_before is not None and
+                        (not retry_cooldown.known or not math.isfinite(retry_cooldown.not_before)
+                         or retry_cooldown.not_before < retry_cooldown.observed_monotonic))):
+                raise AttemptJournalError("attempt cooldown evidence invalid")
+            cooldown_receipt = retry_cooldown.receipt()
         return {
             "request": {
                 "method": "GET",
@@ -486,6 +508,7 @@ class RawAttemptJournal:
                 "wire_sha256": _bounded_text(wire_sha256, 64),
                 "peer_ip": peer_ip,
                 "retry_after_seconds": retry_after_seconds,
+                **({"retry_cooldown": cooldown_receipt} if cooldown_receipt is not None else {}),
                 "error_code": _bounded_text(error_code, 128) or None,
                 "error_message": _sanitize_error(error_message),
             },
@@ -512,6 +535,7 @@ class RawAttemptJournal:
         peer_ip: Optional[str] = None,
         redirects: Iterable[Any] = (),
         retry_after_seconds: Optional[float] = None,
+        retry_cooldown: Optional[Any] = None,
         error_code: Optional[str] = None,
         error_message: Optional[str] = None,
         context: Optional[Mapping[str, Any]] = None,
@@ -538,6 +562,7 @@ class RawAttemptJournal:
             peer_ip=peer_ip,
             redirects=redirects,
             retry_after_seconds=retry_after_seconds,
+            retry_cooldown=retry_cooldown,
             error_code=error_code,
             error_message=error_message,
             context=context,

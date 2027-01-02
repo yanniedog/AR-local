@@ -6,7 +6,7 @@ import pytest
 
 import cdr_ingest_lib as ingest
 import cdr_ingest_support as support
-from cdr_ingest_recovery import recover_transient_providers
+from cdr_ingest_recovery import recover_transient_providers, _run_already_admitted_recovery_scheduler
 
 BODY = (Path(__file__).parent / 'fixtures/cdr-index-failures-20261012/ddh-index-error.json').read_text()
 
@@ -42,7 +42,7 @@ def test_slow_providers_leave_actual_ingest_deadline_time_for_later_holder(tmp_p
             timeout=30, max_retries=1, max_pages=None, max_products=None,
             fetch_unknown_detail=False, bank_dir_name=item[1], detail_workers=1,
             log=lambda _: None, deadline=recovery_deadline)
-    result = recover_transient_providers(tmp_path, work, run_one, log=lambda _: None,
+    result = _run_already_admitted_recovery_scheduler(tmp_path, work, run_one, log=lambda _: None,
         clock=lambda: clock[0], sleep=sleep)
     assert result['result'] == 'completed' and result['attempted'] == names
     assert result['eligible_providers'] == sorted(names) and result['unattempted'] == []
@@ -63,7 +63,7 @@ def test_unused_share_redistributes_without_extending_global_deadline(tmp_path):
     def run(item, *, recovery_deadline):
         deadlines.append(recovery_deadline)
         clock[0] += 10 if len(deadlines) == 1 else recovery_deadline - clock[0]
-    result = recover_transient_providers(tmp_path, work, run, log=lambda _: None,
+    result = _run_already_admitted_recovery_scheduler(tmp_path, work, run, log=lambda _: None,
         clock=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     assert deadlines == pytest.approx([48.75, 70, 125, 180])
     assert result['result'] == 'completed' and len(result['attempted']) == 4
@@ -77,7 +77,7 @@ def test_all_eligible_providers_and_unattempted_cap_reasons_are_recorded(tmp_pat
         'Heritage Bank', 'ING', 'Macquarie', 'Thriday',
     ]
     work = setup_failures(tmp_path, names)
-    result = recover_transient_providers(tmp_path, work[:-1], lambda *a, **k: None,
+    result = _run_already_admitted_recovery_scheduler(tmp_path, work[:-1], lambda *a, **k: None,
         log=lambda _: None, clock=lambda: 0, sleep=lambda _: None)
     assert result['eligible_providers'] == sorted(names) and len(result['attempted']) == 12
     assert result['unattempted'] == [
@@ -99,7 +99,7 @@ def test_global_deadline_overrun_is_reported_without_starting_later_provider(tmp
     work = setup_failures(tmp_path, ['Cairns', 'DDH'])
     clock = [0]
     def late_callback(*args, **kwargs): clock[0] = 181
-    result = recover_transient_providers(tmp_path, work, late_callback, log=lambda _: None,
+    result = _run_already_admitted_recovery_scheduler(tmp_path, work, late_callback, log=lambda _: None,
         clock=lambda: clock[0], sleep=lambda _: None)
     assert result['result'] == 'budget_exhausted' and result['attempted'] == ['Cairns']
     assert result['unattempted'] == [{'provider': 'DDH', 'reason': 'budget_exhausted'}]
@@ -113,7 +113,7 @@ def test_attributed_worker_crash_remains_failed_without_blocking_unrelated_provi
             # attribution. This is failure evidence, not a corrupt journal.
             support.append_failure(tmp_path, {'phase': 'holder', 'bank': 'Cairns',
                 'status': 'worker_crash', 'error': 'retained transport control'})
-    result = recover_transient_providers(tmp_path, work, run, log=lambda _: None,
+    result = _run_already_admitted_recovery_scheduler(tmp_path, work, run, log=lambda _: None,
         clock=lambda: 0, sleep=lambda _: None)
     assert result['result'] == 'completed' and result['attempted'] == ['Cairns', 'DDH']
     rows = [json.loads(line) for line in (tmp_path / 'failures.jsonl').read_text().splitlines()]
@@ -128,7 +128,7 @@ def test_fair_shares_do_not_continue_after_ambiguous_journal(tmp_path, failure):
         if failure == 'crash': raise RuntimeError('interrupted')
         with (tmp_path / 'failures.jsonl').open('a') as stream:
             stream.write('{invalid' if failure == 'corrupt' else json.dumps({'bank': 'other'}))
-    result = recover_transient_providers(tmp_path, work, run, log=lambda _: None,
+    result = _run_already_admitted_recovery_scheduler(tmp_path, work, run, log=lambda _: None,
         clock=lambda: 0, sleep=lambda _: None)
     assert result['attempted'] == ['Cairns']
     assert result['result'] == ('invalid_failure_evidence' if failure == 'corrupt' else 'recovery_error')
